@@ -195,7 +195,7 @@ func TestOmittedLimitAccountForwardsSourceBarrier(t *testing.T) {
 			"",
 		},
 		{
-			"order-size", "/limits/order-size",
+			"order-size", "/limits/order-size?missingAsset=create",
 			`{"scope":"account_underlying_asset","asset":"AAPL","maxQuantity":"10"}`,
 			"orderSizeLimit",
 			fakeService{orderSizeLimitResult: stored.OrderSizeLimits[0]},
@@ -213,7 +213,7 @@ func TestOmittedLimitAccountForwardsSourceBarrier(t *testing.T) {
 			oneAccountFeatures.Account,
 		},
 		{
-			"position", "/limits/position",
+			"position", "/limits/position?missingAsset=create",
 			`{"scope":"account_asset","asset":"AAPL","maxPosition":"10"}`, "positionLimit",
 			fakeService{positionLimitResult: stored.PositionLimits[0]},
 			func(f *fakeService) domain.AccountID { return f.positionLimitPut.Account },

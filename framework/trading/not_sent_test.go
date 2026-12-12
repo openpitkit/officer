@@ -48,6 +48,14 @@ func (s *notSentStore) GetTradingConnection(ctx context.Context, id domain.Exter
 	return s.Store.GetTradingConnection(ctx, id)
 }
 
+func (s *notSentStore) GetOrderState(ctx context.Context, id domain.ExternalID) (domain.Order, error) {
+	s.orderReads++
+	if s.orderReads == s.orderFailure {
+		return domain.Order{}, s.cause
+	}
+	return s.Store.GetOrderState(ctx, id)
+}
+
 func (s *notSentStore) GetOrder(ctx context.Context, id domain.ExternalID) (domain.OrderDetail, error) {
 	s.orderReads++
 	if s.orderReads == s.orderFailure {
@@ -60,11 +68,11 @@ func (s *notSentStore) GetOrder(ctx context.Context, id domain.ExternalID) (doma
 	return detail, err
 }
 
-func (s *notSentStore) CreateVenueOrder(ctx context.Context, link domain.VenueOrder) (domain.VenueOrder, error) {
+func (s *notSentStore) CreateVenueOrder(ctx context.Context, link domain.VenueOrder, expected *domain.TradingInstrument) (domain.VenueOrder, error) {
 	if s.createFailure {
 		return domain.VenueOrder{}, s.cause
 	}
-	return s.Store.CreateVenueOrder(ctx, link)
+	return s.Store.CreateVenueOrder(ctx, link, expected)
 }
 
 func TestSendNotSentBeforeLink(t *testing.T) {
@@ -86,7 +94,7 @@ func TestSendNotSentBeforeLink(t *testing.T) {
 					must(t, runtimeRegistry.Register(provider))
 				}
 			}
-			r, err := trading.NewRuntime(runtimeRegistry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+			r, err := trading.NewRuntime(runtimeRegistry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 				slog.New(slog.NewJSONHandler(f.logs, nil)))
 			must(t, err)
 			t.Cleanup(r.Stop)
@@ -188,7 +196,7 @@ func TestSendNotSentAfterClaimCleanup(t *testing.T) {
 					}
 					return nil
 				}
-				r, err := trading.NewRuntime(f.registry, st, nil, sink, f.adjustmentSink, f.feeSkipSink,
+				r, err := trading.NewRuntime(f.registry, st, nil, sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 					slog.New(slog.NewJSONHandler(f.logs, nil)))
 				must(t, err)
 				must(t, r.Start(testCtx))
@@ -250,7 +258,7 @@ func TestSendNotSentBeforeHandoff(t *testing.T) {
 				return nil
 			}
 			st := &notSentStore{Store: f.st, detachRead: true}
-			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 				slog.New(slog.NewJSONHandler(f.logs, nil)))
 			must(t, err)
 			t.Cleanup(r.Stop)

@@ -128,7 +128,7 @@ func TestLimitKeySites(t *testing.T) {
 				}
 				if tc.axis == "account_group" {
 					for _, code := range []string{"first", "second"} {
-						if _, err := n.CreateGroup(ctx, domain.AccountGroup{Code: code}, testCaller); err != nil {
+						if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: code}, testCaller, domain.MissingAssetCreate); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -138,13 +138,13 @@ func TestLimitKeySites(t *testing.T) {
 					var err error
 					switch limit := limit.(type) {
 					case domain.LimitRate:
-						_, err = n.PutRateLimit(ctx, limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+						_, err = n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 					case domain.LimitOrderSize:
-						_, err = n.PutOrderSizeLimit(ctx, limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+						_, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 					case domain.LimitPosition:
-						_, err = n.PutPositionLimit(ctx, limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+						_, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 					case domain.LimitSpotFundsPnlBounds:
-						_, err = n.PutSpotFundsPnlBoundsLimit(ctx, limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+						_, err = n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
 					default:
 						t.Fatalf("unsupported test limit %T", limit)
 					}
@@ -156,7 +156,7 @@ func TestLimitKeySites(t *testing.T) {
 				requireKeySiteStored(t, n, tc.pair[:]...)
 				key := keys[0]
 				before := keySiteAuditCount(t, n)
-				if _, err := n.DeleteLimit(ctx, LimitTarget{
+				if _, err := n.DeleteLimit(ctx, NewMutationKey(), LimitTarget{
 					Policy: key.Policy(), Mode: key.Mode(), Scope: key.Scope(),
 					Account: key.Account(), AccountGroup: key.AccountGroup(), Asset: key.Asset(),
 				}, testCaller); err != nil {
@@ -183,7 +183,7 @@ func TestLimitKeySites(t *testing.T) {
 				}
 				if tc.axis == "account_group" {
 					for _, code := range []string{"first", "second"} {
-						if _, err := n.CreateGroup(ctx, domain.AccountGroup{Code: code}, testCaller); err != nil {
+						if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: code}, testCaller, domain.MissingAssetCreate); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -192,7 +192,7 @@ func TestLimitKeySites(t *testing.T) {
 				for _, key := range keys {
 					if key.Account() != "" {
 						if _, found, err := n.realm.GetAccount(ctx, key.Account()); err == nil && !found {
-							if _, err := n.CreateAccount(ctx, testAccount(key.Account()), testCaller); err != nil {
+							if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(key.Account()), testCaller, domain.MissingAssetCreate); err != nil {
 								t.Fatal(err)
 							}
 						} else if err != nil {
@@ -292,19 +292,19 @@ func keySiteSnapshot(t *testing.T, limits ...domain.KeyedLimit) (restoreRuntimeS
 	if err := data.SetSpotFundsPnlBounds(pnl); err != nil {
 		t.Fatal(err)
 	}
-	rate, err := limitMap(data.RateLimits)
+	rate, err := domain.LimitMap(data.RateLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
-	orderSize, err := limitMap(data.OrderSizeLimits)
+	orderSize, err := domain.LimitMap(data.OrderSizeLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spotFunds, err := limitMap(data.SpotFundsPnlBounds())
+	spotFunds, err := domain.LimitMap(data.SpotFundsPnlBounds())
 	if err != nil {
 		t.Fatal(err)
 	}
-	position, err := limitMap(data.PositionLimits)
+	position, err := domain.LimitMap(data.PositionLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,13 +316,13 @@ func putKeySiteLimit(n *localNode, limit domain.KeyedLimit) error {
 	var err error
 	switch limit := limit.(type) {
 	case domain.LimitRate:
-		_, err = n.PutRateLimit(ctx, limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+		_, err = n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	case domain.LimitOrderSize:
-		_, err = n.PutOrderSizeLimit(ctx, limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+		_, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	case domain.LimitPosition:
-		_, err = n.PutPositionLimit(ctx, limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+		_, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	case domain.LimitSpotFundsPnlBounds:
-		_, err = n.PutSpotFundsPnlBoundsLimit(ctx, limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+		_, err = n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
 	default:
 		return errors.New("unsupported test barrier")
 	}
@@ -419,7 +419,7 @@ func TestStoredLimitKeyCorruption(t *testing.T) {
 		requireStoredKeyCorruption(t, err)
 	})
 	t.Run("map", func(t *testing.T) {
-		rates, err := limitMap([]domain.LimitRate{badRate})
+		rates, err := domain.LimitMap([]domain.LimitRate{badRate})
 		if rates != nil {
 			t.Fatalf("corrupt map = %+v, want nil", rates)
 		}

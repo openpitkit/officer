@@ -25,7 +25,31 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"golang.org/x/sys/unix"
 )
+
+// On macOS flock on the database itself conflicts with SQLite's byte-range
+// locks. Keep the lock file in place, so contenders always lock the same inode.
+func openOwnershipFile(path string) (*os.File, error) {
+	var stat unix.Stat_t
+	if err := unix.Stat(path, &stat); err != nil {
+		return nil, err
+	}
+	if stat.Nlink != 1 {
+		return nil, errFileHardLinked
+	}
+	name := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".officer-lock")
+	return os.OpenFile(name, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, databaseFileMode)
+}
+
+func lockDatabase(file *os.File) error {
+	err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return databaseInUse()
+	}
+	return err
+}
 
 // ensurePrivateDatabaseFile creates an absent database file at path with
 // databaseFileMode whatever the umask, before SQLite would create it with its

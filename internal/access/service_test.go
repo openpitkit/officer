@@ -33,6 +33,7 @@ import (
 	"golang.org/x/crypto/argon2"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 )
 
@@ -306,20 +307,16 @@ func TestMalformedStoredHashIsRefused(t *testing.T) {
 	}
 }
 
-func TestPasswordLengthIsCountedInCodePoints(t *testing.T) {
+func TestSwitchToTokenPasswordValidation(t *testing.T) {
 	t.Parallel()
-	const twoByte = string(rune(0xe9)) // one code point, two UTF-8 bytes
 	for name, tc := range map[string]struct {
 		password   string
 		constraint string
 	}{
-		"7 characters":            {strings.Repeat("a", 7), "min_length"},
-		"8 characters":            {strings.Repeat("a", 8), ""},
-		"256 characters":          {strings.Repeat("a", 256), ""},
-		"257 characters":          {strings.Repeat("a", 257), "max_length"},
-		"7 two-byte characters":   {strings.Repeat(twoByte, 7), "min_length"},
-		"8 two-byte characters":   {strings.Repeat(twoByte, 8), ""},
-		"256 two-byte characters": {strings.Repeat(twoByte, 256), ""},
+		"12 code points": {strings.Repeat("é", 11) + "1", ""},
+		"too short":      {strings.Repeat("é", 10) + "1", "min_length"},
+		"whitespace":     {firstPassword + " ", "whitespace"},
+		"sequence":       {"789ABCDEFGHİ", "sequence"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1292,4 +1289,56 @@ func TestSignInHoldsTheLockAcrossVerifyAndSession(t *testing.T) {
 	if _, ok := h.store.session(t, current); !ok {
 		t.Error("the password change ended its own session")
 	}
+}
+
+type accessAuditContextChecker struct {
+	*fakeAuditor
+}
+
+func (a accessAuditContextChecker) AppendAudit(ctx context.Context, key node.MutationKey, entry store.AuditEntry, caller domain.Caller) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return a.fakeAuditor.AppendAudit(ctx, key, entry, caller)
+}
+
+type cancelAfterTokenCommit struct {
+	Store
+	cancel context.CancelFunc
+}
+
+func (s cancelAfterTokenCommit) ReplaceToken(ctx context.Context, kind TokenKind, value string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.Store.ReplaceToken(ctx, kind, value); err != nil {
+		return err
+	}
+	s.cancel()
+	return nil
+}
+
+func TestRegenerateTokenAuditSurvivesRequestCancellation(t *testing.T) {
+	h := newHarness(t)
+	h.enableToken(firstPassword)
+	before := h.store.Snapshot().APIToken
+	ctx, cancel := context.WithCancel(panelCtx())
+	defer cancel()
+	h.service.store = cancelAfterTokenCommit{Store: h.store, cancel: cancel}
+	h.service.auditor = accessAuditContextChecker{fakeAuditor: h.auditor}
+	token, err := h.service.RegenerateToken(ctx, TokenAPI)
+	if err != nil {
+		t.Fatalf("RegenerateToken after committed cancellation: %v", err)
+	}
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatal("store did not cancel request at commit")
+	}
+	if token == before || h.store.Snapshot().APIToken != token {
+		t.Fatal("regenerated token was not committed")
+	}
+	records := h.auditor.Records()
+	assertAudit(t, records[switchRows:], panelUser, store.AuditEntry{
+		Action: domain.AuditActionIssueAccessToken,
+		Detail: domain.AuditDetail{Code: domain.AuditDetailIssueAPIToken, Text: "API token"},
+	})
 }

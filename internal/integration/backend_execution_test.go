@@ -35,7 +35,7 @@ func TestService_ExecutionReportVenueTradeIDReachesStoredTrade(t *testing.T) {
 	ctx := systemCtx()
 	service, src, _ := reportFillChain(t)
 	if _, err := service.ApplyAdjustment(ctx, "desk-1", domain.ExternalID(""),
-		sampleAdjustmentRequest(), domain.MissingAccountReject); err != nil {
+		sampleAdjustmentRequest(), domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	for _, venueTradeID := range []string{"", "venue-trade-42"} {

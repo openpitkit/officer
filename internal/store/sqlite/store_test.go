@@ -47,6 +47,7 @@ import (
 	fwstore "go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/framework/store/schema"
 	"go.openpit.dev/officer/internal/access"
+	"go.openpit.dev/officer/internal/store/relational"
 	sqlitedriver "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -182,7 +183,7 @@ func migratedDatabaseBytes() ([]byte, error) {
 // with its default realm handle. Without options the file starts as a copy of
 // the once-migrated database; options steer migration itself (the master key's
 // state machine, the pre-migration copy), so with them it migrates from scratch.
-func newTestStore(t *testing.T, opts ...Option) (fwstore.Store, fwstore.RealmStore) {
+func newTestStore(t testing.TB, opts ...Option) (fwstore.Store, fwstore.RealmStore) {
 	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "officer.db")
@@ -405,14 +406,7 @@ func TestMigrateOrderSizeModeFromVersion2(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	store := openSQLiteStoreForTest(t, filepath.Join(t.TempDir(), "mode-migration.db"))
-	source := schema.NewEmbeddedMigrationSource(store.dialect)
-	migrations, err := source.Migrations()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := migration.Apply(ctx, store.currentDB(), migrationList(migrations[:2]), migration.Config{}, store.dialect); err != nil {
-		t.Fatalf("apply through 0002: %v", err)
-	}
+	applyReleasedSchema(t, store, 2)
 	if _, err := store.currentDB().ExecContext(ctx, `INSERT INTO limit_order_size (scope, max_quantity) VALUES ('broker', '10')`); err != nil {
 		t.Fatalf("insert released row without mode: %v", err)
 	}
@@ -428,8 +422,8 @@ func TestMigrateOrderSizeModeFromVersion2(t *testing.T) {
 			t.Fatalf("insert released %s row without mode: %v", axis, err)
 		}
 	}
-	if err := migration.Apply(ctx, store.currentDB(), source, migration.Config{}, store.dialect); err != nil {
-		t.Fatalf("apply 0003: %v", err)
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatalf("upgrade: %v", err)
 	}
 	var mode domain.RuleMode
 	if err := store.currentDB().QueryRowContext(ctx, `SELECT mode FROM limit_order_size WHERE scope = 'broker'`).Scan(&mode); err != nil {
@@ -495,8 +489,8 @@ func TestMigrateAppliesSchemaAndForeignKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchemaVersion: %v", err)
 	}
-	if version != 3 {
-		t.Fatalf("schema version = %d, want 3", version)
+	if version != 4 {
+		t.Fatalf("schema version = %d, want 4", version)
 	}
 
 	// Foreign-key enforcement must be ON: inserting an account whose group link
@@ -985,7 +979,7 @@ func TestMigrateCurrentDatabaseRestarts(t *testing.T) {
 func assertMigrationBookkeeping(t *testing.T, store *sqliteStore) {
 	t.Helper()
 	for table, want := range map[string]int{
-		"schema_migration": 3, // Schema, P&L-bound axis, audit target identities.
+		"schema_migration": 4, // Schema, P&L-bound axis, audit identities, account archives.
 		appMigrationTable:  1,
 	} {
 		var rows int
@@ -1187,16 +1181,16 @@ func TestTimeStrTextOrderIsChronological(t *testing.T) {
 	base := time.Date(2026, time.September, 15, 10, 0, 0, 0, time.UTC)
 	earlier := base.Add(123450 * time.Microsecond)
 	later := base.Add(123456 * time.Microsecond)
-	earlierText, laterText := timeStr(earlier), timeStr(later)
-	if len(earlierText) != len(laterText) || len(earlierText) != len(timeStr(base)) {
+	earlierText, laterText := relational.TimeString(earlier), relational.TimeString(later)
+	if len(earlierText) != len(laterText) || len(earlierText) != len(relational.TimeString(base)) {
 		t.Fatalf(
-			"timeStr widths differ: %q %q %q", earlierText, laterText, timeStr(base),
+			"timeStr widths differ: %q %q %q", earlierText, laterText, relational.TimeString(base),
 		)
 	}
 	if earlierText >= laterText {
 		t.Fatalf("text order %q >= %q, want chronological", earlierText, laterText)
 	}
-	if got := timeStr(later.In(time.FixedZone("plus-one", 3600))); got != laterText {
+	if got := relational.TimeString(later.In(time.FixedZone("plus-one", 3600))); got != laterText {
 		t.Fatalf("timeStr of a non-UTC time = %q, want %q", got, laterText)
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, earlierText)
@@ -2069,7 +2063,7 @@ func TestAccountRoundTripEngineIDAndGroupLink(t *testing.T) {
 			t.Fatalf("CreateAsset(%s): %v", code, err)
 		}
 	}
-	if err := rs.SetGroupCurrency(ctx, "", "USD"); err != nil {
+	if err := rs.SetGroupCurrency(ctx, "", fwstore.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatalf("SetGroupCurrency(default): %v", err)
 	}
 	if _, err := rs.CreateGroup(ctx, domain.AccountGroup{
@@ -2985,4 +2979,45 @@ func findGroupRow(rows []fwstore.GroupListRow, code string) (fwstore.GroupListRo
 		}
 	}
 	return fwstore.GroupListRow{}, false
+}
+
+func TestNewRefusesResolvedQuestionMark(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("question mark is not a Windows filename")
+	}
+	dir := filepath.Join(t.TempDir(), "data?private")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(filepath.Join(alias, "officer.db"), domain.DefaultRealm, WithExclusiveAccess()); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("error = %v", err)
+	}
+	t.Chdir(dir)
+	if _, err := New("cwd.db", domain.DefaultRealm); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("working directory error = %v", err)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("created files: %v, %v", entries, err)
+	}
+	file := filepath.Join(dir, "existing.db")
+	if err := os.WriteFile(file, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "db")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(link, domain.DefaultRealm); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("symlink error = %v", err)
+	}
+	info, err := os.Stat(file)
+	if err != nil || info.Mode().Perm() != 0644 {
+		t.Fatalf("file modified: %v %v", info, err)
+	}
 }

@@ -93,25 +93,32 @@ type AuditEntry struct {
 	Source domain.Source
 }
 
+// AccountStatusAudit records a transition using the destination identity.
+func AccountStatusAudit(account domain.Account, archived bool) AuditEntry {
+	detail := domain.AuditDetailReactivateAccount
+	if archived {
+		detail = domain.AuditDetailArchiveAccount
+	}
+	return AuditEntry{
+		Action:          domain.AuditActionUpdateAccount,
+		AccountIdentity: account.EngineAccountID,
+		Account:         account.Code,
+		AccountTitle:    account.Title,
+		Detail:          domain.NewAuditDetail(detail, domain.AuditDetailParams{"account": account.Code.String()}),
+	}
+}
+
 // EventAttestor signs or intentionally skips one just-appended order event
 // before the surrounding store transaction commits.
 type EventAttestor func(
 	ctx context.Context, event domain.OrderEvent,
 ) (domain.EventAttestation, bool, error)
 
-// BalanceKey addresses one balance snapshot by account and asset.
-type BalanceKey struct {
-	Account domain.AccountID
-	Asset   string
-}
-
-// AccountAdjustmentPersistence is the atomic persistence command for one
-// engine-applied account adjustment.
+// AccountAdjustmentPersistence records exactly one accepted or rejected
+// outcome. Only an acceptance changes balances, as in RecordAccountAdjustment.
 type AccountAdjustmentPersistence struct {
-	UpsertBalance *domain.Balance
-	DeleteBalance *BalanceKey
-	Adjustment    domain.AccountAdjustmentRecord
-	Audit         AuditEntry
+	Adjustment domain.AccountAdjustmentRecord
+	Audit      AuditEntry
 }
 
 // TextMatcher is a parsed user text pattern. Fragments are literal text
@@ -233,6 +240,25 @@ func ExactTextMatcher(value string) TextMatcher {
 		AnchorStart: true,
 		AnchorEnd:   true,
 	}
+}
+
+// ExactLiteral returns the sole nonempty fragment of a fully anchored matcher,
+// or an empty string when the matcher names no single value.
+func (m TextMatcher) ExactLiteral() string {
+	if !m.AnchorStart || !m.AnchorEnd {
+		return ""
+	}
+	var literal string
+	for _, fragment := range m.Fragments {
+		if fragment == "" {
+			continue
+		}
+		if literal != "" {
+			return ""
+		}
+		literal = fragment
+	}
+	return literal
 }
 
 // StatusFilter narrows rows by blocked state.
@@ -377,9 +403,8 @@ func (f DecimalRangeFilter) Empty() bool {
 // (domain.ParseEngineDecimal), and Min does not exceed Max numerically when
 // both are set. field names the filter in the returned error. It is the core
 // rule the MCP list tools and REST apply, through their list filter's
-// Validate, before the read. REST also checks the decimal syntax and the order
-// of a between range while it parses the query, so a change to those has to
-// reach both; the engine range and the written length are decided here alone.
+// Validate, before the read. REST checks the same bounds while parsing the
+// query to identify the invalid field.
 func (f DecimalRangeFilter) Validate(field string) error {
 	var minValue, maxValue decimal.Decimal
 	for _, bound := range []struct {
@@ -490,6 +515,54 @@ func (s SortSpec) Validate(keys map[string]struct{}) error {
 		return fmt.Errorf("sort: unknown column %q: %w", s.Column, domain.ErrInvalid)
 	}
 	return nil
+}
+
+// AssetSortKeys returns the supported sort columns for the asset list.
+func AssetSortKeys() map[string]struct{} {
+	return map[string]struct{}{
+		"assetClass": {},
+		"code":       {},
+		"title":      {},
+	}
+}
+
+// AssetClassSortKeys returns the supported sort columns for the assetclass list.
+func AssetClassSortKeys() map[string]struct{} {
+	return map[string]struct{}{
+		"assetCount": {},
+		"code":       {},
+		"title":      {},
+	}
+}
+
+// PolicySortKeys returns the supported sort columns for the policy list.
+func PolicySortKeys() map[string]struct{} {
+	return map[string]struct{}{
+		"account":      {},
+		"accountGroup": {},
+		"asset":        {},
+		"lowerBound":   {},
+		"maxNotional":  {},
+		"maxOrders":    {},
+		"maxPosition":  {},
+		"maxQuantity":  {},
+		"policy":       {},
+		"scope":        {},
+		"upperBound":   {},
+	}
+}
+
+// AdjustmentSortKeys returns the supported sort columns for the adjustment list.
+func AdjustmentSortKeys() map[string]struct{} {
+	return map[string]struct{}{
+		"account":   {},
+		"asset":     {},
+		"at":        {},
+		"principal": {},
+		"source":    {},
+		"status":    {},
+		"type":      {},
+	}
 }
 
 // PageSpec describes a server-side page window.
@@ -777,6 +850,14 @@ type OrderListPage struct {
 // in the account currency instead, which varies per row, so each carries the
 // currency its own bounds are expressed in.
 type BalanceListFilter struct {
+	// ScopeExactAccount treats an exact Account match as a named account
+	// for the scope's List decision. Otherwise Account only filters rows
+	// within the scope's restriction.
+	ScopeExactAccount bool
+
+	// IncludeUnrealizedPnl asks the node to value the served rows at read
+	// time. The store ignores it; it affects no query, sort or page.
+	IncludeUnrealizedPnl     bool
 	Account                  TextMatcher
 	GroupCode                *string
 	Asset                    TextMatcher
@@ -799,7 +880,7 @@ type BalanceListFilter struct {
 	Restriction domain.AccountRestriction
 }
 
-// Validate reports whether every denominated threshold names its currency.
+// Validate checks the balance list bounds, denominations, sort and page.
 func (f BalanceListFilter) Validate() error {
 	if err := f.AverageEntryPrice.Validate("averageEntryPrice"); err != nil {
 		return err
@@ -811,18 +892,73 @@ func (f BalanceListFilter) Validate() error {
 		f.IncludeHaltedRealizedPnl) && f.RealizedPnl.Currency == "" {
 		return fmt.Errorf("realizedPnl: %w", ErrCurrencyRequired)
 	}
-	return nil
+	for _, field := range []struct {
+		name   string
+		bounds DecimalRangeFilter
+	}{
+		{"available", f.Available},
+		{"held", f.Held},
+		{"incoming", f.Incoming},
+		{"averageEntryPrice", f.AverageEntryPrice.Range},
+		{"realizedPnl", f.RealizedPnl.Range},
+	} {
+		if err := field.bounds.Validate(field.name); err != nil {
+			return err
+		}
+	}
+	if err := f.Sort.Validate(BalanceSortKeys()); err != nil {
+		return err
+	}
+	if err := f.UpdatedAt.Validate("updatedAt"); err != nil {
+		return err
+	}
+	if err := f.Account.Validate("account"); err != nil {
+		return err
+	}
+	if err := f.Asset.Validate("asset"); err != nil {
+		return err
+	}
+	return f.Page.Validate()
+}
+
+// BalanceSortKeys returns the supported balance row sort columns.
+func BalanceSortKeys() map[string]struct{} {
+	return map[string]struct{}{
+		"account":     {},
+		"asset":       {},
+		"available":   {},
+		"held":        {},
+		"incoming":    {},
+		"realizedPnl": {},
+		"updatedAt":   {},
+	}
 }
 
 // BalanceListRow is a balance row plus list-only data.
 type BalanceListRow struct {
 	Balance domain.Balance
+	// AccountArchived reports an account the engine does not hold.
+	AccountArchived            bool
+	UnrealizedPnl              string
+	UnrealizedPnlHaltReason    domain.PnlHaltReason
+	UnrealizedPnlMissingQuotes []string
 }
 
 // BalanceListPage is a paged balance-list result.
 type BalanceListPage struct {
 	Rows  []BalanceListRow
 	Total int
+}
+
+// CurrencyChange is one currency edit with everything that commits with it.
+type CurrencyChange struct {
+	// Currency is the new currency asset code; empty clears the currency.
+	Currency string
+	// PnlResets are the accounts whose realized P&L becomes zero and whose P&L
+	// halt is cleared.
+	PnlResets []domain.AccountID
+	// Audit are the records of the edit, in the order they are appended.
+	Audit []AuditEntry
 }
 
 // CurrencyChangeBlocker describes the independent reasons one account blocks
@@ -1244,6 +1380,210 @@ type Store interface {
 	Close() error
 }
 
+// TradingJournal stores orders, execution reports, trades and audit records for
+// one realm. Records refer to dictionary entries by identifier. Settlement and
+// submission must commit the journal and the associated account state atomically.
+type TradingJournal interface {
+	// --- Orders (machine record, addressed by external id) ---
+
+	// CreateOrder inserts a new order, assigning its external id. It returns the
+	// order with ExternalID and At populated. Unknown account/asset codes are an
+	// error wrapping domain.ErrInvalid.
+	CreateOrder(ctx context.Context, o domain.Order) (domain.Order, error)
+
+	// UpdateOrderStatus updates the status of the identified order. Returns
+	// domain.ErrNotFound when absent.
+	UpdateOrderStatus(ctx context.Context, id domain.ExternalID, status domain.OrderStatus) error
+
+	// SetOrderLock replaces the persisted SDK-serialized lock blob of the
+	// identified order. The lock is captured after the pre-trade reservation
+	// commits, so it cannot be set at CreateOrder time. A nil lock clears the
+	// column. Returns domain.ErrNotFound when absent.
+	SetOrderLock(ctx context.Context, id domain.ExternalID, lock []byte) error
+
+	// PutEventAttestation stamps the signed attestation envelope onto the
+	// identified order-history event, write-once: it inserts the 1:1
+	// event_attestation row only when the event carries none yet, so a retry or a
+	// later write never clobbers an already-issued envelope. An already-stamped
+	// event is a no-op; a missing event returns domain.ErrNotFound so callers
+	// cannot silently commit an unsigned event.
+	PutEventAttestation(
+		ctx context.Context, eventID domain.ExternalID, att domain.EventAttestation,
+	) error
+
+	// GetOrderState reads the persisted order without loading its events,
+	// trades or derived commission subtotals. Routing and settlement use
+	// this bounded read. A missing order returns domain.ErrNotFound.
+	GetOrderState(ctx context.Context, id domain.ExternalID) (domain.Order, error)
+
+	// GetOrderWithSubmitMode reads the same state and the mode of the first
+	// submit attestation in journal order, in one snapshot. An empty mode
+	// means the order has no submit attestation. Drop copies skip the lookup.
+	// Do not infer it from status
+	// or a later report. A missing order returns domain.ErrNotFound.
+	GetOrderWithSubmitMode(ctx context.Context, id domain.ExternalID) (domain.Order, string, error)
+
+	// GetOrder returns the order with its events (each carrying its 1:1
+	// attestation when present) and trades. Returns domain.ErrNotFound when
+	// absent.
+	GetOrder(ctx context.Context, id domain.ExternalID) (domain.OrderDetail, error)
+
+	// ListOrders returns the most recent n orders for an account, newest first.
+	// An empty source returns all sources; a non-positive n returns an empty
+	// slice.
+	ListOrders(
+		ctx context.Context, account domain.AccountID, source domain.Source, n int,
+	) ([]domain.Order, error)
+
+	// ListOrderRows returns orders matching filter, with total count before
+	// paging.
+	ListOrderRows(
+		ctx context.Context, filter OrderListFilter,
+	) (OrderListPage, error)
+
+	// ListAllOrders returns every order for an account, newest first. It is used
+	// by exports that must not inherit UI display limits.
+	ListAllOrders(
+		ctx context.Context, account domain.AccountID, source domain.Source,
+	) ([]domain.Order, error)
+
+	// CountOrders returns the total number of orders recorded in the realm
+	// within restriction, the mandatory account restriction the order list
+	// applies; every order has an account, so IncludeUnowned adds none. The zero
+	// restriction counts every order.
+	CountOrders(ctx context.Context, restriction domain.AccountRestriction) (int, error)
+
+	// CountActiveOrders returns orders in the working lifecycle set within
+	// restriction, as CountOrders applies it.
+	CountActiveOrders(
+		ctx context.Context, restriction domain.AccountRestriction,
+	) (int, error)
+
+	// CountOrdersSince returns the number of orders whose at timestamp is at or
+	// after since, within restriction as CountOrders applies it. Timestamps are
+	// compared as RFC3339Nano UTC text.
+	CountOrdersSince(
+		ctx context.Context, since time.Time, restriction domain.AccountRestriction,
+	) (int, error)
+
+	// ExecutionReportExists reports whether id is already bound to a persisted
+	// execution-report request in this realm.
+	ExecutionReportExists(ctx context.Context, id domain.ExternalID) (bool, error)
+
+	// RecordOrderSettlement persists one fill/settlement atomically in a single
+	// transaction: the optional execution-report identity and all of its event
+	// links, per-asset engine results, the optional trade, the
+	// engine-applied account blocks, the optional
+	// lock rewrite, the fill event(s),
+	// and the order status advance commit or roll back together. When AllowedFrom
+	// is non-empty the status UPDATE is guarded and a disallowed current status
+	// yields domain.ErrConflict with nothing written; otherwise a missing order
+	// yields domain.ErrNotFound. The block-audit row is NOT part of this tx;
+	// callers write it separately after a successful commit.
+	// Apply the operation results as for RecordAccountAdjustment. Reject a
+	// repeated (asset, currency) across all entries before writing any balance.
+	// Executions also clear an omitted average on a flat balance.
+	RecordOrderSettlement(
+		ctx context.Context, st domain.OrderSettlement,
+	) (domain.ExternalID, error)
+
+	// RecordOrderSettlementWithAttestation records st exactly as
+	// RecordOrderSettlement does and, before the transaction commits, offers
+	// every appended event to attest, stamping the returned attestation onto
+	// that event as PutEventAttestation would. An attestor error rolls the whole
+	// settlement back; an event the attestor skips and a settlement carrying no
+	// event at all yield an internal error with nothing written.
+	RecordOrderSettlementWithAttestation(
+		ctx context.Context,
+		st domain.OrderSettlement,
+		attest EventAttestor,
+	) (domain.ExternalID, error)
+
+	// RecordOrderSubmission persists the submitted order and submitted event,
+	// invokes apply with the persisted order while the same SQL transaction is
+	// open, and then persists the returned settlement in that transaction.
+	// Implementations roll the transaction back when apply returns an error.
+	RecordOrderSubmission(
+		ctx context.Context,
+		order domain.Order,
+		submitted domain.OrderEvent,
+		apply func(domain.Order) (domain.OrderSettlement, error),
+	) (domain.Order, error)
+
+	// RecordOrderSubmissionWithAttestation records the submission exactly as
+	// RecordOrderSubmission does and, once apply has returned, offers the
+	// submitted event and then every settlement event to attest inside the same
+	// transaction, stamping each returned attestation onto its event. An
+	// attestor error rolls the whole submission back; an event the attestor
+	// skips, or a settlement apply returned without events, yields
+	// an internal error with nothing written.
+	RecordOrderSubmissionWithAttestation(
+		ctx context.Context,
+		o domain.Order,
+		submitted domain.OrderEvent,
+		apply func(domain.Order) (domain.OrderSettlement, error),
+		attest EventAttestor,
+	) (domain.Order, error)
+
+	// --- Order events (machine record, addressed by external id) ---
+
+	// AppendOrderEvent adds an event to an order's event stream. The store assigns
+	// the external id and timestamp.
+	AppendOrderEvent(ctx context.Context, ev domain.OrderEvent) (domain.OrderEvent, error)
+
+	// ListOrderEvents returns all events for the identified order, oldest first.
+	ListOrderEvents(ctx context.Context, order domain.ExternalID) ([]domain.OrderEvent, error)
+
+	// --- Trades (machine record, addressed by external id) ---
+
+	// CreateTrade records a fill as a standalone trade row. The store assigns the
+	// external id and timestamp.
+	CreateTrade(ctx context.Context, t domain.Trade) (domain.Trade, error)
+
+	// ListTrades returns the most recent n trades for an account, newest first.
+	// An empty source returns all sources; a non-positive n returns an empty
+	// slice.
+	ListTrades(
+		ctx context.Context, account domain.AccountID, source domain.Source, n int,
+	) ([]domain.Trade, error)
+
+	// ListAllTrades returns every trade for an account, newest first. It is used
+	// by exports that must not inherit UI display limits.
+	ListAllTrades(
+		ctx context.Context, account domain.AccountID, source domain.Source,
+	) ([]domain.Trade, error)
+
+	// ListTradeRows returns trades matching filter, with total count before
+	// paging.
+	ListTradeRows(ctx context.Context, filter TradeListFilter) (TradeListPage, error)
+
+	// --- Audit trail (machine record, addressed by external id) ---
+
+	// AppendAudit persists a new append-only audit record.
+	AppendAudit(ctx context.Context, entry AuditEntry) error
+
+	// AppendAuditBatch persists all audit records atomically. An empty batch is a
+	// no-op; any validation or write failure leaves every entry unapplied.
+	AppendAuditBatch(ctx context.Context, entries []AuditEntry) error
+
+	// ListAudit returns the most recent n audit rows, newest first. A non-positive
+	// n returns an empty slice.
+	ListAudit(ctx context.Context, n int) ([]domain.AuditRow, error)
+
+	// ListAuditFiltered returns the most recent n audit rows matching the filter,
+	// newest first, applying the account restriction and the account, source,
+	// and action filters in the query so the limit bounds the filtered set. A
+	// zero-value filter matches all rows; a non-positive n returns an empty
+	// slice.
+	ListAuditFiltered(
+		ctx context.Context, filter domain.AuditFilter, n int,
+	) ([]domain.AuditRow, error)
+
+	// ListAuditRows returns audit entries matching filter, with total count
+	// before paging.
+	ListAuditRows(ctx context.Context, filter AuditListFilter) (AuditListPage, error)
+}
+
 // RealmStore is the realm-scoped data-access seam: every table operation for one
 // realm goes through it. The realm is bound by the connector when the handle is
 // created and never appears as a method parameter.
@@ -1255,7 +1595,15 @@ type Store interface {
 // and domain.ErrConflict. An unknown dictionary code supplied by a caller is
 // domain.ErrInvalid; an inconsistent internally generated reference is internal.
 type RealmStore interface {
-	// GetTestExecutionPolicy reads and validates a test connection's stored policy.
+	TradingJournal
+
+	// CountOrderAttempts counts matching non-drop-copy submissions, including
+	// rejects, made in (since, through]. Stop at limit matches (limit must be
+	// positive). Price and amount compare numerically.
+	CountOrderAttempts(ctx context.Context, probe domain.OrderProbe, since, through time.Time, limit int) (int, error)
+
+	// GetTestExecutionPolicy reads and validates an Execution connection's stored
+	// policy.
 	// An unbound lookup, an unavailable provider, an unsupported policy or a missing
 	// policy is an explicit error; an unknown connection wraps domain.ErrNotFound.
 	GetTestExecutionPolicy(context.Context, domain.ExternalID) (domain.TestExecutionPolicyState, error)
@@ -1378,9 +1726,10 @@ type RealmStore interface {
 	// domain.ErrNotFound when absent.
 	SetGroupNotes(ctx context.Context, code, notes string) error
 
-	// SetGroupCurrency sets or clears the currency asset for the identified
-	// group. The empty code addresses the reserved default group tier.
-	SetGroupCurrency(ctx context.Context, code, currency string) error
+	// SetGroupCurrency commits change for the identified group in one
+	// transaction. The empty code addresses the reserved default group tier.
+	// Returns domain.ErrNotFound when the group or a reset account is absent.
+	SetGroupCurrency(ctx context.Context, code string, change CurrencyChange) error
 
 	// UpdateGroup replaces the public code and mutable title of the identified
 	// group. Returns domain.ErrNotFound when oldCode is absent, or
@@ -1424,6 +1773,10 @@ type RealmStore interface {
 	// counts, the venue access flag, and total count before paging.
 	ListAccountRows(ctx context.Context, filter AccountListFilter) (AccountListPage, error)
 
+	// SetAccountArchived changes administrative status without altering the block.
+	// An archive with outstanding obligations returns domain.ErrConflict.
+	SetAccountArchived(ctx context.Context, code domain.AccountID, archived bool, requiresFees func(string) (bool, error)) error
+
 	// SetAccountBlocked applies an operator-authored reason-only block or clears
 	// an account block. Re-blocking replaces an operator reason and returns
 	// domain.ErrConflict for a typed cause; unblocking clears the reason and all
@@ -1442,8 +1795,10 @@ type RealmStore interface {
 	// group code is unknown.
 	SetAccountGroup(ctx context.Context, code domain.AccountID, groupCode string) error
 
-	// SetAccountCurrency sets or clears the account-level currency asset.
-	SetAccountCurrency(ctx context.Context, code domain.AccountID, currency string) error
+	// SetAccountCurrency commits change for the account-level currency in one
+	// transaction. Returns domain.ErrNotFound when the account or a reset account
+	// is absent.
+	SetAccountCurrency(ctx context.Context, code domain.AccountID, change CurrencyChange) error
 
 	// SetAccountPnl replaces the account-currency P&L snapshot and its halt
 	// reason together, mirroring an assignment the engine already applied. An
@@ -1480,16 +1835,21 @@ type RealmStore interface {
 	// (account, asset) the balance names. An unknown account or asset code is an
 	// error wrapping domain.ErrInvalid. AccountCurrency is read-only and derived
 	// from account settings when the balance is read.
+	// Replace all proceeds, clearing omitted currencies. Each currency must
+	// be nonempty, known and unique, with a positive engine decimal amount.
+	// Keep even a zero balance.
 	UpsertBalance(ctx context.Context, balance domain.Balance) error
 
 	// GetBalance returns the balance for (account, asset). The bool is false when
-	// no row exists.
+	// no row exists. Read proceeds in currency order in the same snapshot.
 	GetBalance(
 		ctx context.Context, account domain.AccountID, asset string,
 	) (domain.Balance, bool, error)
 
 	// ListBalances returns balance rows matching the non-empty filter fields. An
 	// empty account and asset returns every balance.
+	// Read proceeds in currency order in the same snapshot, including
+	// archived accounts. An unreadable stored amount or currency is an error.
 	ListBalances(
 		ctx context.Context, account domain.AccountID, asset string,
 	) ([]domain.Balance, error)
@@ -1505,11 +1865,12 @@ type RealmStore interface {
 	// ListBalanceRows returns balances matching filter, with total count before
 	// paging. It returns filter validation errors, including a denominated range
 	// whose bounds do not name a currency.
+	// Count, page and proceeds (ordered by currency) share one snapshot.
 	ListBalanceRows(
 		ctx context.Context, filter BalanceListFilter,
 	) (BalanceListPage, error)
 
-	// DeleteBalance removes the balance for (account, asset). Returns
+	// DeleteBalance removes the balance and all its proceeds. Returns
 	// domain.ErrNotFound when absent.
 	DeleteBalance(ctx context.Context, account domain.AccountID, asset string) error
 
@@ -1547,11 +1908,16 @@ type RealmStore interface {
 	PutOrderSizeLimit(ctx context.Context, limit domain.LimitOrderSize) error
 
 	// ListPositionLimits returns every position barrier, optionally narrowed to
-	// the given account.
+	// the given account. An unset ceiling is stored as NULL and read as "";
+	// a stored barrier carries at least one ceiling, and an empty stored text or
+	// a ceiling domain.LimitPosition.Validate refuses is an internal error.
 	ListPositionLimits(ctx context.Context, account domain.AccountID) ([]domain.LimitPosition, error)
 
-	// PutPositionLimit upserts a position barrier keyed by (account, asset).
-	// Unknown account or asset codes are an error wrapping domain.ErrInvalid.
+	// PutPositionLimit replaces the whole position barrier keyed by (account,
+	// asset, mode): both ceilings are written, an unset one as NULL, never as
+	// an empty text, so a ceiling the limit leaves unset is removed. A limit
+	// with neither ceiling, and unknown account or asset codes, are an error
+	// wrapping domain.ErrInvalid.
 	PutPositionLimit(ctx context.Context, limit domain.LimitPosition) error
 
 	// ListSpotFundsPnlBoundsLimits returns every SpotFunds self-computed P&L
@@ -1572,8 +1938,16 @@ type RealmStore interface {
 		ctx context.Context, rec domain.AccountAdjustmentRecord,
 	) (domain.AccountAdjustmentRecord, error)
 
-	// RecordAccountAdjustment persists the balance snapshot command, adjustment
-	// record, and audit row in one transaction.
+	// RecordAccountAdjustment writes history and audit in one transaction.
+	// Exactly one of Accepted and Rejected must be set. Rejection writes
+	// only history and audit. In the same transaction apply Adjustment.Accepted
+	// to (Adjustment.Account, Adjustment.Asset). Keep omitted fields, but clear
+	// the average when BalanceSettlement.AverageDropped. A halt clears realized
+	// P&L. Each reported
+	// proceeds currency must be nonempty, known and unique per asset across
+	// the operation. Require a signed delta (zero allowed) and nonnegative
+	// absolute. Replace by absolute, delete at zero and keep unreported
+	// currencies. Prune only if ordinary amounts and proceeds are empty.
 	RecordAccountAdjustment(
 		ctx context.Context, in AccountAdjustmentPersistence,
 	) (domain.AccountAdjustmentRecord, error)
@@ -1593,190 +1967,6 @@ type RealmStore interface {
 	ListAdjustmentRows(
 		ctx context.Context, filter AdjustmentListFilter,
 	) (AdjustmentListPage, error)
-
-	// --- Orders (machine record, addressed by external id) ---
-
-	// CreateOrder inserts a new order, assigning its external id. It returns the
-	// order with ExternalID and At populated. Unknown account/asset codes are an
-	// error wrapping domain.ErrInvalid.
-	CreateOrder(ctx context.Context, o domain.Order) (domain.Order, error)
-
-	// UpdateOrderStatus updates the status of the identified order. Returns
-	// domain.ErrNotFound when absent.
-	UpdateOrderStatus(ctx context.Context, id domain.ExternalID, status domain.OrderStatus) error
-
-	// SetOrderLock replaces the persisted SDK-serialized lock blob of the
-	// identified order. The lock is captured after the pre-trade reservation
-	// commits, so it cannot be set at CreateOrder time. A nil lock clears the
-	// column. Returns domain.ErrNotFound when absent.
-	SetOrderLock(ctx context.Context, id domain.ExternalID, lock []byte) error
-
-	// PutEventAttestation stamps the signed attestation envelope onto the
-	// identified order-history event, write-once: it inserts the 1:1
-	// event_attestation row only when the event carries none yet, so a retry or a
-	// later write never clobbers an already-issued envelope. An already-stamped
-	// event is a no-op; a missing event returns domain.ErrNotFound so callers
-	// cannot silently commit an unsigned event.
-	PutEventAttestation(
-		ctx context.Context, eventID domain.ExternalID, att domain.EventAttestation,
-	) error
-
-	// GetOrder returns the order with its events (each carrying its 1:1
-	// attestation when present) and trades. Returns domain.ErrNotFound when
-	// absent.
-	GetOrder(ctx context.Context, id domain.ExternalID) (domain.OrderDetail, error)
-
-	// ListOrders returns the most recent n orders for an account, newest first.
-	// An empty source returns all sources; a non-positive n returns an empty
-	// slice.
-	ListOrders(
-		ctx context.Context, account domain.AccountID, source domain.Source, n int,
-	) ([]domain.Order, error)
-
-	// ListOrderRows returns orders matching filter, with total count before
-	// paging.
-	ListOrderRows(
-		ctx context.Context, filter OrderListFilter,
-	) (OrderListPage, error)
-
-	// ListAllOrders returns every order for an account, newest first. It is used
-	// by exports that must not inherit UI display limits.
-	ListAllOrders(
-		ctx context.Context, account domain.AccountID, source domain.Source,
-	) ([]domain.Order, error)
-
-	// CountOrders returns the total number of orders recorded in the realm
-	// within restriction, the mandatory account restriction the order list
-	// applies; every order has an account, so IncludeUnowned adds none. The zero
-	// restriction counts every order.
-	CountOrders(ctx context.Context, restriction domain.AccountRestriction) (int, error)
-
-	// CountActiveOrders returns orders in the working lifecycle set within
-	// restriction, as CountOrders applies it.
-	CountActiveOrders(
-		ctx context.Context, restriction domain.AccountRestriction,
-	) (int, error)
-
-	// CountOrdersSince returns the number of orders whose at timestamp is at or
-	// after since, within restriction as CountOrders applies it. Timestamps are
-	// compared as RFC3339Nano UTC text.
-	CountOrdersSince(
-		ctx context.Context, since time.Time, restriction domain.AccountRestriction,
-	) (int, error)
-
-	// ExecutionReportExists reports whether id is already bound to a persisted
-	// execution-report request in this realm.
-	ExecutionReportExists(ctx context.Context, id domain.ExternalID) (bool, error)
-
-	// RecordOrderSettlement persists one fill/settlement atomically in a single
-	// transaction: the optional execution-report identity and all of its event
-	// links, per-asset engine balance snapshots, the optional trade, the
-	// engine-applied account blocks, the optional
-	// lock rewrite, the fill event(s),
-	// and the order status advance commit or roll back together. When AllowedFrom
-	// is non-empty the status UPDATE is guarded and a disallowed current status
-	// yields domain.ErrConflict with nothing written; otherwise a missing order
-	// yields domain.ErrNotFound. The block-audit row is NOT part of this tx;
-	// callers write it separately after a successful commit.
-	RecordOrderSettlement(
-		ctx context.Context, st domain.OrderSettlement,
-	) (domain.ExternalID, error)
-
-	// RecordOrderSettlementWithAttestation records st exactly as
-	// RecordOrderSettlement does and, before the transaction commits, offers
-	// every appended event to attest, stamping the returned attestation onto
-	// that event as PutEventAttestation would. An attestor error rolls the whole
-	// settlement back; an event the attestor skips and a settlement carrying no
-	// event at all yield an internal error with nothing written.
-	RecordOrderSettlementWithAttestation(
-		ctx context.Context,
-		st domain.OrderSettlement,
-		attest EventAttestor,
-	) (domain.ExternalID, error)
-
-	// RecordOrderSubmission persists the submitted order and submitted event,
-	// invokes apply with the persisted order while the same SQL transaction is
-	// open, and then persists the returned settlement in that transaction.
-	// Implementations roll the transaction back when apply returns an error.
-	RecordOrderSubmission(
-		ctx context.Context,
-		order domain.Order,
-		submitted domain.OrderEvent,
-		apply func(domain.Order) (domain.OrderSettlement, error),
-	) (domain.Order, error)
-
-	// RecordOrderSubmissionWithAttestation records the submission exactly as
-	// RecordOrderSubmission does and, once apply has returned, offers the
-	// submitted event and then every settlement event to attest inside the same
-	// transaction, stamping each returned attestation onto its event. An
-	// attestor error rolls the whole submission back; an event the attestor
-	// skips, or a settlement apply returned without events, yields
-	// an internal error with nothing written.
-	RecordOrderSubmissionWithAttestation(
-		ctx context.Context,
-		o domain.Order,
-		submitted domain.OrderEvent,
-		apply func(domain.Order) (domain.OrderSettlement, error),
-		attest EventAttestor,
-	) (domain.Order, error)
-
-	// --- Order events (machine record, addressed by external id) ---
-
-	// AppendOrderEvent adds an event to an order's event stream. The store assigns
-	// the external id and timestamp.
-	AppendOrderEvent(ctx context.Context, ev domain.OrderEvent) (domain.OrderEvent, error)
-
-	// ListOrderEvents returns all events for the identified order, oldest first.
-	ListOrderEvents(ctx context.Context, order domain.ExternalID) ([]domain.OrderEvent, error)
-
-	// --- Trades (machine record, addressed by external id) ---
-
-	// CreateTrade records a fill as a standalone trade row. The store assigns the
-	// external id and timestamp.
-	CreateTrade(ctx context.Context, t domain.Trade) (domain.Trade, error)
-
-	// ListTrades returns the most recent n trades for an account, newest first.
-	// An empty source returns all sources; a non-positive n returns an empty
-	// slice.
-	ListTrades(
-		ctx context.Context, account domain.AccountID, source domain.Source, n int,
-	) ([]domain.Trade, error)
-
-	// ListAllTrades returns every trade for an account, newest first. It is used
-	// by exports that must not inherit UI display limits.
-	ListAllTrades(
-		ctx context.Context, account domain.AccountID, source domain.Source,
-	) ([]domain.Trade, error)
-
-	// ListTradeRows returns trades matching filter, with total count before
-	// paging.
-	ListTradeRows(ctx context.Context, filter TradeListFilter) (TradeListPage, error)
-
-	// --- Audit trail (machine record, addressed by external id) ---
-
-	// AppendAudit persists a new append-only audit record.
-	AppendAudit(ctx context.Context, entry AuditEntry) error
-
-	// AppendAuditBatch persists all audit records atomically. An empty batch is a
-	// no-op; any validation or write failure leaves every entry unapplied.
-	AppendAuditBatch(ctx context.Context, entries []AuditEntry) error
-
-	// ListAudit returns the most recent n audit rows, newest first. A non-positive
-	// n returns an empty slice.
-	ListAudit(ctx context.Context, n int) ([]domain.AuditRow, error)
-
-	// ListAuditFiltered returns the most recent n audit rows matching the filter,
-	// newest first, applying the account restriction and the account, source,
-	// and action filters in the query so the limit bounds the filtered set. A
-	// zero-value filter matches all rows; a non-positive n returns an empty
-	// slice.
-	ListAuditFiltered(
-		ctx context.Context, filter domain.AuditFilter, n int,
-	) ([]domain.AuditRow, error)
-
-	// ListAuditRows returns audit entries matching filter, with total count
-	// before paging.
-	ListAuditRows(ctx context.Context, filter AuditListFilter) (AuditListPage, error)
 
 	// --- Market-data instances (dictionary, addressed by external id) ---
 
@@ -1908,6 +2098,12 @@ type RealmStore interface {
 		ctx context.Context, connection domain.ExternalID, account domain.AccountID,
 	) error
 
+	// RequireTradingInstrumentChange checks that a change preserves pending mappings.
+	// The write transaction repeats this check before changing the mapping.
+	RequireTradingInstrumentChange(
+		ctx context.Context, connection domain.ExternalID, symbol string, replacement *domain.TradingInstrument,
+	) error
+
 	// UpsertTradingInstrument inserts or replaces a connection instrument keyed
 	// by (connection, external symbol). An unknown connection returns
 	// domain.ErrNotFound; an unknown base or quote asset returns
@@ -1979,11 +2175,13 @@ type RealmStore interface {
 	) (time.Time, bool, error)
 
 	// CreateVenueOrder creates a pre-send venue-order link and stamps CreatedAt.
+	// A non-nil expected mapping must still exist, be enabled and match in the
+	// same transaction, or creation returns domain.ErrConflict.
 	// A send-attempted or acknowledged link is an internal error. Unknown
 	// orders or connections return domain.ErrNotFound; a duplicate order link or
 	// client order id returns domain.ErrAlreadyExists.
 	CreateVenueOrder(
-		ctx context.Context, order domain.VenueOrder,
+		ctx context.Context, order domain.VenueOrder, expected *domain.TradingInstrument,
 	) (domain.VenueOrder, error)
 
 	// SetVenueOrderID records the venue acknowledgement once. An empty or padded
@@ -2027,9 +2225,11 @@ type RealmStore interface {
 
 	// --- Signing keys and config (key_id is the key's own UUID handle) ---
 
-	// UpsertSigningKey inserts or replaces a signing key row, sealing PrivateKey
-	// when a master key is configured and storing it as is without one.
-	UpsertSigningKey(ctx context.Context, key domain.SigningKey) error
+	// RotateSigningKey inserts a fresh active key and destroys the previous
+	// private material in the same transaction. A malformed key returns
+	// domain.ErrInvalid and a reused ID returns domain.ErrAlreadyExists.
+	// On failure the previous identity remains available.
+	RotateSigningKey(ctx context.Context, key domain.SigningKey) error
 
 	// GetActiveSigningKey returns the currently active key with PrivateKey
 	// populated. The bool is false when no active key exists.
@@ -2042,9 +2242,6 @@ type RealmStore interface {
 	// ListSigningKeys returns all keys ordered by created_at DESC. PrivateKey is
 	// NOT populated; use GetSigningKey/GetActiveSigningKey for private-key access.
 	ListSigningKeys(ctx context.Context) ([]domain.SigningKey, error)
-
-	// DeactivateAllSigningKeys sets active=0 for every signing key.
-	DeactivateAllSigningKeys(ctx context.Context) error
 
 	// --- Realm settings ---
 
@@ -2088,6 +2285,18 @@ type RealmStore interface {
 	// whether an engine replacement is required; the node classifies and publishes
 	// the committed runtime delta online, setting RestoreSummary.RestartRequired
 	// only if it actually replaces the engine.
+	//
+	// SQL restores that write balances or change account status require
+	// opts.CheckBalanceSeed (backup.BalanceSeedCheck). The check runs
+	// synchronously inside the transaction holding SQLite's single connection.
+	// The check must use only its arguments and must never call the store
+	// or a running engine.
+	// SDK refusal is a validation error. A missing or failed check is internal.
+	//
+	// A direct online restore that changes active short-sale proceeds, or clears
+	// the average price or P&L halt of an open position and leaves neither, also
+	// requires the check for every remaining active balance, even untouched
+	// ones. Status changes require the check even for an empty set.
 	RestoreBackup(
 		ctx context.Context, archive backup.Archive, opts backup.RestoreOptions,
 	) (backup.RestoreSummary, error)

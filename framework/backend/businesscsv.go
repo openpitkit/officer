@@ -27,6 +27,7 @@ import (
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/businesscsv"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 )
 
@@ -185,7 +186,7 @@ func (s *Service) auditBusinessCSV(
 	if err != nil {
 		return err
 	}
-	return s.node.AppendAudit(ctx, store.AuditEntry{
+	return s.node.AppendAudit(ctx, node.NewMutationKey(), store.AuditEntry{
 		Action: action,
 		Detail: detail,
 	}, caller)

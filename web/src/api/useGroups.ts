@@ -36,6 +36,7 @@ export function useGroups(filters?: GroupListFilters): PollingResult<Group[]> {
  *  pinned first by the server on the first page and excluded from `total`. */
 export function useGroupsPage(
   filters?: GroupListFilters,
+  enabled = true,
 ): PollingResult<PagedResult<Group>> {
   const api = useOfficerApi();
   const filterKey = useMemo(() => JSON.stringify(filters ?? {}), [filters]);
@@ -43,5 +44,5 @@ export function useGroupsPage(
     (signal: AbortSignal) => api.fetchGroupsPage(filters, signal),
     [api, filters],
   );
-  return usePolling(fetcher, 5000, filterKey);
+  return usePolling(fetcher, 5000, filterKey, enabled);
 }

@@ -27,6 +27,7 @@ import {
   type VenueAccessDialogEditableRow,
   type VenueAccessDialogProps,
 } from "@/components/venues";
+import { allowAllAuth, AuthProvider } from "@/framework";
 import i18n from "@/i18n";
 
 /** Account alpha in group desk. */
@@ -58,9 +59,11 @@ function row(
   };
 }
 
+/** Renders the dialog under a host that allows every route except `denied`. */
 function renderDialog(
   props: Partial<VenueAccessDialogProps> &
     Pick<VenueAccessDialogProps, "subject" | "group" | "connections">,
+  denied: string[] = [],
 ) {
   const handlers = {
     onOpenChange: vi.fn(),
@@ -68,29 +71,33 @@ function renderDialog(
     onRevoke: vi.fn(),
   };
   const dialog = (next: Partial<VenueAccessDialogProps>) => (
-    <I18nextProvider i18n={i18n}>
-      <MemoryRouter initialEntries={["/accounts"]}>
-        <Routes>
-          <Route
-            path="/accounts"
-            element={
-              <VenueAccessDialog
-                open
-                connectionsHref="/trading-connections"
-                busy={false}
-                {...handlers}
-                {...props}
-                {...next}
-              />
-            }
-          />
-          <Route
-            path="/trading-connections"
-            element={<p>connections page</p>}
-          />
-        </Routes>
-      </MemoryRouter>
-    </I18nextProvider>
+    <AuthProvider
+      value={{ ...allowAllAuth, can: (id) => !denied.includes(id) }}
+    >
+      <I18nextProvider i18n={i18n}>
+        <MemoryRouter initialEntries={["/accounts"]}>
+          <Routes>
+            <Route
+              path="/accounts"
+              element={
+                <VenueAccessDialog
+                  open
+                  connectionsHref="/trading-connections"
+                  busy={false}
+                  {...handlers}
+                  {...props}
+                  {...next}
+                />
+              }
+            />
+            <Route
+              path="/trading-connections"
+              element={<p>connections page</p>}
+            />
+          </Routes>
+        </MemoryRouter>
+      </I18nextProvider>
+    </AuthProvider>
   );
   const { rerender } = render(dialog({}));
   return {
@@ -415,5 +422,74 @@ describe("VenueAccessDialog", () => {
     await user.click(screen.getByRole("button", { name: "Close" }));
     await user.keyboard("{Escape}");
     expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  describe("under a host that denies a route", () => {
+    const connections = () => [
+      row("own", { ownGrant: accountGrant() }),
+      row("none"),
+    ];
+
+    it("drops Revoke without trading.access.delete and keeps Grant", () => {
+      renderDialog({ ...ACCOUNT, connections: connections() }, [
+        "trading.access.delete",
+      ]);
+      expect(
+        screen.queryByRole("button", { name: "Revoke access" }),
+      ).not.toBeInTheDocument();
+      expect(
+        connectionRow("none label").getByRole("button", {
+          name: "Grant access",
+        }),
+      ).toBeEnabled();
+    });
+
+    it("drops Grant without trading.access.put and keeps Revoke", () => {
+      renderDialog({ ...ACCOUNT, connections: connections() }, [
+        "trading.access.put",
+      ]);
+      expect(
+        screen.queryByRole("button", { name: "Grant access" }),
+      ).not.toBeInTheDocument();
+      expect(
+        connectionRow("own label").getByRole("button", {
+          name: "Revoke access",
+        }),
+      ).toBeEnabled();
+    });
+
+    it("drops an account's Grant without accounts.get, whose group the grant waits for, and keeps Revoke", () => {
+      renderDialog({ ...ACCOUNT, connections: connections() }, [
+        "accounts.get",
+      ]);
+      expect(
+        screen.queryByRole("button", { name: "Grant access" }),
+      ).not.toBeInTheDocument();
+      expect(
+        connectionRow("own label").getByRole("button", {
+          name: "Revoke access",
+        }),
+      ).toBeEnabled();
+    });
+
+    it("keeps a group's Grant without accounts.get", () => {
+      renderDialog({ ...GROUP, connections: [row("none")] }, ["accounts.get"]);
+      expect(
+        connectionRow("none label").getByRole("button", {
+          name: "Grant access",
+        }),
+      ).toBeEnabled();
+    });
+
+    it("drops the actions column when neither change is allowed", () => {
+      renderDialog({ ...ACCOUNT, connections: connections() }, [
+        "trading.access.put",
+        "trading.access.delete",
+      ]);
+      expect(
+        screen.queryByRole("columnheader", { name: "Actions" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByText("own label")).toBeVisible();
+    });
   });
 });

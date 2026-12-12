@@ -28,14 +28,12 @@ const badgeVariants = cva(
       // alpha modifiers, because the palette colors are plain CSS vars without
       // an <alpha-value> channel, so `/opacity` would not apply to them.
       variant: {
-        neutral: "border-[var(--tag-border)] text-muted",
+        neutral: "border-[var(--tag-border)] text-muted-lt",
         accent: "border-[var(--border-hover)] bg-accent-dim text-accent",
         ok: "border-[var(--ok)] bg-[var(--ok-dim)] text-[var(--ok)]",
         warn: "border-[var(--warn)] bg-[var(--warn-dim)] text-[var(--warn)]",
         danger:
           "border-[var(--danger)] bg-[var(--danger-dim)] text-[var(--danger)]",
-        buy: "border-[var(--buy)] bg-[var(--buy-dim)] text-[var(--buy)]",
-        sell: "border-[var(--sell)] bg-[var(--sell-dim)] text-[var(--sell)]",
       },
     },
     defaultVariants: {

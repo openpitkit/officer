@@ -30,6 +30,7 @@ import (
 	"testing"
 	"time"
 
+	"go.openpit.dev/officer/accountmode"
 	"go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/alerts"
 	frameworkapp "go.openpit.dev/officer/framework/app"
@@ -40,7 +41,6 @@ import (
 	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
-	"go.openpit.dev/officer/internal/accountmode"
 )
 
 func orderReviewAlertConfig(t *testing.T, service **alerts.Service) Config {
@@ -68,12 +68,12 @@ func prepareOrderReviewAlert(t *testing.T, cp backend.ControlPlane, ctx context.
 	if _, err := cp.ApplyAdjustment(ctx, "other", "", domain.AdjustmentRequest{
 		Type: domain.AdjustmentTypeDeposit, Asset: "USD",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10000"},
-	}, domain.MissingAccountReject); err != nil {
+	}, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := cp.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
 		Mode: ruleMode, Scope: domain.ScopeAccountUnderlyingAsset, Account: "other", Asset: "AAPL", MaxQuantity: "1",
-	}, domain.LimitWriteReplace, domain.MissingAccountReject); err != nil {
+	}, domain.LimitWriteReplace, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	return domain.Order{
@@ -198,7 +198,7 @@ func TestOrderReviewAlertDecisions(t *testing.T) {
 					if action == "reject" {
 						if _, err := cp.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
 							Mode: domain.RuleModeReject, Scope: domain.ScopeAccountUnderlyingAsset, Account: "other", Asset: "AAPL", MaxQuantity: "1",
-						}, domain.LimitWriteReplace, domain.MissingAccountReject); err != nil {
+						}, domain.LimitWriteReplace, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -340,6 +340,10 @@ func (n orderReviewAlertBarrierNode) InstallOrderReviewObserver(observer node.Or
 	})
 }
 
+func (n orderReviewAlertBarrierNode) SetAccountModeGuard(guard node.AccountModeGuard) error {
+	return n.Node.(node.AccountModeHost).SetAccountModeGuard(guard)
+}
+
 type orderReviewAlertBarrier struct {
 	node.OrderReviewObserver
 	entered chan<- domain.Order
@@ -361,8 +365,8 @@ func TestOrderReviewAlertDecisionBeforePublication(t *testing.T) {
 	entered := make(chan domain.Order, 1)
 	release := make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
-	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal frameworkapp.FatalShutdownHook) (node.Node, fwengine.Engine, error) {
-		n, eng, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal)
+	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal frameworkapp.FatalShutdownHook, options ...node.LocalOption) (node.Node, fwengine.Engine, error) {
+		n, eng, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal, options...)
 		if err != nil {
 			return nil, eng, err
 		}
@@ -387,7 +391,7 @@ func TestOrderReviewAlertDecisionBeforePublication(t *testing.T) {
 	})
 	cp := app.Service()
 	ctx := auth.ContextWithCaller(t.Context(), domain.Caller{Source: domain.SourceAPI, Principal: domain.PrincipalOperator})
-	if _, err := cp.CreateAccount(ctx, domain.Account{Code: "other"}); err != nil {
+	if _, err := cp.CreateAccount(ctx, domain.Account{Code: "other"}, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	for _, code := range []string{"AAPL", "USD"} {

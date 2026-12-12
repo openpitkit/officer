@@ -17,14 +17,49 @@
 
 package trading
 
+import (
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"go.openpit.dev/officer/framework/domain"
+	fwtrading "go.openpit.dev/officer/framework/trading"
+	"strings"
+)
+
+func decimalDigit(ch rune) bool {
+	return ch >= '0' && ch <= '9'
+}
+
 func isDecimalID(id string) bool {
 	if id == "" {
 		return false
 	}
 	for _, char := range id {
-		if char < '0' || char > '9' {
+		if !decimalDigit(char) {
 			return false
 		}
 	}
 	return true
+}
+
+func spotClientID(coid string) (string, error) {
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(coid)
+	if err != nil || len(raw) != domain.ExternalIDByteLen ||
+		len(coid) != domain.ExternalIDStringLen {
+		return "", fmt.Errorf("%w: client order id must encode exactly 16 bytes",
+			fwtrading.ErrRejected)
+	}
+	return hex.EncodeToString(raw), nil
+}
+
+func spotOfficerID(clOrdID string) (string, bool) {
+	if len(clOrdID) != 32 || clOrdID != strings.ToLower(clOrdID) {
+		return "", false
+	}
+	raw, err := hex.DecodeString(clOrdID)
+	if err != nil {
+		return "", false
+	}
+	id, err := domain.GeneratedExternalIDFromBytes(raw)
+	return string(id), err == nil
 }

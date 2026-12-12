@@ -141,7 +141,7 @@ func TestPreMigrationPendingCopy(t *testing.T) {
 	t.Parallel()
 	path := preMigrationFixture(t)
 	assertPreMigrationState(t, path, 0, 0)
-	st := preMigrationStore(t, path, sqlite.WithPreMigrationCopy())
+	st := preMigrationStore(t, path+"?_pragma=busy_timeout(5000)", sqlite.WithPreMigrationCopy())
 	if err := st.Migrate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -169,6 +169,32 @@ func TestPreMigrationPendingCopy(t *testing.T) {
 		t.Errorf("second migration changed copies: %v, want %v", got, copies)
 	}
 	assertNoPreMigrationTemps(t, path)
+}
+
+// Copies stay beside the configured name, where released versions put them.
+func TestPreMigrationCopyStaysBesideSymlinkedDatabase(t *testing.T) {
+	t.Parallel()
+	target := preMigrationFixture(t)
+	link := filepath.Join(t.TempDir(), "live.db")
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+			t.Skipf("os.Symlink requires Windows privilege: %v", err)
+		}
+		t.Fatal(err)
+	}
+	st := preMigrationStore(t, link, sqlite.WithPreMigrationCopy())
+	if err := st.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	copies := preMigrationCopies(t, link)
+	if len(copies) != 1 {
+		t.Fatalf("copies beside the link = %d, want 1", len(copies))
+	}
+	assertPreMigrationState(t, filepath.Join(filepath.Dir(link), copies[0].Name), 0, 0)
+	assertPreMigrationState(t, target, 1, 4)
+	if got := preMigrationCopies(t, target); len(got) != 0 {
+		t.Fatalf("copies beside the target = %v, want none", got)
+	}
 }
 
 func TestPreMigrationNoPendingCopy(t *testing.T) {
@@ -282,7 +308,7 @@ func TestPreMigrationExistingName(t *testing.T) {
 func TestPreMigrationCopies(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	path := filepath.Join(dir, "officer.db")
+	path := filepath.Join(dir, "officer.db") + "?_pragma=busy_timeout(5000)"
 	oldName := "officer.db.pre-migration-20260101T010203Z"
 	newName := "officer.db.pre-migration-20261028T111213Z"
 	oldContent, newContent := []byte("old"), []byte("newer copy")

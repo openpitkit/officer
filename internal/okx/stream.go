@@ -37,7 +37,7 @@ func (c *Client) WriteLogin(ctx context.Context, conn vendorhttp.StreamWriter) e
 		return errors.New("okx: private stream is required")
 	}
 	timestamp := strconv.FormatInt(c.now().Unix(), 10)
-	signature := sign(timestamp+"GET"+"/users/self/verify", c.credentials.APISecret)
+	signature := vendorhttp.SignBase64(timestamp+"GET"+"/users/self/verify", c.credentials.APISecret)
 	frame := struct {
 		Op   string `json:"op"`
 		Args [1]struct {

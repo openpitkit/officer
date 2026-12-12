@@ -33,6 +33,7 @@ import (
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/secret"
 	"go.openpit.dev/officer/framework/store"
 )
@@ -43,8 +44,8 @@ var start = time.Date(2026, time.October, 16, 12, 0, 0, 0, time.UTC)
 // The panel passwords the tests use. They are fixtures, but the assertions
 // still never print them.
 const (
-	firstPassword  = "correct horse battery staple"
-	secondPassword = "tr0ub4dor and three more words"
+	firstPassword  = "Correct7-Horse-Battery-Staple"
+	secondPassword = "tr0ub4dor-and-three-more-words"
 	wrongPassword  = "not the panel password at all"
 )
 
@@ -96,7 +97,7 @@ type fakeAuditor struct {
 }
 
 func (a *fakeAuditor) AppendAudit(
-	_ context.Context, entry store.AuditEntry, caller domain.Caller,
+	_ context.Context, _ node.MutationKey, entry store.AuditEntry, caller domain.Caller,
 ) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

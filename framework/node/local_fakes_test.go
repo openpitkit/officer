@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.openpit.dev/openpit/asyncengine"
 	"go.openpit.dev/openpit/configure"
@@ -32,33 +33,52 @@ import (
 	"go.openpit.dev/openpit/param"
 	"go.openpit.dev/openpit/pretrade"
 
+	pitengine "go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/storetest"
 )
 
 type orderQueueObserver struct {
 	asyncengine.NoopObserver
 	mu          sync.Mutex
-	nextEnqueue chan struct{}
+	nextEnqueue chan param.AccountID
+	nextDequeue chan param.AccountID
 	cancelled   error
 }
 
-func (o *orderQueueObserver) observeNextEnqueue() <-chan struct{} {
+func (o *orderQueueObserver) observeNextEnqueue() <-chan param.AccountID {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.nextEnqueue = make(chan struct{})
+	o.nextEnqueue = make(chan param.AccountID, 1)
 	return o.nextEnqueue
 }
 
-func (o *orderQueueObserver) OnEnqueue(param.AccountID, int) {
+func (o *orderQueueObserver) OnEnqueue(id param.AccountID, _ int) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.nextEnqueue != nil {
-		close(o.nextEnqueue)
+		o.nextEnqueue <- id
 		o.nextEnqueue = nil
+	}
+}
+
+func (o *orderQueueObserver) observeNextDequeue() <-chan param.AccountID {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.nextDequeue = make(chan param.AccountID, 1)
+	return o.nextDequeue
+}
+
+func (o *orderQueueObserver) OnDequeue(id param.AccountID, _ time.Duration) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.nextDequeue != nil {
+		o.nextDequeue <- id
+		o.nextDequeue = nil
 	}
 }
 
@@ -75,6 +95,7 @@ func (o *orderQueueObserver) submitCancellation() error {
 }
 
 type fakeEngine struct {
+	accountingMark              func(context.Context, domain.AccountID, string, string) (param.Price, bool, error)
 	queueObserver               orderQueueObserver
 	running                     bool
 	sink                        marketdata.Sink
@@ -108,9 +129,11 @@ type fakeEngine struct {
 	adjustmentBatchResults []engine.AdjustmentResult
 	submitCalls            []domain.Order
 	preTradeCalls          int
+	dropCopyCalls          int
 	execReportCalls        []domain.ExecutionReportInput
 	execReportRemainders   []string
-	execReportLeaves       []string
+	execReportTrades       []int
+	execReportVolume       string
 	execReportModels       []model.ExecutionReport
 	// Canned engine outcomes for the trading/spot-funds/group paths.
 	adjustmentAccepted         *domain.AdjustmentOutcomeAccepted
@@ -127,6 +150,8 @@ type fakeEngine struct {
 	emptyImmediatePersistence  bool
 	afterSubmitDecision        func()
 	afterOrderModel            func()
+	omitImmediateAmount        bool
+	immediateAmountKind        domain.OrderAmountKind
 	settleImmediateErr         error
 	execReportBlocks           []domain.AccountBlock
 	execReportOutcomes         []engine.BalanceOutcome
@@ -137,6 +162,7 @@ type fakeEngine struct {
 	// Canned dry-run outcome and recorded probes for the check path.
 	checkResult domain.CheckResult
 	checkProbes []domain.OrderProbe
+	dryRunCalls int
 
 	// configureErr, when set, is returned by ConfigurePolicy instead of the
 	// generic failure; it lets a test assert a specific wrapped sentinel
@@ -155,8 +181,6 @@ type fakeEngine struct {
 	failSubmit             bool
 	failExecReport         bool
 	renameAssetResolverErr error
-	submitEntered          chan domain.AccountID
-	submitRelease          <-chan struct{}
 }
 
 type configureCall struct {
@@ -422,7 +446,7 @@ func TestFakeEngineRejectsUnpublishedAssetOnEveryResolverPath(t *testing.T) {
 						Account:    account,
 						BaseAsset:  unpublished,
 						QuoteAsset: unpublished,
-					}, "",
+					}, domain.OrderDetail{},
 				)
 				return err
 			},
@@ -444,7 +468,7 @@ func TestFakeEngineRejectsUnpublishedAssetOnEveryResolverPath(t *testing.T) {
 						BaseAsset:  "published-base",
 						QuoteAsset: "published-quote",
 						Commission: &domain.Commission{Currency: unpublished},
-					}, "",
+					}, domain.OrderDetail{},
 				)
 				return err
 			},
@@ -972,18 +996,28 @@ func (e *fakeEngine) materializeFakeAccountAdjustmentBatch(
 		return nil, e.adjustmentReject, nil
 	}
 	if e.adjustmentNoop {
-		return nil, nil, nil
+		return make([]engine.AdjustmentResult, len(reqs)), nil, nil
 	}
-	if e.adjustmentBatchResults != nil {
-		return append([]engine.AdjustmentResult(nil), e.adjustmentBatchResults...), nil, nil
+	results := append([]engine.AdjustmentResult(nil), e.adjustmentBatchResults...)
+	if e.adjustmentBatchResults == nil {
+		results = make([]engine.AdjustmentResult, len(reqs))
+		for i := range results {
+			results[i].Accepted = e.adjustmentAccepted
+			if results[i].Accepted == nil {
+				results[i].Accepted = &domain.AdjustmentOutcomeAccepted{}
+			}
+		}
 	}
-	accepted := e.adjustmentAccepted
-	if accepted == nil {
-		accepted = &domain.AdjustmentOutcomeAccepted{}
-	}
-	results := make([]engine.AdjustmentResult, 0, len(reqs))
-	for range reqs {
-		results = append(results, engine.AdjustmentResult{Accepted: accepted})
+	for i, result := range results {
+		if result.Accepted == nil {
+			continue
+		}
+		if i >= len(reqs) {
+			return nil, nil, fmt.Errorf("accepted adjustment %d without a request", i)
+		}
+		if err := storetest.ValidateAdjustmentFixture(reqs[i], *result.Accepted); err != nil {
+			return nil, nil, fmt.Errorf("fake adjustment %d for %s: %w", i, reqs[i].Asset, err)
+		}
 	}
 	return results, nil, nil
 }
@@ -1068,6 +1102,13 @@ func (e *fakeEngine) materializeFakeExecutionReport(
 
 // MarketDataSink returns the stable no-op sink owned by this fake handle.
 func (e *fakeEngine) MarketDataSink() marketdata.Sink { return e.sink }
+
+func (e *fakeEngine) AccountingMark(ctx context.Context, account domain.AccountID, base, quote string) (param.Price, bool, error) {
+	if e.accountingMark != nil {
+		return e.accountingMark(ctx, account, base, quote)
+	}
+	return param.Price{}, false, nil
+}
 
 func (e *fakeEngine) Stop() {
 	if runtime, ok := fakeOrderAsyncEngines.LoadAndDelete(e); ok {
@@ -1459,7 +1500,7 @@ func (r *cancellationAwareOrderRealm) AppendAudit(ctx context.Context, entry sto
 // migrated, empty) store and writes one startup hydrate audit row, so a fresh
 // node already has exactly one audit row. It returns the node and the bound
 // realm handle for direct store assertions.
-func newTestNode(t *testing.T, eng *fakeEngine) (*localNode, store.RealmStore) {
+func newTestNode(t *testing.T, eng *fakeEngine, options ...LocalOption) (*localNode, store.RealmStore) {
 	t.Helper()
 	st := newMemoryStore("node.db")
 	ctx := context.Background()
@@ -1469,7 +1510,8 @@ func newTestNode(t *testing.T, eng *fakeEngine) (*localNode, store.RealmStore) {
 	t.Cleanup(func() { _ = st.Close() })
 
 	var seed engine.Snapshot
-	n, _, err := NewLocalNode(ctx, domain.DefaultRealm, st, fakeBuild(eng, &seed), failOnFatal(t))
+	options = append([]LocalOption{WithBalanceSeedCheck(pitengine.CheckBalanceSeed)}, options...)
+	n, _, err := NewLocalNode(ctx, domain.DefaultRealm, st, fakeBuild(eng, &seed), failOnFatal(t), options...)
 	if err != nil {
 		t.Fatalf("NewLocalNode: %v", err)
 	}
@@ -1483,11 +1525,12 @@ func newTestNode(t *testing.T, eng *fakeEngine) (*localNode, store.RealmStore) {
 // newTestNode but lets a test inject a failing realm decorator and its
 // fatal-shutdown hook; a test that expects no fail-stop passes failOnFatal(t).
 func newTestNodeWithStore(
-	t *testing.T, st store.Store, eng *fakeEngine, fatal func(error),
+	t *testing.T, st store.Store, eng *fakeEngine, fatal func(error), options ...LocalOption,
 ) *localNode {
 	t.Helper()
 	var seed engine.Snapshot
-	n, _, err := NewLocalNode(context.Background(), domain.DefaultRealm, st, fakeBuild(eng, &seed), fatal)
+	options = append([]LocalOption{WithBalanceSeedCheck(pitengine.CheckBalanceSeed)}, options...)
+	n, _, err := NewLocalNode(context.Background(), domain.DefaultRealm, st, fakeBuild(eng, &seed), fatal, options...)
 	if err != nil {
 		t.Fatalf("NewLocalNode: %v", err)
 	}
@@ -1521,7 +1564,7 @@ func seedTestPrincipal(t *testing.T, n *localNode) {
 	}
 	if eng, ok := n.currentEngine().(*fakeEngine); ok && eng.enforceResolver {
 		for _, code := range []string{"USD", "EUR", "AAPL"} {
-			if _, err := n.CreateAsset(ctx, domain.Asset{Code: code}, testCaller); err != nil &&
+			if _, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: code}, testCaller); err != nil &&
 				!errors.Is(err, domain.ErrAlreadyExists) {
 				t.Fatalf("CreateAsset(%s): %v", code, err)
 			}

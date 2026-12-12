@@ -30,6 +30,7 @@ import (
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 func policyFixtureClassifier(provider string) (bool, error) {
@@ -75,9 +76,9 @@ func policyFixture(t *testing.T) domain.TestExecutionPolicy {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fills, seconds := 2, int64(7)
+	fills, seconds, percent := 2, int64(7), "0.1"
 	return domain.TestExecutionPolicy{Rules: []domain.TestExecutionRule{
-		{Mask: mask, Mode: "split", PriceVariant: "best", Fills: &fills},
+		{Mask: mask, Mode: "split", PriceVariant: "best", Fills: &fills, CommissionPercent: &percent},
 		{Mask: mask, Mode: "rest", PriceVariant: "worst", Wait: &domain.TestExecutionWait{Kind: "finite", Seconds: &seconds}},
 	}}
 }
@@ -189,6 +190,7 @@ func TestTestPolicyReplaceRevisionsAndCopies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	*input.Rules[0].CommissionPercent = "2"
 	*input.Rules[0].Fills = 3
 	*input.Rules[1].Wait.Seconds = 11
 	input.Rules[1].Wait.Kind = "infinite"
@@ -196,11 +198,13 @@ func TestTestPolicyReplaceRevisionsAndCopies(t *testing.T) {
 	if !reflect.DeepEqual(identical, want) {
 		t.Fatal("returned state aliases caller input")
 	}
+	*previous.Policy.Rules[0].CommissionPercent = "3"
 	*previous.Policy.Rules[0].Fills = 9
 	*previous.Policy.Rules[1].Wait.Seconds = 29
 	if !reflect.DeepEqual(identical, want) {
 		t.Fatal("old and new state alias each other")
 	}
+	*identical.Policy.Rules[0].CommissionPercent = "4"
 	*identical.Policy.Rules[0].Fills = 8
 	*identical.Policy.Rules[1].Wait.Seconds = 19
 	identical.Policy.Rules[1].Wait.Kind = "infinite"
@@ -283,6 +287,34 @@ func TestTestPolicyStrictStoredRead(t *testing.T) {
 			t.Fatal("Replace created a missing policy")
 		}
 	})
+}
+
+func TestTestPolicyCommissionStoredText(t *testing.T) {
+	t.Parallel()
+	_, realm := newPolicyRealm(t)
+	id := createPolicyConnection(t, realm, "test-fixture", "commission-text")
+	mask, err := domain.ParseInstrumentMask("AAPL", "USD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, percent := range []string{"", "0", "0.1"} {
+		rule := domain.TestExecutionRule{Mask: mask, Mode: "execute", PriceVariant: "normal"}
+		want := `[{"mask":{"baseAsset":"AAPL","quoteAsset":"USD"},"mode":"execute","priceVariant":"normal"`
+		if percent != "" {
+			rule.CommissionPercent = &percent
+			want += `,"commissionPercent":"` + percent + `"`
+		}
+		want += `}]`
+		_, state, err := realm.ReplaceTestExecutionPolicy(t.Context(), id, domain.TestExecutionPolicy{Rules: []domain.TestExecutionRule{rule}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var text string
+		if err := realm.rawDB().QueryRow(`SELECT rules FROM trading_test_policy`).Scan(&text); err != nil || text != want {
+			t.Fatalf("stored text = %s, want %s: %v", text, want, err)
+		}
+		requirePolicyState(t, realm, id, state)
+	}
 }
 
 func TestTestPolicyReplaceTransaction(t *testing.T) {
@@ -645,7 +677,7 @@ func TestTestPolicyExportDoesNotClassify(t *testing.T) {
 		t.Fatalf("exported policies = %+v", archive.Data.TestExecutionPolicies)
 	}
 	row := archive.Data.TestExecutionPolicies[0]
-	got, err := decodeStoredTestExecutionPolicy(row.Revision, string(row.Rules))
+	got, err := relational.DecodeStoredTestExecutionPolicy(row.Revision, string(row.Rules))
 	if err != nil || row.Connection != id || !reflect.DeepEqual(got, want) {
 		t.Fatalf("exported row = %+v, decoded = %+v, error = %v", row, got, err)
 	}

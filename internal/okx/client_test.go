@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.openpit.dev/officer/internal/vendorhttp"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -385,8 +386,8 @@ func TestSignedCanceledContext(t *testing.T) {
 	client := testClient(t, "https://example.invalid", &http.Client{})
 	status, err := client.Signed(ctx, http.MethodGet, "/api/v5/test", nil, nil)
 	var urlErr *url.Error
-	if status != 0 || !errors.Is(err, context.Canceled) || !errors.As(err, &urlErr) {
-		t.Fatal("cancelled request lost its cancellation cause or transport type")
+	if status != 0 || !errors.Is(err, context.Canceled) || errors.As(err, &urlErr) {
+		t.Fatal("cancelled request lost cancellation or exposed the raw URL")
 	}
 }
 
@@ -578,5 +579,16 @@ func TestAccountUID(t *testing.T) {
 				t.Fatal("exact uid string was lost")
 			}
 		})
+	}
+}
+
+func TestHTTP200ErrorMessageBound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": "1", "msg": strings.Repeat("x", vendorhttp.ErrorBodyLimit+1), "data": []any{}})
+	}))
+	defer srv.Close()
+	_, err := testClient(t, srv.URL, srv.Client()).Signed(t.Context(), http.MethodGet, "/test", nil, nil)
+	if err == nil || !strings.Contains(err.Error(), vendorhttp.ErrTruncated.Error()) || len(err.Error()) > 1024 {
+		t.Fatalf("unbounded response error")
 	}
 }

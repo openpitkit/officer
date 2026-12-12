@@ -151,6 +151,10 @@ func (s *setMDErrSource) ListTradeRows(
 	return store.TradeListPage{}, nil
 }
 
+func (*setMDErrSource) ListBalanceRows(context.Context, store.BalanceListFilter) (store.BalanceListPage, error) {
+	return store.BalanceListPage{}, nil
+}
+
 func (s *setMDErrSource) ListLimits(
 	context.Context, domain.AccountID,
 ) (node.AccountLimits, error) {
@@ -178,7 +182,7 @@ func (s *setMDErrSource) ListAuditFiltered(
 func (s *setMDErrSource) CheckOrder(
 	context.Context, domain.OrderProbe,
 ) (domain.CheckResult, error) {
-	return domain.CheckResult{}, nil
+	return domain.CheckResult{Verdict: domain.VerdictAccept, Passed: true}, nil
 }
 
 func (s *setMDErrSource) SetMarketDataInstrumentEnabled(
@@ -314,7 +318,7 @@ func (s *setMDErrSource) CheckTradingConnection(ctx context.Context, id string) 
 	return trading.AccountInfo{}, domain.ErrNotImplemented
 }
 
-func (s *setMDErrSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument) error {
+func (s *setMDErrSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument, _ domain.MissingAssetPolicy) error {
 	return domain.ErrNotImplemented
 }
 
@@ -354,12 +358,16 @@ func (s *setMDErrSource) SendLiveOrder(ctx context.Context, o domain.Order, dest
 	return backend.VenueSendResult{}, domain.ErrNotImplemented
 }
 
-func (s *setMDErrSource) CreateAccount(ctx context.Context, account domain.Account) (domain.Account, error) {
+func (s *setMDErrSource) CreateAccount(ctx context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy) (domain.Account, error) {
 	return domain.Account{}, domain.ErrNotImplemented
 }
 
 func (s *setMDErrSource) UpdateAccount(ctx context.Context, oldID domain.AccountID, account domain.Account) (domain.Account, error) {
 	return domain.Account{}, domain.ErrNotImplemented
+}
+
+func (s *setMDErrSource) SetAccountStatus(context.Context, domain.AccountID, domain.AccountStatus) error {
+	return domain.ErrNotImplemented
 }
 
 func (s *setMDErrSource) DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error {
@@ -378,7 +386,7 @@ func (s *setMDErrSource) DeleteAsset(ctx context.Context, code string, force boo
 	return domain.ErrNotImplemented
 }
 
-func (s *setMDErrSource) CreateGroup(ctx context.Context, group domain.AccountGroup) (domain.AccountGroup, error) {
+func (s *setMDErrSource) CreateGroup(ctx context.Context, group domain.AccountGroup, missingAsset domain.MissingAssetPolicy) (domain.AccountGroup, error) {
 	return domain.AccountGroup{}, domain.ErrNotImplemented
 }
 
@@ -390,7 +398,11 @@ func (s *setMDErrSource) DeleteGroup(ctx context.Context, code string, force boo
 	return domain.ErrNotImplemented
 }
 
-func (s *setMDErrSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string) error {
+func (s *setMDErrSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) error {
+	return domain.ErrNotImplemented
+}
+
+func (s *setMDErrSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
 	return domain.ErrNotImplemented
 }
 
@@ -398,19 +410,19 @@ func (s *setMDErrSource) ApplyExecutionReport(ctx context.Context, in domain.Exe
 	return engine.ExecutionReportResult{}, frameworkmcp.Attestation{}, domain.ErrNotImplemented
 }
 
-func (s *setMDErrSource) ApplyAdjustment(ctx context.Context, account domain.AccountID, externalID domain.ExternalID, req domain.AdjustmentRequest, missing domain.MissingAccountPolicy) (domain.AccountAdjustmentRecord, error) {
+func (s *setMDErrSource) ApplyAdjustment(ctx context.Context, account domain.AccountID, externalID domain.ExternalID, req domain.AdjustmentRequest, missing domain.MissingAccountPolicy, _ domain.MissingAssetPolicy) (domain.AccountAdjustmentRecord, error) {
 	return domain.AccountAdjustmentRecord{}, domain.ErrNotImplemented
 }
 
-func (s *setMDErrSource) PutRateLimit(ctx context.Context, limit domain.LimitRate, write domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitRate, error) {
+func (s *setMDErrSource) PutRateLimit(ctx context.Context, limit domain.LimitRate, write domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitRate, error) {
 	return domain.LimitRate{}, domain.ErrNotImplemented
 }
 
-func (s *setMDErrSource) PutOrderSizeLimit(ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitOrderSize, error) {
+func (s *setMDErrSource) PutOrderSizeLimit(ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitOrderSize, error) {
 	return domain.LimitOrderSize{}, domain.ErrNotImplemented
 }
 
-func (s *setMDErrSource) PutPositionLimit(ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitPosition, error) {
+func (s *setMDErrSource) PutPositionLimit(ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitPosition, error) {
 	return domain.LimitPosition{}, domain.ErrNotImplemented
 }
 

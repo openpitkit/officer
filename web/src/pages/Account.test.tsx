@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as AccountPnlResetModule from "@/api/accountPnlReset";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nextProvider } from "react-i18next";
@@ -29,7 +30,12 @@ import { ApiError } from "@/framework";
 import i18n from "@/i18n";
 import { setAccountScope } from "@/lib/accountScope";
 import { Account } from "@/pages/Account";
-import { accountRow, renderWithApi } from "@/test/apiClient";
+import {
+  accountRow,
+  renderWithApi,
+  type RenderWithApiOptions,
+} from "@/test/apiClient";
+import { storeDecimals } from "@/test/pageHelpers";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 
@@ -47,7 +53,7 @@ vi.mock("@/api/usePreMigrationBackups", () => ({
 }));
 vi.mock("@/api/credentialStorage");
 vi.mock("@/api/accountPnlReset", async () => ({
-  ...(await vi.importActual<typeof import("@/api/accountPnlReset")>(
+  ...(await vi.importActual<typeof AccountPnlResetModule>(
     "@/api/accountPnlReset",
   )),
   resetRealizedAccountPnl: vi.fn(),
@@ -84,7 +90,7 @@ function answering(account: AccountRecord) {
   fetchAccountsMock.mockResolvedValue([account]);
 }
 
-function renderAccount() {
+function renderAccount(auth: RenderWithApiOptions["auth"] = {}) {
   renderWithApi(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-officer-test-theme" defaultMode="light">
@@ -101,6 +107,7 @@ function renderAccount() {
       </ThemeProvider>
     </I18nextProvider>,
     {
+      auth,
       api: {
         fetchAccounts: fetchAccountsMock,
         setAccountCurrency: setAccountCurrencyMock,
@@ -135,6 +142,26 @@ beforeEach(async () => {
 });
 
 describe("Account page", () => {
+  it("keeps notes and unblock but hides currency and reset when archived", async () => {
+    setAccountScope({
+      accounts: false,
+      account: "main",
+      accountPnlReset: true,
+    });
+    answering({ ...blockedMain, status: "archived" });
+    renderAccount();
+    expect(await screen.findByText("archived")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Unblock" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", {
+        name: /^Edit (account|group)|^Reset realized/,
+      }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Edit reference notes" }),
+    ).toBeVisible();
+  });
+
   it("keeps vertical account settings with all metadata, counts, warnings and actions", async () => {
     answering(
       mainAccount({
@@ -202,6 +229,12 @@ describe("Account page", () => {
       screen.getByRole("button", { name: /^Delete main: Account identity/ }),
     ).toBeDisabled();
   });
+  it("shows every digit of the P&L whatever tables show", async () => {
+    storeDecimals(1);
+    answering(mainAccount({ pnl: "12.98760" }));
+    renderAccount();
+    expect(await screen.findByText("+12.9876")).toBeVisible();
+  });
   it("shows authoritative P&L and confirms a supported single-account reset before refreshing", async () => {
     setAccountScope({
       accounts: false,
@@ -209,7 +242,7 @@ describe("Account page", () => {
       accountPnlReset: true,
     });
     vi.mocked(resetRealizedAccountPnl).mockResolvedValue();
-    answering(mainAccount({ pnl: "-12" }));
+    answering(mainAccount({ pnl: "-1012.00" }));
     renderAccount();
     const action = await screen.findByRole("button", {
       name: "Reset realized P&L for main",
@@ -218,7 +251,9 @@ describe("Account page", () => {
       screen.queryByRole("button", { name: "Daily P&L reset" }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Account settings" })).toBeVisible();
-    expect(screen.getByText("-12")).toHaveClass("text-[var(--pnl-neg)]");
+    expect(
+      screen.getByText("-1\u202f012", { normalizer: (text) => text }),
+    ).toHaveClass("text-[var(--pnl-neg)]");
     expect(resetRealizedAccountPnl).not.toHaveBeenCalled();
     await userEvent.setup().click(action);
     expect(screen.getByRole("alertdialog")).toHaveTextContent(
@@ -304,7 +339,11 @@ describe("Account page", () => {
     await user.type(field, "EUR");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    expect(setAccountCurrencyMock).toHaveBeenCalledWith("main", "EUR");
+    expect(setAccountCurrencyMock).toHaveBeenCalledWith(
+      "main",
+      "EUR",
+      "reject",
+    );
     await waitFor(() =>
       expect(
         screen.queryByRole("dialog", { name: "Edit account currency" }),
@@ -313,23 +352,41 @@ describe("Account page", () => {
     await waitFor(() => expect(fetchAccountsMock).toHaveBeenCalledTimes(2));
   });
 
-  it("warns in the currency dialog that the account holds positions", async () => {
-    const user = userEvent.setup();
-    answering(mainAccount({ positionCount: 3 }));
-    renderAccount();
+  it.each(["USD", ""])(
+    "warns about changing the currency of positions only after assignment (%s)",
+    async (currency) => {
+      const user = userEvent.setup();
+      answering(
+        mainAccount({
+          currency,
+          effectiveCurrency: currency,
+          positionCount: 1,
+        }),
+      );
+      renderAccount();
 
-    await user.click(
-      await screen.findByRole("button", { name: "Edit account currency" }),
-    );
+      await user.click(
+        await screen.findByRole("button", { name: "Edit account currency" }),
+      );
 
-    expect(
-      within(
+      const dialog = within(
         screen.getByRole("dialog", { name: "Edit account currency" }),
-      ).getByText(
-        "This account holds non-zero positions or P&L. The backend will reject a change that would alter its effective currency.",
-      ),
-    ).toBeInTheDocument();
-  });
+      );
+      expect(
+        dialog.getByText(
+          "Changing the effective currency resets this account's realized P&L to 0.",
+        ),
+      ).toBeInTheDocument();
+      const hint = dialog.queryByText(
+        "This account holds non-zero positions. The backend will reject a change that would alter its effective currency.",
+      );
+      if (currency === "") {
+        expect(hint).not.toBeInTheDocument();
+      } else {
+        expect(hint).toBeInTheDocument();
+      }
+    },
+  );
 
   it("blocks the default account through the shared dialog", async () => {
     const user = userEvent.setup();
@@ -379,6 +436,36 @@ describe("Account page", () => {
     expect(
       await screen.findByRole("heading", { name: "Account mode" }),
     ).toBeVisible();
+  });
+
+  it("shows the settings tab to a host allowed only the P&L reset schedule", () => {
+    setAccountScope({
+      accounts: false,
+      account: "main",
+      accountPnlReset: true,
+    });
+    answering(mainAccount());
+    renderAccount({ can: (id) => id !== "account-mode.get" });
+
+    expect(
+      screen.getByRole("tab", { name: "Account settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the settings tab when neither settings section is allowed", () => {
+    setAccountScope({
+      accounts: false,
+      account: "main",
+      accountPnlReset: true,
+    });
+    answering(mainAccount());
+    renderAccount({
+      can: (id) =>
+        id !== "account-mode.get" && id !== "account-pnl-reset-schedule.get",
+    });
+
+    expect(screen.queryByRole("tab", { name: "Account settings" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Account" })).toBeInTheDocument();
   });
 
   it("says the account is not in the database and the next start follows the saved mode", async () => {

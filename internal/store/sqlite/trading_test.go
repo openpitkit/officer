@@ -142,7 +142,7 @@ func TestDeleteTradingConnectionPreservesOrderHistory(t *testing.T) {
 	ctx, rs, connection := seedTradingFixtures(t)
 	order := createTradingOrder(t, ctx, rs)
 	link := domain.VenueOrder{Order: order.ExternalID, Connection: connection.ExternalID, Route: "{}", ClientOrderID: "delete-guard"}
-	if _, err := rs.CreateVenueOrder(ctx, link); err != nil {
+	if _, err := rs.CreateVenueOrder(ctx, link, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := rs.DeleteTradingConnection(ctx, connection.ExternalID); !errors.Is(err, domain.ErrConflict) {
@@ -328,6 +328,82 @@ func TestDeleteTradingInstrument(t *testing.T) {
 	}
 }
 
+func TestTradingInstrumentPendingOrder(t *testing.T) {
+	t.Parallel()
+	for _, resolution := range []string{"acknowledged", "cancelled"} {
+		t.Run(resolution, func(t *testing.T) {
+			t.Parallel()
+			ctx, rs, connection := seedTradingFixtures(t)
+			order := createTradingOrder(t, ctx, rs)
+			instrument := domain.TradingInstrument{
+				Connection: connection.ExternalID, ExternalSymbol: "AAPL", Enabled: true,
+				BaseAsset: order.BaseAsset, QuoteAsset: order.QuoteAsset,
+			}
+			if err := rs.UpsertTradingInstrument(ctx, instrument); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := rs.CreateVenueOrder(ctx, domain.VenueOrder{
+				Order: order.ExternalID, Connection: connection.ExternalID, Route: "{}", ClientOrderID: "pending",
+			}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := rs.MarkVenueOrderSendAttempted(ctx, order.ExternalID); err != nil {
+				t.Fatal(err)
+			}
+			if err := rs.UpsertTradingInstrument(ctx, instrument); err != nil {
+				t.Fatalf("unchanged mapping: %v", err)
+			}
+			instrument.Enabled = false
+			if err := rs.UpsertTradingInstrument(ctx, instrument); err != nil {
+				t.Fatalf("disable: %v", err)
+			}
+			instrument.Enabled = true
+			if err := rs.UpsertTradingInstrument(ctx, instrument); err != nil {
+				t.Fatalf("enable: %v", err)
+			}
+			other := instrument
+			other.ExternalSymbol, other.BaseAsset = "MSFT", "MSFT"
+			if err := rs.UpsertTradingInstrument(ctx, other); err != nil {
+				t.Fatalf("other pair: %v", err)
+			}
+			changed := instrument
+			changed.QuoteAsset = "EUR"
+			if err := rs.RequireTradingInstrumentChange(ctx, connection.ExternalID, "AAPL", &instrument); err != nil {
+				t.Fatalf("preflight unchanged: %v", err)
+			}
+			if err := rs.RequireTradingInstrumentChange(ctx, connection.ExternalID, "AAPL", &changed); !errors.Is(err, domain.ErrTradingMappingPending) {
+				t.Fatalf("preflight remap: %v", err)
+			}
+			if err := rs.UpsertTradingInstrument(ctx, changed); !errors.Is(err, domain.ErrTradingMappingPending) {
+				t.Fatalf("remap: %v", err)
+			}
+			if err := rs.DeleteTradingInstrument(ctx, connection.ExternalID, "AAPL"); !errors.Is(err, domain.ErrTradingMappingPending) {
+				t.Fatalf("delete: %v", err)
+			}
+			got, ok, err := rs.FindTradingInstrument(ctx, connection.ExternalID, order.BaseAsset, order.QuoteAsset)
+			if err != nil || !ok || got != instrument {
+				t.Fatalf("mapping = %+v, found = %t, error = %v", got, ok, err)
+			}
+			if resolution == "acknowledged" {
+				if err := rs.SetVenueOrderID(ctx, order.ExternalID, "venue-id"); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := rs.UpdateOrderStatus(ctx, order.ExternalID, domain.OrderStatusCancelled); err != nil {
+				t.Fatal(err)
+			}
+			if err := rs.RequireTradingInstrumentChange(ctx, connection.ExternalID, "AAPL", &changed); err != nil {
+				t.Fatalf("preflight resolved: %v", err)
+			}
+			if err := rs.UpsertTradingInstrument(ctx, changed); err != nil {
+				t.Fatal(err)
+			}
+			if err := rs.DeleteTradingInstrument(ctx, connection.ExternalID, "AAPL"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestRemoveTradingAccess(t *testing.T) {
 	t.Parallel()
 	ctx, rs, connection := seedTradingFixtures(t)
@@ -449,7 +525,7 @@ func TestEarliestVenueOrderTime(t *testing.T) {
 		link, err := rs.CreateVenueOrder(ctx, domain.VenueOrder{
 			Order: order.ExternalID, Connection: connection, Route: `{}`,
 			ClientOrderID: order.ExternalID.String(),
-		})
+		}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -581,6 +657,39 @@ func TestCreateTradingConnectionRefusesFeeAccount(t *testing.T) {
 				t.Fatalf("refused create persisted connection: found=%v err=%v", found, err)
 			}
 		})
+	}
+}
+
+func TestArchiveRefusesOutstandingFeeTarget(t *testing.T) {
+	t.Parallel()
+	ctx, rs, connection := seedTradingFixtures(t)
+	requireFees := func(provider string) (bool, error) { return provider == connection.Provider, nil }
+	if err := rs.PutTradingAccess(ctx, domain.TradingAccess{Connection: connection.ExternalID, Account: "acc-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.SetAccountArchived(ctx, "acc-1", true, requireFees); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("implicit fee target: %v", err)
+	}
+	if err := rs.SetTradingConnectionFeeAccount(ctx, connection.ExternalID, "acc-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.SetAccountArchived(ctx, "acc-1", true, requireFees); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("explicit fee target: %v", err)
+	}
+	if a, ok, err := rs.GetAccount(ctx, "acc-1"); err != nil || !ok || a.Archived {
+		t.Fatalf("archive after refusal: %+v, %v", a, err)
+	}
+	if err := rs.SetTradingConnectionFeeAccount(ctx, connection.ExternalID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.SetAccountArchived(ctx, "acc-1", true, func(string) (bool, error) { return false, nil }); err != nil {
+		t.Fatalf("provider with linked fees only: %v", err)
+	}
+	if _, err := rs.CreateAccount(ctx, domain.Account{Code: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rs.SetAccountArchived(ctx, "other", true, requireFees); err != nil {
+		t.Fatalf("unrelated implicit destination: %v", err)
 	}
 }
 
@@ -984,7 +1093,7 @@ func TestTradingGroupAccessPutReplaceRemove(t *testing.T) {
 	}
 	// A default currency materialises the default group as a row with an
 	// empty code; no grant may ever reach it.
-	if err := rs.SetGroupCurrency(ctx, "", "USD"); err != nil {
+	if err := rs.SetGroupCurrency(ctx, "", store.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatal(err)
 	}
 	check := func(step string, want ...domain.TradingAccess) {
@@ -1177,7 +1286,34 @@ func TestVenueOrderCreateGetFindAndUniqueness(t *testing.T) {
 		Route:         `{"time_in_force":"day"}`,
 		ClientOrderID: "client-1",
 	}
-	created, err := rs.CreateVenueOrder(ctx, link)
+	expected := domain.TradingInstrument{
+		Connection: connection.ExternalID, ExternalSymbol: "AAPL", BaseAsset: "AAPL", QuoteAsset: "USD", Enabled: true,
+	}
+	if err := rs.UpsertTradingInstrument(ctx, expected); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"symbol", "base", "quote", "connection", "enabled"} {
+		wrong := expected
+		switch field {
+		case "symbol":
+			wrong.ExternalSymbol = "different"
+		case "base":
+			wrong.BaseAsset = "missing"
+		case "quote":
+			wrong.QuoteAsset = "missing"
+		case "connection":
+			wrong.Connection = "missing"
+		case "enabled":
+			wrong.Enabled = false
+		}
+		if _, err := rs.CreateVenueOrder(ctx, link, &wrong); !errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("mismatched %s: %v", field, err)
+		}
+		if _, ok, err := rs.GetVenueOrder(ctx, link.Order); err != nil || ok {
+			t.Fatalf("mismatched %s created link: %v, %v", field, ok, err)
+		}
+	}
+	created, err := rs.CreateVenueOrder(ctx, link, &expected)
 	if err != nil {
 		t.Fatalf("CreateVenueOrder: %v", err)
 	}
@@ -1208,12 +1344,12 @@ func TestVenueOrderCreateGetFindAndUniqueness(t *testing.T) {
 		t.Fatalf("FindVenueOrderByClientID(missing): ok=%v err=%v", ok, err)
 	}
 
-	if _, err := rs.CreateVenueOrder(ctx, link); !errors.Is(err, domain.ErrAlreadyExists) {
+	if _, err := rs.CreateVenueOrder(ctx, link, nil); !errors.Is(err, domain.ErrAlreadyExists) {
 		t.Fatalf("duplicate Officer order link error = %v", err)
 	}
 	duplicateClient := link
 	duplicateClient.Order = secondOrder.ExternalID
-	if _, err := rs.CreateVenueOrder(ctx, duplicateClient); !errors.Is(err, domain.ErrAlreadyExists) {
+	if _, err := rs.CreateVenueOrder(ctx, duplicateClient, nil); !errors.Is(err, domain.ErrAlreadyExists) {
 		t.Fatalf("duplicate client order id error = %v", err)
 	}
 	acknowledgedAtCreate := link
@@ -1222,7 +1358,7 @@ func TestVenueOrderCreateGetFindAndUniqueness(t *testing.T) {
 	acknowledgedAtCreate.SendAttempted = true
 	acknowledgedAtCreate.VenueOrderID = "venue-2"
 	if _, err := rs.CreateVenueOrder(
-		ctx, acknowledgedAtCreate,
+		ctx, acknowledgedAtCreate, nil,
 	); !internalFailureAnswer(err) {
 		t.Fatalf("pre-acknowledged create error = %v", err)
 	}
@@ -1231,21 +1367,21 @@ func TestVenueOrderCreateGetFindAndUniqueness(t *testing.T) {
 	sendAttemptedAtCreate.ClientOrderID = "client-3"
 	sendAttemptedAtCreate.SendAttempted = true
 	if _, err := rs.CreateVenueOrder(
-		ctx, sendAttemptedAtCreate,
+		ctx, sendAttemptedAtCreate, nil,
 	); !internalFailureAnswer(err) {
 		t.Fatalf("send-attempted create error = %v", err)
 	}
 	unknownOrder := link
 	unknownOrder.Order = "missing"
 	unknownOrder.ClientOrderID = "missing-order"
-	if _, err := rs.CreateVenueOrder(ctx, unknownOrder); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := rs.CreateVenueOrder(ctx, unknownOrder, nil); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("unknown Officer order error = %v", err)
 	}
 	unknownConnection := link
 	unknownConnection.Order = secondOrder.ExternalID
 	unknownConnection.Connection = "missing"
 	unknownConnection.ClientOrderID = "missing-connection"
-	if _, err := rs.CreateVenueOrder(ctx, unknownConnection); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := rs.CreateVenueOrder(ctx, unknownConnection, nil); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("unknown venue connection error = %v", err)
 	}
 }
@@ -1262,7 +1398,7 @@ func TestVenueOrderAcknowledgementAndDelete(t *testing.T) {
 			Connection:    connection.ExternalID,
 			Route:         `{}`,
 			ClientOrderID: []string{"client-1", "client-2", "client-3"}[i],
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatalf("CreateVenueOrder(%d): %v", i, err)
 		}
 	}
@@ -1353,7 +1489,7 @@ func TestListOpenVenueOrdersUsesDomainTerminalStatuses(t *testing.T) {
 				Connection:    connection.ExternalID,
 				Route:         `{}`,
 				ClientOrderID: string(test.status),
-			}); err != nil {
+			}, nil); err != nil {
 				t.Fatalf("CreateVenueOrder: %v", err)
 			}
 			test.order = order.ExternalID
@@ -1366,7 +1502,7 @@ func TestListOpenVenueOrdersUsesDomainTerminalStatuses(t *testing.T) {
 		Connection:    connection.ExternalID,
 		Route:         `{}`,
 		ClientOrderID: sharedClientID,
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("CreateVenueOrder(first shared client id): %v", err)
 	}
 	secondConnection, err := rs.CreateTradingConnection(
@@ -1389,7 +1525,7 @@ func TestListOpenVenueOrdersUsesDomainTerminalStatuses(t *testing.T) {
 		Connection:    secondConnection.ExternalID,
 		Route:         `{}`,
 		ClientOrderID: sharedClientID,
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("CreateVenueOrder(second shared client id): %v", err)
 	}
 

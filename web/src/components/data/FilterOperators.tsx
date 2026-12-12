@@ -16,7 +16,7 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import { useEffect, useRef } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -30,7 +30,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { compareDecimalStrings } from "@/lib/numberStep";
+import { compareDecimalStrings, numberTextRefusal } from "@/lib/numberStep";
 import { ClearInlineButton } from "./FilterBar";
 import {
   OPERATORS,
@@ -46,6 +46,7 @@ export interface FilterOperatorSelectProps {
   /** Accessible name for the operator menu. */
   ariaLabel?: string;
   value?: string;
+  refused?: boolean;
   onChange?: (operator: string) => void;
   width?: number;
   style?: CSSProperties;
@@ -56,6 +57,7 @@ export function FilterOperatorSelect({
   type = "text",
   options,
   ariaLabel = "Filter operator",
+  refused,
   value,
   onChange,
   width = 130,
@@ -65,7 +67,7 @@ export function FilterOperatorSelect({
 
   return (
     <Select
-      value={value ?? operators[0]?.value}
+      value={refused ? "" : (value ?? operators[0]?.value)}
       onValueChange={(next) => onChange?.(next)}
     >
       <SelectTrigger
@@ -93,33 +95,35 @@ export function FilterOperatorSelect({
   );
 }
 
-export interface SegmentedOption {
-  value: string;
+export interface SegmentedOption<Value extends string = string> {
+  value: Value;
   label: string;
+  icon?: ReactNode;
+  title?: string;
   /** Disable this option. */
   disabled?: boolean;
 }
 
-export interface SegmentedProps {
+export interface SegmentedProps<Value extends string = string> {
   /** Disable every option. */
   disabled?: boolean;
   /** Accessible name for the group of options. */
   ariaLabel?: string;
-  options: SegmentedOption[];
-  value?: string;
-  onChange?: (value: string) => void;
+  options: SegmentedOption<Value>[];
+  value?: Value;
+  onChange?: (value: Value) => void;
   style?: CSSProperties;
 }
 
 /** Inline segmented control for short facets. */
-export function Segmented({
+export function Segmented<Value extends string = string>({
   options,
   value,
   onChange,
   style,
   disabled,
   ariaLabel,
-}: SegmentedProps) {
+}: SegmentedProps<Value>) {
   return (
     <div
       className="inline-flex h-8 overflow-hidden rounded-card border border-border bg-bg"
@@ -145,8 +149,10 @@ export function Segmented({
             )}
             onClick={() => onChange?.(option.value)}
             aria-pressed={active}
+            title={option.title}
             disabled={disabled || option.disabled}
           >
+            {option.icon}
             {option.label}
           </Button>
         );
@@ -156,7 +162,9 @@ export function Segmented({
 }
 
 export interface TextFilterProps {
+  trim: boolean;
   operator?: string;
+  refused?: boolean;
   /** Localized operator options forwarded to the inner select. */
   operators?: OperatorOption[];
   value?: string;
@@ -178,7 +186,9 @@ export interface TextFilterProps {
 
 /** Operator + value for a text column. */
 export function TextFilter({
+  trim,
   operator = "contains",
+  refused,
   operators,
   value = "",
   onOperatorChange,
@@ -209,12 +219,13 @@ export function TextFilter({
         style={fluid ? undefined : { width: inputWidth }}
       >
         <Input
+          trim={trim}
           value={value}
           placeholder={placeholder}
           title={title}
           spellCheck={false}
           className={cn("h-8 text-xs", clearable && "pr-7")}
-          onChange={(event) => onValueChange?.(event.target.value)}
+          onValueChange={(next) => onValueChange?.(next)}
         />
         {clearable && (
           <ClearInlineButton label={clearLabel} onClick={() => onClear?.()} />
@@ -225,6 +236,7 @@ export function TextFilter({
         options={operators}
         ariaLabel={operatorAriaLabel ?? fallbackOperatorLabel}
         value={operator}
+        refused={refused}
         onChange={onOperatorChange}
         width={140}
       />
@@ -236,13 +248,17 @@ export interface NumberRangeFilterProps {
   /** Restrict both bounds to unsigned whole numbers. */
   integerOnly?: boolean;
   operator?: string;
+  refused?: boolean;
   /** Localized operator options forwarded to the inner select. */
   operators?: OperatorOption[];
   operatorAriaLabel?: string;
   min?: string | number;
   max?: string | number;
   onOperatorChange?: (op: string) => void;
+  /** Receives every typed text, a refused one included; the field shows the
+   *  refusal and the parent must not apply it. */
   onMinChange?: (v: string) => void;
+  /** Same as {@link onMinChange}. */
   onMaxChange?: (v: string) => void;
   /** Accessible name + tooltip for each inline reset icon. */
   clearLabel?: string;
@@ -255,6 +271,7 @@ export interface NumberRangeFilterProps {
 export function NumberRangeFilter({
   integerOnly = false,
   operator = "between",
+  refused,
   operators,
   operatorAriaLabel,
   min = "",
@@ -272,16 +289,18 @@ export function NumberRangeFilter({
   const wrapperClass = cn(fluid && "min-w-0 flex-1");
   const minValue = String(min);
   const maxValue = String(max);
+  const isBound = (value: string) =>
+    value !== "" &&
+    numberTextRefusal(value, { integerOnly, signed: !integerOnly }) === null;
   const rangeInvalid =
     !single &&
-    minValue.trim() !== "" &&
-    maxValue.trim() !== "" &&
+    isBound(minValue) &&
+    isBound(maxValue) &&
     compareDecimalStrings(minValue, maxValue) === 1;
-  const rangeValidity = rangeInvalid ? t("filters.invalidRange") : "";
 
   return (
     <div
-      className={cn("flex items-center gap-2", fluid && "w-full")}
+      className={cn("flex items-start gap-2", fluid && "w-full")}
       style={style}
     >
       <FilterOperatorSelect
@@ -289,12 +308,17 @@ export function NumberRangeFilter({
         options={operators}
         ariaLabel={operatorAriaLabel}
         value={operator}
+        refused={refused}
         onChange={onOperatorChange}
         width={122}
       />
       <NumberStepper
         value={minValue}
-        placeholder={single ? "Value" : "Min"}
+        placeholder={
+          single
+            ? t("filters.placeholders.value")
+            : t("filters.placeholders.min")
+        }
         min={integerOnly ? "0" : null}
         integerOnly={integerOnly}
         className={wrapperClass}
@@ -303,12 +327,11 @@ export function NumberRangeFilter({
         onChange={(value) => onMinChange?.(value)}
         onClear={onMinChange === undefined ? undefined : () => onMinChange("")}
         clearLabel={clearLabel}
-        customValidity={rangeValidity}
       />
       {!single && (
         <NumberStepper
           value={maxValue}
-          placeholder="Max"
+          placeholder={t("filters.placeholders.max")}
           min={integerOnly ? "0" : null}
           integerOnly={integerOnly}
           className={wrapperClass}
@@ -319,7 +342,7 @@ export function NumberRangeFilter({
             onMaxChange === undefined ? undefined : () => onMaxChange("")
           }
           clearLabel={clearLabel}
-          customValidity={rangeValidity}
+          customValidity={rangeInvalid ? t("filters.invalidRange") : ""}
         />
       )}
     </div>
@@ -335,6 +358,7 @@ const TIME_PRESETS: SegmentedOption[] = [
 
 export interface TimeRangeFilterProps {
   operator?: string;
+  refused?: boolean;
   /** Localized operator options forwarded to the inner select. */
   operators?: OperatorOption[];
   operatorAriaLabel?: string;
@@ -385,6 +409,7 @@ export function DateTimeField({
   return (
     <span className={cn("relative block min-w-0", className)} style={style}>
       <Input
+        trim={false}
         ref={inputRef}
         type="datetime-local"
         id={id}
@@ -407,6 +432,7 @@ export function DateTimeField({
 /** Operator + datetime input(s) + quick presets. */
 export function TimeRangeFilter({
   operator = "between",
+  refused,
   operators,
   operatorAriaLabel,
   presets,
@@ -441,6 +467,7 @@ export function TimeRangeFilter({
           options={operators}
           ariaLabel={operatorAriaLabel}
           value={operator}
+          refused={refused}
           onChange={onOperatorChange}
           width={fluid ? undefined : 122}
         />

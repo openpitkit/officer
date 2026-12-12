@@ -96,6 +96,8 @@ const (
 	AuditDetailSetAccountNotes                 AuditDetailCode = "set_account_notes"
 	AuditDetailDeleteAccount                   AuditDetailCode = "delete_account"
 	AuditDetailDeleteAccountForceRefused       AuditDetailCode = "delete_account_force_refused"
+	AuditDetailArchiveAccount                  AuditDetailCode = "archive_account"
+	AuditDetailReactivateAccount               AuditDetailCode = "reactivate_account"
 	AuditDetailUpdateAccount                   AuditDetailCode = "update_account"
 	AuditDetailRenameAccountNewRecord          AuditDetailCode = "rename_account_new_record"
 	AuditDetailRenameAccountOldRecord          AuditDetailCode = "rename_account_old_record"
@@ -111,6 +113,7 @@ const (
 	AuditDetailSetAccountGroupCurrencyRefused  AuditDetailCode = "set_account_group_currency_refused"
 	AuditDetailSetAccountCurrency              AuditDetailCode = "set_account_currency"
 	AuditDetailResetAccountPnl                 AuditDetailCode = "reset_account_pnl"
+	AuditDetailResetAccountsPnl                AuditDetailCode = "reset_accounts_pnl"
 	AuditDetailResetAccountPnlPreviousHalt     AuditDetailCode = "reset_account_pnl_previous_halt"
 	AuditDetailSetAccountCurrencyRefused       AuditDetailCode = "set_account_currency_refused"
 	AuditDetailSetGroupCurrency                AuditDetailCode = "set_group_currency"
@@ -131,6 +134,7 @@ const (
 	AuditDetailDeleteGroupCurrencyRefused      AuditDetailCode = "delete_group_currency_refused"
 	AuditDetailCreateAsset                     AuditDetailCode = "create_asset"
 	AuditDetailAutoCreateAsset                 AuditDetailCode = "auto_create_asset"
+	AuditDetailCreateAssetOnRequest            AuditDetailCode = "create_asset_on_request"
 	AuditDetailUpdateAsset                     AuditDetailCode = "update_asset"
 	AuditDetailRenameAssetNewRecord            AuditDetailCode = "rename_asset_new_record"
 	AuditDetailRenameAssetOldRecord            AuditDetailCode = "rename_asset_old_record"
@@ -196,6 +200,10 @@ const (
 	AuditDetailSetAccessModeToken              AuditDetailCode = "set_access_mode_token"
 	AuditDetailIssueAPIToken                   AuditDetailCode = "issue_api_token"
 	AuditDetailIssueAgentToken                 AuditDetailCode = "issue_agent_token"
+	AuditDetailSaveRole                        AuditDetailCode = "save_role"
+	AuditDetailSetPrincipalAccess              AuditDetailCode = "set_principal_access"
+	AuditDetailSetPrincipalState               AuditDetailCode = "set_principal_state"
+	AuditDetailRemovePrincipal                 AuditDetailCode = "remove_principal"
 	AuditDetailGenerateSigningKey              AuditDetailCode = "generate_signing_key"
 	AuditDetailImportSigningKey                AuditDetailCode = "import_signing_key"
 	AuditDetailEnableESign                     AuditDetailCode = "enable_esign"
@@ -221,6 +229,8 @@ var auditDetailTemplates = map[AuditDetailCode]string{
 	AuditDetailSetAccountNotes:                 "Account {{account}} notes changed",
 	AuditDetailDeleteAccount:                   "Account {{account}} deleted",
 	AuditDetailDeleteAccountForceRefused:       "Account {{account}} forced deletion refused: {{refusal}}",
+	AuditDetailArchiveAccount:                  "Account {{account}} archived",
+	AuditDetailReactivateAccount:               "Account {{account}} reactivated",
 	AuditDetailUpdateAccount:                   "Account {{account}} updated",
 	AuditDetailRenameAccountNewRecord:          "Account {{from}} → {{to}} updated (record under the new code)",
 	AuditDetailRenameAccountOldRecord:          "Account {{from}} → {{to}} updated (record under the old code)",
@@ -236,6 +246,7 @@ var auditDetailTemplates = map[AuditDetailCode]string{
 	AuditDetailSetAccountGroupCurrencyRefused:  "Account {{account}} group change refused (currency {{from}} → {{to}}): {{refusal}}",
 	AuditDetailSetAccountCurrency:              "Account {{account}} currency changed: {{from}} → {{to}}",
 	AuditDetailResetAccountPnl:                 "Account {{account}} realized P&L reset to 0; previous value {{previousPnl}}",
+	AuditDetailResetAccountsPnl:                "Realized P&L reset on {{applied}} of {{selected}} accounts in {{durationMs}} ms. Already recorded {{recorded}}. Failed {{failed}}.",
 	AuditDetailResetAccountPnlPreviousHalt:     "Account {{account}} realized P&L reset to 0; previous value {{previousPnl}}; P&L calculation halt reason before reset: {{previousHalt}}",
 	AuditDetailSetAccountCurrencyRefused:       "Account {{account}} currency change {{from}} → {{to}} refused: {{refusal}}",
 	AuditDetailSetGroupCurrency:                "Group {{group}} currency changed: {{from}} → {{to}}",
@@ -256,6 +267,7 @@ var auditDetailTemplates = map[AuditDetailCode]string{
 	AuditDetailDeleteGroupCurrencyRefused:      "Group {{group}} deletion with currency {{currency}} refused: {{refusal}}",
 	AuditDetailCreateAsset:                     "Asset {{asset}} created",
 	AuditDetailAutoCreateAsset:                 "Asset {{asset}} created automatically by {{operation}}",
+	AuditDetailCreateAssetOnRequest:            "Asset {{asset}} created on request by {{operation}}",
 	AuditDetailUpdateAsset:                     "Asset {{asset}} updated",
 	AuditDetailRenameAssetNewRecord:            "Asset {{from}} → {{to}} updated (record under the new code)",
 	AuditDetailRenameAssetOldRecord:            "Asset {{from}} → {{to}} updated (record under the old code)",
@@ -271,7 +283,7 @@ var auditDetailTemplates = map[AuditDetailCode]string{
 	AuditDetailDeleteLimit:                     "Limit deleted: {{policy}} ({{scope}})",
 	AuditDetailCreateTradingConnection:         "Trading connection {{connection}} created ({{provider}}, {{connectionMode}})",
 	AuditDetailUpdateTradingConnectionSettings: "Trading connection {{connection}} settings updated",
-	AuditDetailSetTestExecutionPolicy:          "Trading connection {{connection}} test execution policy replaced: revision {{oldRevision}} → {{newRevision}}",
+	AuditDetailSetTestExecutionPolicy:          "Trading connection {{connection}} execution policy replaced: revision {{oldRevision}} → {{newRevision}}",
 	AuditDetailEnableTradingConnection:         "Trading connection {{connection}} enabled",
 	AuditDetailDisableTradingConnection:        "Trading connection {{connection}} disabled",
 	AuditDetailUpsertTradingInstrument:         "Instrument {{connection}}/{{symbol}} saved",
@@ -321,6 +333,10 @@ var auditDetailTemplates = map[AuditDetailCode]string{
 	AuditDetailSetAccessModeToken:              "Token and password",
 	AuditDetailIssueAPIToken:                   "API token",
 	AuditDetailIssueAgentToken:                 "Agent token",
+	AuditDetailSaveRole:                        "Role {{role}} saved; permissions: {{permissions}}",
+	AuditDetailSetPrincipalAccess:              "Principal {{principal}} ({{principalTitle}}) access set; roles: {{roles}}; grants: {{grants}}; denies: {{denies}}",
+	AuditDetailSetPrincipalState:               "Principal {{principal}} ({{principalTitle}}) state set to {{state}}",
+	AuditDetailRemovePrincipal:                 "Principal {{principal}} ({{principalTitle}}) removed",
 	AuditDetailGenerateSigningKey:              "Signing key {{key}} generated",
 	AuditDetailImportSigningKey:                "Signing key {{key}} imported, format {{format}}",
 	AuditDetailEnableESign:                     "eSign enabled",
@@ -349,11 +365,14 @@ var auditDetailFieldNames = map[string]bool{
 	"max_quantity":         true,
 	"max_notional":         true,
 	"max_position":         true,
+	"max_short":            true,
 	"currency":             true,
 	"lower_bound":          true,
 	"upper_bound":          true,
 	"mode":                 true,
 	"reservationRemainder": true,
+	"reservedAmountBefore": true,
+	"reservedAmountKind":   true,
 	"overfill":             true,
 	"preReportReserveQty":  true,
 	"forced":               true,

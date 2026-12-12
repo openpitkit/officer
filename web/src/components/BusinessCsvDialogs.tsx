@@ -43,7 +43,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useOfficerApi } from "@/framework";
+import { useCan, useOfficerApi } from "@/framework";
 import { downloadBlob } from "@/lib/download";
 
 const DELIMITERS: BusinessCsvDelimiter[] = [
@@ -74,6 +74,7 @@ export function BusinessCsvExportDialog({
 }) {
   const { t } = useTranslation("common");
   const { exportBusinessCsv } = useOfficerApi();
+  const canExport = useCan()("business-csv.export.post");
   const [localOpen, setLocalOpen] = useState(false);
   const [delimiter, setDelimiter] = useState<BusinessCsvDelimiter>("comma");
   const [zip, setZip] = useState(false);
@@ -87,6 +88,10 @@ export function BusinessCsvExportDialog({
     }
     onOpenChange?.(next);
   };
+
+  if (!canExport) {
+    return null;
+  }
 
   async function runExport() {
     setBusy(true);
@@ -173,6 +178,7 @@ export function BusinessCsvExportDialog({
 
         <label className="flex items-center gap-2 text-xs text-text">
           <Input
+            trim={false}
             type="checkbox"
             className="h-4 w-4"
             checked={zip}

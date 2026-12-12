@@ -104,6 +104,7 @@ def run(
     env: dict[str, str] | None = None,
     capture: bool = False,
     pass_fds: Sequence[int] = (),
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
     command = list(args)
     if not command:
@@ -118,7 +119,10 @@ def run(
             stdout=subprocess.PIPE if capture else None,
             stderr=subprocess.PIPE if capture else None,
             pass_fds=pass_fds,
+            timeout=timeout,
         )
+    except subprocess.TimeoutExpired as exc:
+        raise SystemExit(f"{command[0]} timed out after {exc.timeout}s") from None
     except FileNotFoundError as exc:
         executable = command[0] if command else str(exc.filename)
         raise SystemExit(
@@ -141,26 +145,9 @@ def clean_cli_value(value: object) -> object:
 
 def clean_cli_args(args: argparse.Namespace) -> argparse.Namespace:
     for name, value in vars(args).items():
-        setattr(args, name, clean_cli_value(value))
+        if name not in {"pit_checkout", "go_args", "tool_args"}:
+            setattr(args, name, clean_cli_value(value))
     return args
-
-
-def normalize_go_args(args: Sequence[str]) -> list[str]:
-    normalized: list[str] = []
-    index = 0
-    while index < len(args):
-        arg = args[index]
-        if (
-            arg == "-gcflags=all=-N"
-            and index + 1 < len(args)
-            and args[index + 1] == "-l"
-        ):
-            normalized.append("-gcflags=all=-N -l")
-            index += 2
-            continue
-        normalized.append(arg)
-        index += 1
-    return normalized
 
 
 def runtime_library_name() -> str:
@@ -562,31 +549,88 @@ def command_frontend_ci_install(args: argparse.Namespace) -> None:
         stamp.write_text(installed, encoding="utf-8")
 
 
+# The scan takes under a minute alone, but the full check runs it beside every
+# test suite. The limit only stops a hung scan.
+SEMGREP_SCAN_SECONDS = 900
+SEMGREP_TEST_SECONDS = 180
+
+
+def command_semgrep_test(args: argparse.Namespace) -> None:
+    run([args.semgrep, *args.semgrep_args], timeout=SEMGREP_TEST_SECONDS)
+
+
+def command_semgrep_packages(args: argparse.Namespace) -> None:
+    scan_packages(Path(args.semgrep).resolve(), ROOT / "internal")
+
+
+def scan_packages(semgrep: Path, source: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="officer-packages-") as directory:
+        work = Path(directory)
+        run(
+            [
+                "go",
+                "run",
+                "./checks/internal/packageview",
+                str(source),
+                str(work / "internal"),
+            ],
+            timeout=120,
+        )
+        files = {path.relative_to(work) for path in work.rglob("package.go")}
+        if not files:
+            raise SystemExit("semgrep-packages: no packages")
+        report = work / "scan.json"
+        run(
+            [
+                str(semgrep),
+                "--config",
+                str(ROOT / "checks/semgrep/no-private-key-formatting.yml"),
+                "--error",
+                "--timeout",
+                "0",
+                "--metrics=off",
+                "--disable-version-check",
+                "--max-target-bytes",
+                "0",
+                "--no-git-ignore",
+                f"--json-output={report}",
+                ".",
+            ],
+            cwd=work,
+            timeout=120,
+        )
+        data = json.loads(report.read_text(encoding="utf-8"))
+        missing = files - {Path(path) for path in data["paths"]["scanned"]}
+        if data["errors"] or missing:
+            raise SystemExit(
+                f"semgrep-packages: errors={data['errors']} missing={missing}"
+            )
+
+
 def command_semgrep_scan(args: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory(prefix="officer-semgrep-") as temporary_dir:
         report_path = Path(temporary_dir) / "scan.json"
-        run([args.semgrep, *args.semgrep_args, f"--json-output={report_path}"])
+        run(
+            [args.semgrep, *args.semgrep_args, f"--json-output={report_path}"],
+            timeout=SEMGREP_SCAN_SECONDS,
+        )
         try:
             report = json.loads(report_path.read_text(encoding="utf-8"))
             errors = report["errors"]
             if not isinstance(errors, list):
                 raise ValueError("errors must be a list")
-            failed = False
             for error in errors:
                 error_type = error["type"]
                 if isinstance(error_type, list):
                     error_type = error_type[0]
                 if not isinstance(error_type, str):
                     raise ValueError("error type must be a string or a named list")
-                notice = error_type == "PartialParsing"
-                level = "notice" if notice else "error"
                 print(
-                    f"semgrep-scan: {level}: {error_type} "
-                    f"rule={error.get('rule_id')} path={error.get('path')}",
+                    f"semgrep-scan: error: {error_type} "
+                    f"rule={error.get('rule_id')} path={error.get('path')} "
+                    f"{error.get('message', '')}",
                     file=sys.stderr,
                 )
-                if not notice:
-                    failed = True
         except (
             OSError,
             UnicodeError,
@@ -598,7 +642,7 @@ def command_semgrep_scan(args: argparse.Namespace) -> None:
             raise SystemExit(
                 f"semgrep-scan: missing, unreadable or malformed JSON report: {exc}"
             ) from None
-        if failed:
+        if errors:
             raise SystemExit(1)
 
 
@@ -700,7 +744,7 @@ def command_check_cgo_toolchain(_: argparse.Namespace) -> None:
 
 
 def command_go(args: argparse.Namespace) -> None:
-    run(["go", *normalize_go_args(args.go_args)], env=go_env())
+    run(["go", *args.go_args], env=go_env())
 
 
 def command_go_tool(args: argparse.Namespace) -> None:
@@ -750,7 +794,7 @@ def command_go_dev(args: argparse.Namespace) -> None:
         work_dir = Path(temp_dir)
         workspace_file = write_dev_workspace(args.pit_checkout, work_dir)
         run(
-            ["go", *normalize_go_args(args.go_args)],
+            ["go", *args.go_args],
             env=dev_go_env(args.pit_checkout, workspace_file, mode),
         )
 
@@ -848,11 +892,18 @@ def officer_launch_args(args: argparse.Namespace) -> list[str]:
     return [*serve, "-init", args.reset_init]
 
 
+def officer_launch_env(args: argparse.Namespace) -> dict[str, str]:
+    env = os.environ.copy()
+    if args.officer_args[:1] == ["serve"] and not env.get("PIT_OFFICER_HTTP_ADDR"):
+        env["PIT_OFFICER_HTTP_ADDR"] = "127.0.0.1:61207"
+    return env
+
+
 def command_run_officer(args: argparse.Namespace) -> None:
     executable = ROOT / officer_binary()
     if not executable.is_file():
         raise SystemExit(f"{executable} not found; run the build recipe first")
-    run([str(executable), *officer_launch_args(args)])
+    run([str(executable), *officer_launch_args(args)], env=officer_launch_env(args))
 
 
 def command_run_officer_dev(args: argparse.Namespace) -> None:
@@ -860,7 +911,7 @@ def command_run_officer_dev(args: argparse.Namespace) -> None:
     executable = ROOT / officer_binary()
     if not executable.is_file():
         raise SystemExit(f"{executable} not found; run the build recipe first")
-    env = os.environ.copy()
+    env = officer_launch_env(args)
     env["OPENPIT_RUNTIME_LIBRARY_PATH"] = str(
         local_runtime_library(args.pit_checkout, mode)
     )
@@ -1154,10 +1205,15 @@ def build_parser() -> argparse.ArgumentParser:
     subparser.add_argument("node_dir")
     subparser.set_defaults(func=command_frontend_ci_install)
 
-    subparser = subparsers.add_parser("semgrep-scan")
-    subparser.add_argument("semgrep")
-    subparser.add_argument("semgrep_args", nargs=argparse.REMAINDER)
-    subparser.set_defaults(func=command_semgrep_scan)
+    for name, handler in (
+        ("semgrep-scan", command_semgrep_scan),
+        ("semgrep-packages", command_semgrep_packages),
+        ("semgrep-test", command_semgrep_test),
+    ):
+        subparser = subparsers.add_parser(name)
+        subparser.add_argument("semgrep")
+        subparser.add_argument("semgrep_args", nargs=argparse.REMAINDER)
+        subparser.set_defaults(func=handler)
 
     subparser = subparsers.add_parser("check-gofmt")
     subparser.add_argument("paths", nargs="+")

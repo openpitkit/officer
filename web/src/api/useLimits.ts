@@ -50,9 +50,11 @@ export function useLimits(filters?: PolicyListFilters): PollingResult<Limit[]> {
   return usePolling(fetcher, 5000, filterKey);
 }
 
-/** Poll the unified GET /api/v1/limits policy list with server-side total. */
+/** Poll the unified GET /api/v1/limits policy list with server-side total;
+ *  not requested while `enabled` is false. */
 export function useLimitsPage(
   filters?: PolicyListFilters,
+  enabled = true,
 ): PollingResult<PagedResult<Limit>> {
   const api = useOfficerApi();
   const filterKey = useMemo(() => JSON.stringify(filters ?? {}), [filters]);
@@ -60,5 +62,5 @@ export function useLimitsPage(
     (signal: AbortSignal) => api.fetchPoliciesPage(filters, signal),
     [api, filters],
   );
-  return usePolling(fetcher, 5000, filterKey);
+  return usePolling(fetcher, 5000, filterKey, enabled);
 }

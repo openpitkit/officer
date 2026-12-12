@@ -53,6 +53,8 @@ import (
 	"go.openpit.dev/openpit/pretrade/policies"
 	"go.openpit.dev/openpit/reject"
 
+	"go.openpit.dev/officer/accountmode"
+	"go.openpit.dev/officer/framework/alerts"
 	frameworkapp "go.openpit.dev/officer/framework/app"
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
@@ -70,7 +72,6 @@ import (
 	"go.openpit.dev/officer/httpapi"
 	"go.openpit.dev/officer/internal/access"
 	"go.openpit.dev/officer/internal/access/accesstest"
-	"go.openpit.dev/officer/internal/accountmode"
 	"go.openpit.dev/officer/internal/apitest"
 	"go.openpit.dev/officer/internal/nonrelease"
 	"go.openpit.dev/officer/internal/store/sqlite"
@@ -97,13 +98,16 @@ type linkBeforeReportNode struct {
 	connection domain.ExternalID
 }
 
-func (n *linkBeforeReportNode) ApplyExecutionReport(ctx context.Context, in domain.ExecutionReportInput, caller domain.Caller) (engine.ExecutionReportResult, error) {
+func (n *linkBeforeReportNode) ApplyExecutionReport(
+	ctx context.Context, mutationKey node.MutationKey,
+	in domain.ExecutionReportInput, caller domain.Caller,
+) (node.ExecutionReportOutcome, error) {
 	if _, err := n.realm.CreateVenueOrder(ctx, domain.VenueOrder{
 		Order: in.Order, Connection: n.connection, ClientOrderID: "client-order-1", Route: "{}",
-	}); err != nil {
-		return engine.ExecutionReportResult{}, err
+	}, nil); err != nil {
+		return node.ExecutionReportOutcome{}, err
 	}
-	return n.Node.ApplyExecutionReport(ctx, in, caller)
+	return n.Node.ApplyExecutionReport(ctx, mutationKey, in, caller)
 }
 
 func TestManualReportRefusesVenueLinkCreatedAfterServiceEntry(t *testing.T) {
@@ -253,21 +257,23 @@ func TestRegisterTradingComposition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(status.Providers) != 9 ||
+	if len(status.Providers) != 11 ||
 		status.Providers[0].Type != domain.TradingProviderAlpaca ||
 		status.Providers[1].Type != domain.TradingProviderBinance ||
-		status.Providers[2].Type != domain.TradingProviderBybit ||
-		status.Providers[3].Type != domain.TradingProviderCoinbase ||
-		status.Providers[4].Type != domain.TradingProviderEtoro ||
-		status.Providers[5].Type != domain.TradingProviderIB ||
-		status.Providers[6].Type != domain.TradingProviderOKX ||
-		status.Providers[7].Type != domain.TradingProviderOpenAlgo ||
-		status.Providers[8].Type != "test" ||
+		status.Providers[2].Type != domain.TradingProviderBitget ||
+		status.Providers[3].Type != domain.TradingProviderBybit ||
+		status.Providers[4].Type != domain.TradingProviderCoinbase ||
+		status.Providers[5].Type != domain.TradingProviderEtoro ||
+		status.Providers[6].Type != "execution" ||
+		status.Providers[7].Type != domain.TradingProviderIB ||
+		status.Providers[8].Type != domain.TradingProviderKraken ||
+		status.Providers[9].Type != domain.TradingProviderOKX ||
+		status.Providers[10].Type != domain.TradingProviderOpenAlgo ||
 		len(status.Connections) != 1 || status.Connections[0].State != "unavailable" {
 		t.Fatal("trading runtime was not wired into the control plane before Start")
 	}
 	for _, provider := range status.Providers {
-		if provider.LiveOnly != (provider.Type == domain.TradingProviderCoinbase) {
+		if provider.LiveOnly != (provider.Type == domain.TradingProviderCoinbase || provider.Type == domain.TradingProviderKraken) {
 			t.Fatalf("provider %q: liveOnly = %t", provider.Type, provider.LiveOnly)
 		}
 	}
@@ -315,8 +321,18 @@ func TestRegisterBuildUsesPopulatedMCPCatalog(t *testing.T) {
 	expected := frameworkmcp.NewToolRegistry()
 	mcptools.RegisterTools(expected, nil)
 	mcptools.RegisterAlertTools(expected, nil)
-	if len(commands) != len(expected.Descriptors())+1 {
-		t.Fatalf("ListMcpAccess returned %d commands, want %d", len(commands), len(expected.Descriptors())+1)
+	if len(commands) != len(expected.Descriptors())+3 {
+		t.Fatalf("ListMcpAccess returned %d commands, want %d", len(commands), len(expected.Descriptors())+3)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		mutating bool
+	}{{"notify_operator", true}, {"list_market_data_quotes", false}} {
+		command, ok := findCommand(commands, tc.name)
+		if !ok || command.Command.Mutating != tc.mutating || command.Command.Protective || !command.Command.DefaultEnabled || !command.Enabled {
+			t.Fatalf("%s metadata = %+v, present=%t", tc.name, command, ok)
+		}
 	}
 
 	getAccount, ok := findCommand(commands, "get_account_state")
@@ -328,6 +344,54 @@ func TestRegisterBuildUsesPopulatedMCPCatalog(t *testing.T) {
 	}
 	if err := app.Service().SetMcpAccess(ctx, "get_account_state", false); err != nil {
 		t.Fatalf("SetMcpAccess(get_account_state): %v", err)
+	}
+}
+
+// TestPanelGroupsEveryRegisteredMCPCommand holds the panel's command groups to
+// the composed catalogue. The panel's own test then holds the texts of every
+// language to the same groups file.
+func TestPanelGroupsEveryRegisteredMCPCommand(t *testing.T) {
+	app, _, _ := buildTestApp(t, nil, nil)
+	ctx := auth.ContextWithCaller(context.Background(), auth.SystemCaller())
+	commands, err := app.Service().ListMcpAccess(ctx)
+	if err != nil {
+		t.Fatalf("ListMcpAccess: %v", err)
+	}
+
+	const texts = "web/src/i18n/locales/*/mcp.json"
+	path := filepath.Join("web", "src", "lib", "mcpCommands.json")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read panel command groups: %v", err)
+	}
+	var panel struct {
+		Groups map[string][]string `json:"groups"`
+	}
+	if err := json.Unmarshal(body, &panel); err != nil {
+		t.Fatalf("decode panel command groups: %v", err)
+	}
+	listed := make(map[string]int)
+	for _, names := range panel.Groups {
+		for _, name := range names {
+			listed[name]++
+		}
+	}
+
+	for _, command := range commands {
+		name := command.Command.Name
+		if listed[name] != 1 {
+			t.Errorf(
+				"MCP command %s is listed %d times in %s, want once: add it to one group there and its title and description to command.%s in every %s",
+				name, listed[name], path, name, texts,
+			)
+		}
+		delete(listed, name)
+	}
+	for name := range listed {
+		t.Errorf(
+			"%s lists %s, which is not a registered MCP command: remove it there and command.%s from every %s",
+			path, name, name, texts,
+		)
 	}
 }
 
@@ -449,10 +513,10 @@ func TestBuildRejectsNodeBuilderWithoutEngine(t *testing.T) {
 	}
 	var opened store.Store
 	builder.SetNodeBuilder(func(
-		buildCtx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook,
+		buildCtx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook, options ...node.LocalOption,
 	) (node.Node, engine.Engine, error) {
 		opened = st
-		built, _, err := fakeEngineNodeBuilder(buildCtx, st, fatalHook)
+		built, _, err := fakeEngineNodeBuilder(buildCtx, st, fatalHook, options...)
 		return built, nil, err
 	})
 
@@ -1230,14 +1294,14 @@ func TestRegisterPreMigrationBackups(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "officer.db")
 	builder := frameworkapp.NewBuilder()
-	if err := Register(builder, Config{SQLitePath: path}); err != nil {
+	if err := Register(builder, Config{SQLitePath: path + "?_pragma=busy_timeout(5000)"}); err != nil {
 		t.Fatal(err)
 	}
 	var opened store.Store
 	var backupNode node.Node
-	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook) (node.Node, engine.Engine, error) {
+	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook, options ...node.LocalOption) (node.Node, engine.Engine, error) {
 		opened = st
-		n, eng, err := fakeEngineNodeBuilder(ctx, st, fatalHook)
+		n, eng, err := fakeEngineNodeBuilder(ctx, st, fatalHook, options...)
 		backupNode = n
 		return n, eng, err
 	})
@@ -1577,8 +1641,8 @@ func TestReplacedServiceDoesNotAttachResetWorkerOrControl(t *testing.T) {
 	}
 	installs := 0
 	builder.SetSPAFactory(gateTestSPA)
-	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal frameworkapp.FatalShutdownHook) (node.Node, engine.Engine, error) {
-		n, eng, err := fakeEngineNodeBuilder(ctx, st, fatal)
+	builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal frameworkapp.FatalShutdownHook, options ...node.LocalOption) (node.Node, engine.Engine, error) {
+		n, eng, err := fakeEngineNodeBuilder(ctx, st, fatal, options...)
 		if err != nil {
 			return nil, eng, err
 		}
@@ -1618,7 +1682,26 @@ func TestReplacedServiceDoesNotAttachResetWorkerOrControl(t *testing.T) {
 	}
 }
 
+type storeWithCustomAlertRealm struct{ *nodeProbeStore }
+
+func (s storeWithCustomAlertRealm) ForRealm(ctx context.Context, id domain.RealmID) (store.RealmStore, error) {
+	realm, err := s.nodeProbeStore.ForRealm(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		store.RealmStore
+		alerts.Store
+	}{realm, realm.(alerts.Store)}, nil
+}
+
 func TestRegisterAccessWithReplacedStoreFactory(t *testing.T) {
+	t.Run("SQLite realm", func(t *testing.T) { testReplacedStoreFactory(t, true) })
+	t.Run("custom alert realm", func(t *testing.T) { testReplacedStoreFactory(t, false) })
+}
+
+func testReplacedStoreFactory(t *testing.T, sqliteRealm bool) {
+	t.Helper()
 	builder := frameworkapp.NewBuilder()
 	path := filepath.Join(t.TempDir(), "officer.db")
 	if err := Register(builder, Config{SQLitePath: path}); err != nil {
@@ -1630,15 +1713,20 @@ func TestRegisterAccessWithReplacedStoreFactory(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 	probe := &nodeProbeStore{Store: st}
+	type realmProviderStore = store.Store
+	var realmProvider realmProviderStore = probe
+	if !sqliteRealm {
+		realmProvider = storeWithCustomAlertRealm{probe}
+	}
 	type sealReportReader interface {
 		SealReport(context.Context) (sqlite.SealReport, bool, error)
 	}
 	builder.SetStoreFactory(func() (store.Store, error) {
 		return struct {
-			*nodeProbeStore
+			realmProviderStore
 			access.Store
 			sealReportReader
-		}{probe, st.(access.Store), st.(sealReportReader)}, nil
+		}{realmProvider, st.(access.Store), st.(sealReportReader)}, nil
 	})
 	builder.SetNodeBuilder(fakeEngineNodeBuilder)
 	builder.SetSPAFactory(gateTestSPA)
@@ -1667,6 +1755,33 @@ func TestRegisterAccessWithReplacedStoreFactory(t *testing.T) {
 	request("", http.StatusServiceUnavailable)
 	accesstest.CompleteOpen(t, handler, accountmode.Request{Mode: accountmode.ModeMulti}, false)
 	request("", http.StatusOK)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/mcp-access", nil))
+	apitest.ExpectStatus(t, "replacement store MCP catalog", rec, http.StatusOK)
+	var catalog struct {
+		Commands []struct {
+			Name    string `json:"name"`
+			Enabled bool   `json:"enabled"`
+		} `json:"commands"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	var notify, list bool
+	for _, cmd := range catalog.Commands {
+		switch cmd.Name {
+		case "notify_operator":
+			notify = true
+			if !cmd.Enabled {
+				t.Fatal("notify_operator disabled in fresh realm")
+			}
+		case "list_alerts":
+			list = true
+		}
+	}
+	if notify != sqliteRealm || !list {
+		t.Fatalf("notify_operator=%t list_alerts=%t with SQLite realm=%t", notify, list, sqliteRealm)
+	}
 	const token = "pit_api_replaced-store"
 	enableTokenMode(t, st.(access.Store), token)
 	request("", http.StatusUnauthorized)
@@ -1753,8 +1868,8 @@ func TestRegisterNodeHooksRunInOrderBeforeServices(t *testing.T) {
 		t.Fatal(err)
 	}
 	builder.SetNodeBuilder(func(ctx context.Context, st store.Store,
-		hook frameworkapp.FatalShutdownHook) (node.Node, engine.Engine, error) {
-		n, eng, err := fakeEngineNodeBuilder(ctx, st, hook)
+		hook frameworkapp.FatalShutdownHook, options ...node.LocalOption) (node.Node, engine.Engine, error) {
+		n, eng, err := fakeEngineNodeBuilder(ctx, st, hook, options...)
 		if err == nil {
 			opened, builtNode, builtEngine = st, n, eng.(*fakeEngine)
 		}
@@ -1818,8 +1933,8 @@ func TestRegisterRejectsStoreAndClosesNode(t *testing.T) {
 			var builtEngine *fakeEngine
 			var realmCallsAfterNode int
 			builder.SetNodeBuilder(func(ctx context.Context, st store.Store,
-				hook frameworkapp.FatalShutdownHook) (node.Node, engine.Engine, error) {
-				n, eng, err := fakeEngineNodeBuilder(ctx, st, hook)
+				hook frameworkapp.FatalShutdownHook, options ...node.LocalOption) (node.Node, engine.Engine, error) {
+				n, eng, err := fakeEngineNodeBuilder(ctx, st, hook, options...)
 				if err == nil {
 					builtEngine = eng.(*fakeEngine)
 					realmCallsAfterNode = probe.realmCalls
@@ -2229,10 +2344,10 @@ func buildTestApp(
 	}
 	var opened store.Store
 	builder.SetNodeBuilder(func(
-		buildCtx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook,
+		buildCtx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook, options ...node.LocalOption,
 	) (node.Node, engine.Engine, error) {
 		opened = st
-		return fakeEngineNodeBuilder(buildCtx, st, fatalHook)
+		return fakeEngineNodeBuilder(buildCtx, st, fatalHook, options...)
 	})
 	if resolver != nil {
 		builder.SetCallerResolver(resolver)
@@ -2278,7 +2393,7 @@ func TestBuildStopsEngineReturnedWithoutNode(t *testing.T) {
 	}
 	eng := &fakeEngine{running: true, sink: &fakeSink{}}
 	builder.SetNodeBuilder(func(
-		context.Context, store.Store, frameworkapp.FatalShutdownHook,
+		context.Context, store.Store, frameworkapp.FatalShutdownHook, ...node.LocalOption,
 	) (node.Node, engine.Engine, error) {
 		return nil, eng, nil
 	})
@@ -2303,7 +2418,7 @@ func TestBuildStopsEngineReturnedWithoutNode(t *testing.T) {
 // fakeEngineNodeBuilder replaces the composition's node hook with the same local
 // node over a fake engine, so these tests need no native runtime.
 func fakeEngineNodeBuilder(
-	ctx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook,
+	ctx context.Context, st store.Store, fatalHook frameworkapp.FatalShutdownHook, options ...node.LocalOption,
 ) (node.Node, engine.Engine, error) {
 	return node.NewLocalNode(
 		ctx,
@@ -2312,7 +2427,7 @@ func fakeEngineNodeBuilder(
 		func(engine.Snapshot) (engine.Engine, error) {
 			return &fakeEngine{running: true, sink: &fakeSink{}}, nil
 		},
-		fatalHook,
+		fatalHook, options...,
 	)
 }
 
@@ -2420,7 +2535,7 @@ func TestRegisterFirstRun(t *testing.T) {
 			if mode == "open" {
 				accesstest.CompleteOpen(t, handler, accounts, false)
 			} else {
-				cookie = accesstest.CompleteToken(t, handler, accounts, "first run test password")
+				cookie = accesstest.CompleteToken(t, handler, accounts, "first-run-test-7password")
 				if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/" {
 					t.Fatal("setup completion issued a session cookie without the panel protections")
 				}
@@ -2548,7 +2663,7 @@ func (*fakeEngine) AccountID(domain.AccountID) (param.AccountID, error) {
 }
 
 func (*fakeEngine) ExecutionReportModel(
-	domain.ExecutionReportInput, string,
+	domain.ExecutionReportInput, domain.OrderDetail,
 ) (model.ExecutionReport, error) {
 	return model.ExecutionReport{}, errUnexpectedOrderChain
 }
@@ -2615,15 +2730,15 @@ func (*fakeEngine) ReservedHeldOrder(domain.Order, asyncengine.OperationResult, 
 	return engine.OrderResult{}, errors.New("fakeEngine: held review rerun is not supported")
 }
 
-func (*fakeEngine) PrepareImmediateHeldReservation(domain.Order, asyncengine.OperationResult, engine.HeldReservation) (engine.ImmediatePreparation, error) {
-	return engine.ImmediatePreparation{}, errors.New("fakeEngine: held review rerun is not supported")
+func (*fakeEngine) ValidateHeldRerun(asyncengine.OperationResult) error {
+	return errors.New("fakeEngine: held review rerun is not supported")
 }
 
 func (*fakeEngine) ForcedHeldOrder(domain.Order, engine.HeldReservation) (engine.OrderResult, error) {
 	return engine.OrderResult{}, errors.New("fakeEngine: held review force is not supported")
 }
 
-func (*fakeEngine) PrepareForcedHeldImmediate(domain.Order, engine.HeldReservation) (engine.ImmediatePreparation, error) {
+func (*fakeEngine) PrepareHeldImmediate(domain.Order, engine.HeldReservation) (engine.ImmediatePreparation, error) {
 	return engine.ImmediatePreparation{}, errors.New("fakeEngine: held review force is not supported")
 }
 
@@ -2703,6 +2818,10 @@ func (*fakeEngine) ResolveGroup(string) (param.AccountGroupID, error) {
 }
 
 func (e *fakeEngine) MarketDataSink() marketdata.Sink { return e.sink }
+
+func (*fakeEngine) AccountingMark(context.Context, domain.AccountID, string, string) (param.Price, bool, error) {
+	return param.Price{}, false, nil
+}
 
 func (e *fakeEngine) Stop() {
 	e.running = false

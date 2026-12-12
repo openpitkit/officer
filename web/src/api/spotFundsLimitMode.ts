@@ -81,12 +81,15 @@ export async function fetchSpotFundsLimitMode(
   return { mode, stored, accountsWithoutCurrency };
 }
 
-/** Polls the effective mode through the host's API client. */
-export function useSpotFundsLimitMode(): PollingResult<SpotFundsLimitModeState> {
+/** Polls the effective mode through the host's API client; not requested
+ *  while `enabled` is false. */
+export function useSpotFundsLimitMode(
+  enabled = true,
+): PollingResult<SpotFundsLimitModeState> {
   const client = useApiClient();
   const fetcher = useCallback(
     (signal: AbortSignal) => fetchSpotFundsLimitMode(client, signal),
     [client],
   );
-  return usePolling(fetcher);
+  return usePolling(fetcher, undefined, undefined, enabled);
 }

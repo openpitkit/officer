@@ -22,7 +22,6 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/shopspring/decimal"
 	"go.openpit.dev/officer/framework/domain"
 	fwtrading "go.openpit.dev/officer/framework/trading"
 	"go.openpit.dev/officer/internal/openalgo"
@@ -51,7 +50,7 @@ var openAlgoClosedStatuses = []string{"cancelled", "rejected", "expired"}
 func openAlgoSnapshot(status openalgo.OrderStatus, trades []openalgo.Trade,
 	terminalFilled openalgo.Decimal,
 ) (fwtrading.Snapshot, error) {
-	quantity, err := decimal.NewFromString(string(status.Quantity))
+	quantity, err := domain.ParseEngineDecimal(string(status.Quantity))
 	if err != nil || !quantity.IsPositive() {
 		return fwtrading.Snapshot{}, fmt.Errorf(
 			"openalgo: invalid order quantity: %w", domain.ErrUpstream)
@@ -86,12 +85,12 @@ func openAlgoSnapshot(status openalgo.OrderStatus, trades []openalgo.Trade,
 			return fwtrading.Snapshot{}, fmt.Errorf(
 				"openalgo: trade identity does not match order: %w", domain.ErrUpstream)
 		}
-		qty, qtyErr := decimal.NewFromString(string(trade.Quantity))
+		qty, qtyErr := domain.ParseEngineDecimal(string(trade.Quantity))
 		if qtyErr != nil || !qty.IsPositive() {
 			return fwtrading.Snapshot{}, fmt.Errorf(
 				"openalgo: invalid trade quantity: %w", domain.ErrUpstream)
 		}
-		price, priceErr := decimal.NewFromString(string(trade.AveragePrice))
+		price, priceErr := domain.ParseEngineDecimal(string(trade.AveragePrice))
 		if priceErr != nil || !price.IsPositive() {
 			return fwtrading.Snapshot{}, fmt.Errorf(
 				"openalgo: invalid trade average price: %w", domain.ErrUpstream)
@@ -117,7 +116,7 @@ func openAlgoSnapshot(status openalgo.OrderStatus, trades []openalgo.Trade,
 	} else if terminalFilled == "" {
 		return fwtrading.Snapshot{}, errOpenAlgoCancelledFillsUnconfirmed
 	} else {
-		confirmed, err := decimal.NewFromString(string(terminalFilled))
+		confirmed, err := domain.ParseEngineDecimal(string(terminalFilled))
 		if err != nil || confirmed.IsNegative() {
 			return fwtrading.Snapshot{}, fmt.Errorf(
 				"openalgo: invalid terminal filled quantity: %w", domain.ErrUpstream)

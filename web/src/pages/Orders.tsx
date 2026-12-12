@@ -15,7 +15,16 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { errMessage, mutationErrorMessage } from "@/lib/mutationError";
+import { useLinkFilters, type LinkFilters } from "@/lib/linkFilters";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { Link, useSearchParams } from "react-router-dom";
@@ -52,6 +61,7 @@ import {
   TimeRangeFilter,
   ViewEntityButton,
   VenueFilter,
+  useCan,
   useOpenInNewTabHint,
   useOfficerApi,
   type ExecutionReportBody,
@@ -92,13 +102,17 @@ import {
 import { useTrading } from "@/api/useTrading";
 import { useVenueConnectionLabels } from "@/lib/useVenueConnectionLabels";
 import { useTradesPage } from "@/api/useTrades";
-import { operatorOptions } from "@/lib/dataControlLabels";
+import {
+  NUMBER_FILTER_MODES,
+  RANGE_MODES,
+  TIME_FILTER_MODES,
+  operatorOptions,
+} from "@/lib/dataControlLabels";
 import {
   ACTIVE_ORDER_STATUSES,
   ACTIVE_STATUS_SET,
   ALL_ORDER_STATUSES,
   FILL_ELIGIBLE_ORDER_STATUSES,
-  parseStatusSet,
   sameStatusSet,
   TERMINAL_ORDER_STATUSES,
   type OrderStatusValue,
@@ -111,29 +125,39 @@ import {
   sourceLabel,
   statusLabel,
 } from "@/i18n/codeLabel";
-import { formatDateTime } from "@/i18n/format";
+import {
+  formatDateTime,
+  formatDecimal,
+  type ShownDecimals,
+} from "@/i18n/format";
 import {
   DEFAULT_SEARCH_DEBOUNCE_MS,
   useDebouncedValue,
 } from "@/lib/useDebounce";
 import { accountScope } from "@/lib/accountScope";
-import { useGlobalAccountFilter } from "@/lib/globalAccountFilter";
+import {
+  useGlobalAccountFilter,
+  useGlobalAccountToggle,
+} from "@/lib/globalAccountFilter";
 import {
   isDecimalRangeValid,
   isDecimalString,
   isNonNegativeDecimalString,
-  isOpenQuantityString,
+  isUnpaddedDecimalString,
   subtractDecimalStrings,
 } from "@/lib/numberStep";
-import { shareUrl } from "@/lib/shareLink";
+import { shareUrl, textParam } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
+import { localDateTimeFilter } from "@/lib/dateTimeFilter";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
+import { articleLink } from "@/lib/siteLinks";
 import { cn } from "@/lib/utils";
 import {
   readStoredPreference,
   writeStoredPreference,
 } from "@/lib/browserStorage";
 import { OrderVerificationPanel } from "@/pages/OrderVerificationPanel";
+import { Amount } from "@/components/Amount";
 import { Autocomplete } from "@/components/Autocomplete";
 import {
   EmptyState,
@@ -142,12 +166,15 @@ import {
   StaleState,
   TableSkeleton,
 } from "@/components/PageStates";
+import { DetailsLink } from "@/components/DetailsLink";
 import { Page } from "@/components/Page";
 import { RefreshButton } from "@/components/RefreshButton";
+import { SplitTime } from "@/components/SplitTime";
 import { VideoGuideButton } from "@/components/video/VideoGuideButton";
 import { VideoGuideNotice } from "@/components/video/VideoGuideNotice";
 import {
   CsvTransferMenu,
+  DecimalsMenu,
   PageSizeSelect,
   TablePagination,
 } from "@/components/TableControls";
@@ -177,6 +204,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { NumberStepper } from "@/components/ui/number-stepper";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useDisplayPreferences } from "@/theme/display-context";
 import {
   Select,
   SelectContent,
@@ -201,6 +229,41 @@ type SubmitTab = (typeof SUBMIT_TABS)[number];
 
 function isSubmitTab(value: unknown): value is SubmitTab {
   return SUBMIT_TABS.some((tab) => tab === value);
+}
+
+type Can = ReturnType<typeof useCan>;
+
+const VENUE_MODES: TradingMode[] = ["paper", "live"];
+const VENUE_SEND_ROUTES: Record<TradingMode, string> = {
+  paper: "orders.send-paper.post",
+  live: "orders.send-live.post",
+};
+
+/** Venue modes the host lets this caller send to. The target list read is
+ *  part of every venue send: without it no destination can be chosen. */
+function allowedVenueModes(can: Can): TradingMode[] {
+  return can("accounts.trading-destinations.list.get")
+    ? VENUE_MODES.filter((mode) => can(VENUE_SEND_ROUTES[mode]))
+    : [];
+}
+
+const DIRECT_SUBMIT_ROUTES: Record<Exclude<SubmitTab, "venue">, string> = {
+  immediate: "orders.submit.post",
+  hold: "orders.submit.post",
+  drop_copy: "orders.submit-drop-copy.post",
+};
+
+/** Submit modes whose every route the host allows, in tab order. Every mode
+ *  ends by opening the new order's detail (orders.get). */
+function allowedSubmitTabs(can: Can): SubmitTab[] {
+  if (!can("orders.get")) {
+    return [];
+  }
+  return SUBMIT_TABS.filter((tab) =>
+    tab === "venue"
+      ? allowedVenueModes(can).length > 0
+      : can(DIRECT_SUBMIT_ROUTES[tab]),
+  );
 }
 
 const VENUE_MODE_PREFERENCE = "pit-officer-orders-venue-mode";
@@ -243,7 +306,18 @@ const VENUE_ORDER_OPTIONS: Record<
     docsUrl?: string;
   }
 > = {
-  test: {
+  kraken: {
+    routeKey: "timeInForce",
+    options: { limit: ["GTC", "IOC"], market: [] },
+    docsUrl: "https://docs.kraken.com/api/docs/rest-api/add-order/",
+  },
+  bitget: {
+    routeKey: "timeInForce",
+    options: { limit: ["GTC", "IOC", "FOK"], market: [] },
+    docsUrl:
+      "https://www.bitget.com/legacy-docs/classic/spot/trade/Place-Order",
+  },
+  execution: {
     routeKey: "timeInForce",
     options: { limit: [], market: [] },
   },
@@ -325,13 +399,6 @@ interface DetailBanner {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function errMessage(err: unknown): string {
-  if (err instanceof ApiError) {
-    return err.message;
-  }
-  return err instanceof Error ? err.message : String(err);
-}
-
 function providerTitle(
   tradingSnapshot: TradingSnapshot | null,
   providerType: string,
@@ -382,75 +449,45 @@ function venueSendBanner(
   }
 }
 
-function mutationErrorMessage(
-  err: unknown,
-  formatUncertain: (message: string) => string,
-  isDefinitive: (status: number, code: string) => boolean,
-): string {
-  const definitiveServerRefusal =
-    err instanceof ApiError &&
-    err.status !== undefined &&
-    isDefinitive(err.status, err.code);
-  if (definitiveServerRefusal) {
-    return errMessage(err);
-  }
-  return formatUncertain(
-    err instanceof ApiError && err.status !== undefined && err.status >= 500
-      ? `HTTP ${err.status}`
-      : errMessage(err).replace(/[.。]$/, ""),
-  );
-}
-
 /** Order status → badge variant. */
 function statusVariant(status: string): BadgeProps["variant"] {
   switch (status) {
-    case "submitted":
-      return "accent";
     case "accepted":
     case "committed":
     case "filled":
       return "ok";
     case "rejected":
     case "rolled_back":
-    case "cancelled":
       return "danger";
     case "partially_filled":
     case "awaiting_review":
       return "warn";
+    case "submitted":
+    case "cancelled":
     default:
-      return "neutral";
-  }
-}
-
-/** Source → badge variant. */
-function sourceVariant(source: Source): BadgeProps["variant"] {
-  switch (source) {
-    case "panel":
-      return "accent";
-    case "api":
-      return "neutral";
-    case "mcp":
-      return "warn";
-    case "system":
       return "neutral";
   }
 }
 
 /** Event type → badge variant. */
 function eventTypeVariant(type: string): BadgeProps["variant"] {
-  if (type === "pre_trade_review") {
-    return "warn";
+  switch (type) {
+    case "pre_trade_rejected":
+    case "rolled_back":
+      return "danger";
+    case "pre_trade_review":
+      return "warn";
+    case "pre_trade_accepted":
+    case "committed":
+    case "fill":
+      return "ok";
+    case "submitted":
+    case "confirmed":
+    case "commission":
+    case "cancelled":
+    default:
+      return "neutral";
   }
-  if (type.startsWith("reject")) {
-    return "danger";
-  }
-  if (type === "fill" || type === "filled") {
-    return "ok";
-  }
-  if (type === "accepted" || type === "created") {
-    return "accent";
-  }
-  return "neutral";
 }
 
 /** Instrument label: "AAPL / USD". */
@@ -458,19 +495,44 @@ function instrument(baseAsset: string, quoteAsset: string): string {
   return `${baseAsset} / ${quoteAsset}`;
 }
 
-function commissionLabel(commissions: Commission[]): string {
+function commissionAmounts(
+  commissions: Commission[],
+  decimals?: ShownDecimals,
+): string[] {
   return commissions
     .filter(
       (commission) => commission.amount !== "" && commission.currency !== "",
     )
-    .map((commission) => `${commission.amount} ${commission.currency}`)
-    .join(", ");
+    .map(
+      (commission) =>
+        `${formatDecimal(commission.amount, { decimals })} ${commission.currency}`,
+    );
 }
 
-function tradeCommissionLabel(trade: Trade): string {
-  return trade.commission === undefined
-    ? ""
-    : commissionLabel([trade.commission]);
+function commissionLabel(commissions: Commission[]): string {
+  return commissionAmounts(commissions).join(", ");
+}
+
+/** The commission cell of a table: a line may end only between amounts. */
+function CommissionAmounts({
+  commissions,
+  decimals,
+}: {
+  commissions: Commission[];
+  decimals?: ShownDecimals;
+}) {
+  const { t: tc } = useTranslation();
+  const amounts = commissionAmounts(commissions, decimals);
+  if (amounts.length === 0) return tc("value.none");
+  return amounts.map((amount, index) => (
+    <Fragment key={amount}>
+      {index > 0 && " "}
+      <Amount>
+        {amount}
+        {index < amounts.length - 1 && ","}
+      </Amount>
+    </Fragment>
+  ));
 }
 
 function ordersFilterHref({
@@ -552,7 +614,30 @@ function CheckRejectList<Reason extends CheckReject>({
   );
 }
 
-function CheckPreview({ state }: { state: CheckState }) {
+/** Says what money a refused market buy had to have; empty for other refusals. */
+function MarketBuyShortage({
+  code,
+  order,
+}: {
+  code: string;
+  order: { side: string; amountKind: string; price: string };
+}) {
+  const { t } = useTranslation("orders");
+  return code === "insufficient_funds" &&
+    order.side === "buy" &&
+    order.amountKind === "quantity" &&
+    order.price === "" ? (
+    <span className="text-muted-lt">{t("check.marketBuyShortage")}</span>
+  ) : null;
+}
+
+function CheckPreview({
+  state,
+  order,
+}: {
+  state: CheckState;
+  order: { side: string; amountKind: string; price: string };
+}) {
   const { t } = useTranslation("orders");
 
   if (state.phase === "idle") {
@@ -573,13 +658,9 @@ function CheckPreview({ state }: { state: CheckState }) {
     );
   }
   const { result } = state;
-  const outcome = !result.passed
-    ? "reject"
-    : result.reviews.length > 0
-      ? "review"
-      : "pass";
+  const outcome = result.verdict;
   const presentation = {
-    pass: {
+    accept: {
       borderClass: "border-[var(--ok)] bg-[var(--ok-dim)]",
       textClass: "text-[var(--ok)]",
       headlineKey: "check.wouldPass",
@@ -631,6 +712,9 @@ function CheckPreview({ state }: { state: CheckState }) {
         <span className={`${textClass} font-medium`}>{t(headlineKey)}</span>
       </div>
       <CheckRejectList reasons={result.rejects} tone="danger" />
+      {result.rejects.map(({ code }, i) => (
+        <MarketBuyShortage key={i} code={code} order={order} />
+      ))}
       {outcome === "review" && <ReviewMarkList marks={result.reviews} />}
       {result.wouldDisplayPrice !== "" && (
         <div className="text-muted-lt">
@@ -697,17 +781,22 @@ function SubmitOrderDialog({
   tradingSnapshot,
   initialValues,
 }: SubmitOrderDialogProps) {
-  const { t } = useTranslation("orders");
+  const { t, i18n } = useTranslation("orders");
   const { t: tt } = useTranslation("trading");
   const { t: tc } = useTranslation();
   const {
     checkOrder,
-    createOrder,
+    submitOrder,
     fetchAccounts,
     fetchTradingDestinations,
     sendPaperOrder,
     sendLiveOrder,
   } = useOfficerApi();
+  const can = useCan();
+  const submitTabs = allowedSubmitTabs(can);
+  const venueModes = allowedVenueModes(can);
+  const canCheck = can("orders.check.post");
+  const canListAccounts = can("accounts.list.get");
   const { showsAccounts } = accountScope();
   // While accounts are hidden the field is not rendered, so the default
   // account seeded here is what every request of this dialog carries.
@@ -720,7 +809,7 @@ function SubmitOrderDialog({
   const [baseAsset, setBaseAsset] = useState(initialValues?.baseAsset ?? "");
   const [quoteAsset, setQuoteAsset] = useState(initialValues?.quoteAsset ?? "");
   const [side, setSide] = useState<string>(initialValues?.side ?? "");
-  const [amountKind, setAmountKind] = useState<string>(
+  const [requestedAmountKind, setAmountKind] = useState<string>(
     initialValues?.amountKind ?? "",
   );
   const [amountValue, setAmountValue] = useState(
@@ -744,7 +833,7 @@ function SubmitOrderDialog({
   const [error, setError] = useState<string | null>(null);
   const [checkState, setCheckState] = useState<CheckState>({ phase: "idle" });
   const debouncedAccount = useDebouncedValue(
-    account.trim(),
+    account,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
   const baseAssetSuggestions = useAssetCodeSuggestions(baseAsset, open);
@@ -760,8 +849,8 @@ function SubmitOrderDialog({
   const firstTabRef = useRef<HTMLButtonElement | null>(null);
 
   const currentDestinationsKey =
-    account.trim() !== "" && venueMode !== ""
-      ? JSON.stringify([account.trim(), venueMode])
+    account !== "" && venueMode !== ""
+      ? JSON.stringify([account, venueMode])
       : "";
   const destinationsAreCurrent =
     currentDestinationsKey !== "" && destinationsKey === currentDestinationsKey;
@@ -774,6 +863,12 @@ function SubmitOrderDialog({
     selectedDestination !== undefined &&
     selectedDestination.enabled &&
     selectedDestination.state !== "unavailable";
+  // An existing quote amount must never be reinterpreted as base quantity.
+  const venueAmountKind =
+    requestedAmountKind === "volume" && !selectedDestination?.volumeOrders
+      ? ""
+      : requestedAmountKind || "quantity";
+  const amountKind = tab === "venue" ? venueAmountKind : requestedAmountKind;
   // A provider named like an Object.prototype key has no venue options.
   const selectedVenueOptions =
     selectedDestination !== undefined &&
@@ -781,8 +876,13 @@ function SubmitOrderDialog({
       ? VENUE_ORDER_OPTIONS[selectedDestination.provider]
       : undefined;
   const routeOptions =
-    selectedVenueOptions?.options[price.trim() ? "limit" : "market"];
+    selectedVenueOptions?.options[price === "" ? "market" : "limit"];
+  const bitgetBuy =
+    tab === "venue" &&
+    selectedDestination?.provider === "bitget" &&
+    side === "buy";
   const routeValid =
+    (!bitgetBuy || price !== "") &&
     routeOptions !== undefined &&
     (routeOptions.length === 0 || routeOptions.includes(routeValue));
   const selectedProviderTitle = selectedDestination
@@ -803,7 +903,7 @@ function SubmitOrderDialog({
   }, []);
 
   useEffect(() => {
-    if (!showsAccounts || debouncedAccount === "") {
+    if (!showsAccounts || !canListAccounts || debouncedAccount === "") {
       return;
     }
     const controller = new AbortController();
@@ -827,7 +927,7 @@ function SubmitOrderDialog({
         }
       });
     return () => controller.abort();
-  }, [debouncedAccount, fetchAccounts, showsAccounts]);
+  }, [canListAccounts, debouncedAccount, fetchAccounts, showsAccounts]);
 
   useEffect(() => {
     if (
@@ -905,7 +1005,7 @@ function SubmitOrderDialog({
 
   // Debounced live check: fires after the shared search interval.
   useEffect(() => {
-    if (tab === "" || tab === "drop_copy") {
+    if (tab === "" || tab === "drop_copy" || !canCheck) {
       checkAbortRef.current?.abort();
       checkAbortRef.current = null;
       // Drop-copy still runs policies, but their rejects are intentionally not
@@ -914,17 +1014,15 @@ function SubmitOrderDialog({
       setCheckState({ phase: "idle" });
       return;
     }
-    const accountT = account.trim();
-    const baseT = baseAsset.trim();
-    const quoteT = quoteAsset.trim();
-    const amountT = amountValue.trim();
+    const accountT = account;
+    const baseT = baseAsset;
+    const quoteT = quoteAsset;
     // Skip when required fields are absent.
     if (
       !accountT ||
       !baseT ||
       !quoteT ||
-      !amountT ||
-      !isDecimalString(amountT) ||
+      !isUnpaddedDecimalString(amountValue) ||
       !isDecimalString(price) ||
       !amountKind ||
       !side
@@ -933,21 +1031,22 @@ function SubmitOrderDialog({
       setCheckState({ phase: "idle" });
       return;
     }
+    // The previous verdict belongs to different inputs, even during debounce.
+    setCheckState({ phase: "checking" });
     const timer = window.setTimeout(() => {
       checkAbortRef.current?.abort();
       const controller = new AbortController();
       checkAbortRef.current = controller;
-      setCheckState({ phase: "checking" });
       const body: Parameters<typeof checkOrder>[0] = {
         account: accountT,
         baseAsset: baseT,
         quoteAsset: quoteT,
         side: side as OrderSide,
         amountKind,
-        amountValue: amountT,
+        amountValue,
       };
-      if (price.trim()) {
-        body.price = price.trim();
+      if (price !== "") {
+        body.price = price;
       }
       checkOrder(body, controller.signal)
         .then((res) => {
@@ -970,6 +1069,7 @@ function SubmitOrderDialog({
       checkAbortRef.current?.abort();
     };
   }, [
+    canCheck,
     checkOrder,
     account,
     baseAsset,
@@ -986,32 +1086,38 @@ function SubmitOrderDialog({
     if (open) {
       const storedTab = readStoredPreference(SUBMIT_TAB_PREFERENCE);
       const clonedVenue = initialValues?.venueConnection !== undefined;
-      const restoredTab = clonedVenue
+      const preferredTab = clonedVenue
         ? "venue"
         : isSubmitTab(storedTab)
           ? storedTab
           : "";
+      // A preferred mode the host denies falls to the first permitted one.
+      const restoredTab =
+        preferredTab === "" || submitTabs.includes(preferredTab)
+          ? preferredTab
+          : submitTabs[0];
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setAccount(initialAccount);
       setBaseAsset(initialValues?.baseAsset ?? "");
       setQuoteAsset(initialValues?.quoteAsset ?? "");
       setExternalId("");
       setSide(initialValues?.side ?? "");
-      setAmountKind(
-        restoredTab === "venue" && initialValues?.amountKind === "volume"
-          ? ""
-          : (initialValues?.amountKind ?? ""),
-      );
+      setAmountKind(initialValues?.amountKind ?? "");
       setAmountValue(initialValues?.amountValue ?? "");
       setPrice(initialValues?.price ?? "");
       setTab(restoredTab);
       const storedMode = readStoredPreference(VENUE_MODE_PREFERENCE);
+      const preferredMode = clonedVenue
+        ? (initialValues.venueMode ?? "")
+        : storedMode === "paper" || storedMode === "live"
+          ? storedMode
+          : "";
+      // A mode the host denies is never preselected; the operator picks one
+      // of the permitted modes, as when no mode was ever chosen.
       setVenueMode(
-        clonedVenue
-          ? (initialValues.venueMode ?? "")
-          : storedMode === "paper" || storedMode === "live"
-            ? storedMode
-            : "",
+        preferredMode !== "" && !venueModes.includes(preferredMode)
+          ? ""
+          : preferredMode,
       );
       setDropCopyConfirmOpen(false);
       setBusy(false);
@@ -1071,9 +1177,6 @@ function SubmitOrderDialog({
     }
     setTab(next);
     writeStoredPreference(SUBMIT_TAB_PREFERENCE, next);
-    if (next === "venue" && amountKind === "volume") {
-      setAmountKind("");
-    }
   }
 
   function refreshAfterSubmitDecodeFailure(err: unknown, signal: AbortSignal) {
@@ -1090,13 +1193,12 @@ function SubmitOrderDialog({
 
   async function sendToSelectedVenue() {
     if (
-      !account.trim() ||
-      !baseAsset.trim() ||
-      !quoteAsset.trim() ||
-      !amountValue.trim() ||
-      !isDecimalString(amountValue) ||
+      !account ||
+      !baseAsset ||
+      !quoteAsset ||
+      !isUnpaddedDecimalString(amountValue) ||
       !isDecimalString(price) ||
-      amountKind !== "quantity" ||
+      !venueAmountKind ||
       venueMode === "" ||
       selectedDestination === undefined ||
       !selectedDestinationIsSelectable ||
@@ -1112,18 +1214,18 @@ function SubmitOrderDialog({
     const controller = new AbortController();
     submitAbortRef.current = controller;
     try {
-      const submissionID = externalId.trim();
+      const submissionID = externalId;
       const send = venueMode === "live" ? sendLiveOrder : sendPaperOrder;
       const result = await send(
         {
           ...(submissionID ? { id: submissionID } : {}),
-          account: account.trim(),
-          baseAsset: baseAsset.trim(),
-          quoteAsset: quoteAsset.trim(),
+          account,
+          baseAsset,
+          quoteAsset,
           side: side as OrderSide,
-          amountKind: "quantity",
-          amountValue: amountValue.trim(),
-          ...(price.trim() ? { price: price.trim() } : {}),
+          amountKind: venueAmountKind,
+          amountValue,
+          ...(price === "" ? {} : { price }),
           destination: {
             connection: selectedDestination.connection,
             venueAccount: selectedDestination.venueAccount,
@@ -1194,11 +1296,11 @@ function SubmitOrderDialog({
 
   async function submit(missingAccount: MissingAccountPolicy = "reject") {
     if (
-      !account.trim() ||
-      !baseAsset.trim() ||
-      !quoteAsset.trim() ||
-      !amountValue.trim() ||
-      !isDecimalString(amountValue)
+      !account ||
+      !baseAsset ||
+      !quoteAsset ||
+      !isUnpaddedDecimalString(amountValue) ||
+      !isDecimalString(price)
     ) {
       setError(t("addOrder.dialog.validationError"));
       return;
@@ -1215,17 +1317,12 @@ function SubmitOrderDialog({
       setError(t("addOrder.dialog.submitModeRequired"));
       return;
     }
-    if (
-      !isDecimalString(price) ||
-      ((tab === "drop_copy" || tab === "immediate") && price.trim() === "")
-    ) {
+    if ((tab === "drop_copy" || tab === "immediate") && price === "") {
       setError(
         t(
           tab === "drop_copy"
             ? "addOrder.dialog.dropCopyPriceRequired"
-            : tab === "immediate"
-              ? "addOrder.dialog.immediatePriceRequired"
-              : "addOrder.dialog.validationError",
+            : "addOrder.dialog.immediatePriceRequired",
         ),
       );
       return;
@@ -1236,17 +1333,17 @@ function SubmitOrderDialog({
     const controller = new AbortController();
     submitAbortRef.current = controller;
     try {
-      const submissionID = externalId.trim();
+      const submissionID = externalId;
       const commonBody = {
-        account: account.trim(),
-        baseAsset: baseAsset.trim(),
-        quoteAsset: quoteAsset.trim(),
+        account,
+        baseAsset,
+        quoteAsset,
         side: side as OrderSide,
         amountKind,
-        amountValue: amountValue.trim(),
-        ...(price.trim() ? { price: price.trim() } : {}),
+        amountValue,
+        ...(price === "" ? {} : { price }),
       };
-      const body: Parameters<typeof createOrder>[0] = {
+      const body: Parameters<typeof submitOrder>[0] = {
         ...commonBody,
         ...(submissionID ? { id: submissionID } : {}),
         mode: tab,
@@ -1255,7 +1352,7 @@ function SubmitOrderDialog({
       // accepts "create" for an unknown account; "reject" is a 400 there.
       const effectiveMissingAccount: MissingAccountPolicy =
         tab === "drop_copy" ? "create" : missingAccount;
-      const result = await createOrder(
+      const result = await submitOrder(
         body,
         effectiveMissingAccount,
         controller.signal,
@@ -1264,12 +1361,7 @@ function SubmitOrderDialog({
         return;
       }
       const alertFailure = result.approval?.alertFailure;
-      const warning = [
-        result.warning,
-        alertFailure ? alertFailureMessage(t, alertFailure) : undefined,
-      ]
-        .filter(Boolean)
-        .join(" ");
+      const warning = alertFailure ? alertFailureMessage(t, alertFailure) : "";
       const verdict = result.approval?.verdict;
       let banner: DetailBanner | undefined;
       switch (verdict) {
@@ -1292,7 +1384,7 @@ function SubmitOrderDialog({
         case "accept":
         case undefined:
           if (warning) {
-            banner = { text: warning, tone: alertFailure ? "warn" : "ok" };
+            banner = { text: warning, tone: "warn" };
           }
           break;
         default:
@@ -1304,7 +1396,7 @@ function SubmitOrderDialog({
       onCreated();
       reset();
       onClose();
-      onOpenDetail(result.order.id, banner);
+      onOpenDetail(result.id, banner);
     } catch (err) {
       if (controller.signal.aborted) {
         return;
@@ -1344,20 +1436,19 @@ function SubmitOrderDialog({
   // button stays disabled until then so nothing slips through without a mode.
   // Immediate books its fill at the order's own price; drop-copy needs a limit
   // price because the engine cannot value a market order that already executed.
-  const priceRequired = tab === "drop_copy" || tab === "immediate";
+  const priceRequired = bitgetBuy || tab === "drop_copy" || tab === "immediate";
   const commonFieldsValid =
-    account.trim() !== "" &&
-    baseAsset.trim() !== "" &&
-    quoteAsset.trim() !== "" &&
-    amountValue.trim() !== "" &&
-    isDecimalString(amountValue) &&
+    account !== "" &&
+    baseAsset !== "" &&
+    quoteAsset !== "" &&
+    isUnpaddedDecimalString(amountValue) &&
     isDecimalString(price) &&
-    (!priceRequired || price.trim() !== "") &&
+    (!priceRequired || price !== "") &&
     side !== "";
   const canSubmit =
     tab === "venue"
       ? commonFieldsValid &&
-        amountKind === "quantity" &&
+        venueAmountKind !== "" &&
         venueMode !== "" &&
         selectedDestinationIsSelectable &&
         routeValid
@@ -1390,11 +1481,12 @@ function SubmitOrderDialog({
           {t("addOrder.dialog.externalId")}
         </Label>
         <ClearableInput
+          trim={true}
           id="so-external-id"
           value={externalId}
           spellCheck={false}
           placeholder={t("addOrder.dialog.externalIdPlaceholder")}
-          onChange={(e) => setExternalId(e.target.value)}
+          onValueChange={(next) => setExternalId(next)}
           disabled={busy}
           onClear={() => setExternalId("")}
           clearLabel={tc("filters.clearField")}
@@ -1407,6 +1499,7 @@ function SubmitOrderDialog({
         <div className="flex flex-col gap-y-1.5">
           <Label htmlFor="so-account">{t("addOrder.dialog.account")}</Label>
           <Autocomplete
+            trim={true}
             ref={accountFieldRef}
             id="so-account"
             value={account}
@@ -1430,10 +1523,10 @@ function SubmitOrderDialog({
           <div className="flex flex-col gap-y-1.5">
             <Label className="block">{t("addOrder.dialog.venue.mode")}</Label>
             <Segmented
-              options={[
-                { value: "paper", label: tt("mode.paper") },
-                { value: "live", label: tt("mode.live") },
-              ]}
+              options={venueModes.map((mode) => ({
+                value: mode,
+                label: tt(`mode.${mode}`),
+              }))}
               value={venueMode}
               onChange={(value) => changeVenueMode(value as TradingMode)}
               ariaLabel={t("addOrder.dialog.venue.mode")}
@@ -1442,7 +1535,7 @@ function SubmitOrderDialog({
           </div>
 
           {debouncedAccount !== "" &&
-            debouncedAccount === account.trim() &&
+            debouncedAccount === account &&
             venueMode !== "" && (
               <div className="flex flex-col gap-y-2">
                 <Label htmlFor="so-target">
@@ -1538,7 +1631,7 @@ function SubmitOrderDialog({
                             mode: t(
                               `addOrder.dialog.venue.modeValues.${venueMode}`,
                             ),
-                            account: account.trim(),
+                            account,
                           },
                         )}
                       </p>
@@ -1620,6 +1713,7 @@ function SubmitOrderDialog({
         <div className="flex flex-col gap-y-1.5">
           <Label htmlFor="so-base">{t("addOrder.dialog.baseAsset")}</Label>
           <Autocomplete
+            trim={true}
             ref={baseAssetFieldRef}
             id="so-base"
             value={baseAsset}
@@ -1634,6 +1728,7 @@ function SubmitOrderDialog({
         <div className="flex flex-col gap-y-1.5">
           <Label htmlFor="so-quote">{t("addOrder.dialog.quoteAsset")}</Label>
           <Autocomplete
+            trim={true}
             id="so-quote"
             value={quoteAsset}
             onChange={setQuoteAsset}
@@ -1670,7 +1765,7 @@ function SubmitOrderDialog({
               {
                 value: "volume",
                 label: t("addOrder.dialog.amountKindOptions.volume"),
-                disabled: tab === "venue",
+                disabled: tab === "venue" && !selectedDestination?.volumeOrders,
               },
             ]}
             value={amountKind}
@@ -1690,9 +1785,13 @@ function SubmitOrderDialog({
             clearLabel={tc("filters.clearField")}
           />
         </div>
-        {tab === "venue" && (
+        {tab === "venue" && !selectedDestination?.volumeOrders && (
           <p className="text-[0.6875rem] text-muted">
-            {t("addOrder.dialog.venue.quantityHint")}
+            {t(
+              selectedDestination
+                ? "addOrder.dialog.venue.quantityHint"
+                : "addOrder.dialog.venue.volumeNeedsTarget",
+            )}
           </p>
         )}
       </div>
@@ -1720,18 +1819,30 @@ function SubmitOrderDialog({
           onClear={() => setPrice("")}
           clearLabel={tc("filters.clearField")}
         />
+        {!priceRequired &&
+          side === "buy" &&
+          amountKind === "quantity" &&
+          price === "" && (
+            <p className="text-xs text-muted">
+              {t("addOrder.dialog.marketBuyHint")}
+            </p>
+          )}
         {priceRequired && (
           <p className="text-xs text-muted">
             {t(
               tab === "drop_copy"
                 ? "addOrder.dialog.limitPriceDropCopyHint"
-                : "addOrder.dialog.limitPriceImmediateHint",
+                : bitgetBuy
+                  ? "addOrder.dialog.limitPriceBitgetHint"
+                  : "addOrder.dialog.limitPriceImmediateHint",
             )}
           </p>
         )}
       </div>
 
-      {tab !== "drop_copy" && <CheckPreview state={checkState} />}
+      {tab !== "drop_copy" && canCheck && (
+        <CheckPreview state={checkState} order={{ side, price, amountKind }} />
+      )}
     </div>
   );
 
@@ -1764,23 +1875,58 @@ function SubmitOrderDialog({
                 : "addOrder.dialog.description",
             )}
           </DialogDescription>
+          <DetailsLink
+            href={articleLink(
+              i18n.language,
+              tab === "drop_copy"
+                ? { slug: "drop-copy", section: "report-a-trade" }
+                : {
+                    slug: "pre-trade-checks",
+                    section: tab === "venue" ? "who-sends" : "three-answers",
+                  },
+            )}
+          />
         </DialogHeader>
 
         <Tabs value={tab} onValueChange={changeTab} activationMode="manual">
           <div className="flex items-center justify-between gap-2">
             <TabsList aria-label={t("addOrder.dialog.submitMode")}>
-              <TabsTrigger ref={firstTabRef} value="immediate" disabled={busy}>
-                {t("addOrder.dialog.submitModeImmediate")}
-              </TabsTrigger>
-              <TabsTrigger value="hold" disabled={busy}>
-                {t("addOrder.dialog.submitModeHold")}
-              </TabsTrigger>
-              <TabsTrigger value="venue" disabled={busy}>
-                {t("addOrder.dialog.venue.sendToVenue")}
-              </TabsTrigger>
-              <TabsTrigger value="drop_copy" disabled={busy}>
-                {t("addOrder.dialog.submitModeDropCopy")}
-              </TabsTrigger>
+              {submitTabs.includes("immediate") && (
+                <TabsTrigger
+                  ref={submitTabs[0] === "immediate" ? firstTabRef : undefined}
+                  value="immediate"
+                  disabled={busy}
+                >
+                  {t("addOrder.dialog.submitModeImmediate")}
+                </TabsTrigger>
+              )}
+              {submitTabs.includes("hold") && (
+                <TabsTrigger
+                  ref={submitTabs[0] === "hold" ? firstTabRef : undefined}
+                  value="hold"
+                  disabled={busy}
+                >
+                  {t("addOrder.dialog.submitModeHold")}
+                </TabsTrigger>
+              )}
+              {submitTabs.includes("venue") && (
+                <TabsTrigger
+                  ref={submitTabs[0] === "venue" ? firstTabRef : undefined}
+                  value="venue"
+                  disabled={busy}
+                >
+                  {t("addOrder.dialog.venue.sendToVenue")}
+                </TabsTrigger>
+              )}
+              {submitTabs.includes("drop_copy") && (
+                <TabsTrigger
+                  ref={submitTabs[0] === "drop_copy" ? firstTabRef : undefined}
+                  value="drop_copy"
+                  disabled={busy}
+                >
+                  {t("addOrder.dialog.submitModeDropCopy")}
+                </TabsTrigger>
+              )}
             </TabsList>
             {/* Only the venue mode sends anywhere; the guide is about trying
                 it on a paper account first. */}
@@ -1791,7 +1937,7 @@ function SubmitOrderDialog({
               {t("addOrder.dialog.submitModeRequired")}
             </p>
           )}
-          {SUBMIT_TABS.map((value) => (
+          {submitTabs.map((value) => (
             <TabsContent key={value} value={value} className="mt-4">
               {fields}
             </TabsContent>
@@ -1803,6 +1949,9 @@ function SubmitOrderDialog({
           )}
 
           <DialogFooter>
+            {tab === "venue" && (
+              <VideoGuideButton video="officerSends" className="sm:mr-auto" />
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -1859,7 +2008,7 @@ function SubmitOrderDialog({
             </AlertDialogTitle>
             <AlertDialogDescription>
               {t("addOrder.dialog.missingAccountConfirmDescription", {
-                account: account.trim(),
+                account,
               })}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -2174,30 +2323,24 @@ function ExecReportDialog({
   const canCalculateLeaves =
     !busy &&
     (initialValues?.leaves ?? "").trim() !== "" &&
-    (!showFillFields ||
-      (quantity !== "" &&
-        quantity === quantity.trim() &&
-        isDecimalString(quantity)));
+    (!showFillFields || isUnpaddedDecimalString(quantity));
   // Check the decimal syntax here and leave the sign and value constraints to
   // the API. Execution-report values travel verbatim.
   const fillFieldsValid =
     !showFillFields ||
-    (quantity === quantity.trim() &&
-      price === price.trim() &&
-      lockPrice === lockPrice.trim() &&
-      quantity !== "" &&
-      price !== "" &&
-      isDecimalString(quantity) &&
-      isDecimalString(price) &&
+    (isUnpaddedDecimalString(quantity) &&
+      isUnpaddedDecimalString(price) &&
       isDecimalString(lockPrice));
   const leavesValid =
     (!requiresLeaves && leavesQuantity === "") ||
-    isOpenQuantityString(leavesQuantity);
+    isUnpaddedDecimalString(leavesQuantity);
+  // The mode supplies the sign, so a rebate must not become "-+5".
+  const commissionSigned = /^[+-]/.test(commissionAmount);
   const commissionValid =
     commissionMode === "none" ||
-    (commissionAmount.trim() !== "" &&
-      isNonNegativeDecimalString(commissionAmount) &&
-      commissionCurrency.trim() !== "");
+    (isNonNegativeDecimalString(commissionAmount) &&
+      !commissionSigned &&
+      commissionCurrency !== "");
   const canSubmit =
     orderExternalId !== null &&
     fillFieldsValid &&
@@ -2213,8 +2356,7 @@ function ExecReportDialog({
   }
 
   async function submit() {
-    const commissionAmountValue = commissionAmount.trim();
-    const commissionCurrencyValue = commissionCurrency.trim();
+    const commissionCurrencyValue = commissionCurrency;
     if (orderExternalId === null) {
       return;
     }
@@ -2236,8 +2378,8 @@ function ExecReportDialog({
         body.commission = {
           amount:
             commissionMode === "fee"
-              ? commissionAmountValue
-              : `-${commissionAmountValue}`,
+              ? commissionAmount
+              : `-${commissionAmount}`,
           currency: commissionCurrencyValue,
         };
       }
@@ -2365,17 +2507,7 @@ function ExecReportDialog({
                       valueType="quantity"
                       onClear={() => setQuantity("")}
                       clearLabel={tc("filters.clearField")}
-                      customValidity={
-                        quantity === quantity.trim()
-                          ? ""
-                          : tc("filters.invalidNumber")
-                      }
                     />
-                    {quantity !== quantity.trim() && (
-                      <p className="text-[0.6875rem] text-muted">
-                        {tc("filters.invalidNumber")}
-                      </p>
-                    )}
                   </div>
                   <div className="flex flex-col gap-y-1.5">
                     <Label htmlFor="er-price">
@@ -2390,17 +2522,7 @@ function ExecReportDialog({
                       valueType="price"
                       onClear={() => setPrice("")}
                       clearLabel={tc("filters.clearField")}
-                      customValidity={
-                        price === price.trim()
-                          ? ""
-                          : tc("filters.invalidNumber")
-                      }
                     />
-                    {price !== price.trim() && (
-                      <p className="text-[0.6875rem] text-muted">
-                        {tc("filters.invalidNumber")}
-                      </p>
-                    )}
                   </div>
                 </div>
                 <div className="flex flex-col gap-y-1.5">
@@ -2416,17 +2538,7 @@ function ExecReportDialog({
                     valueType="price"
                     onClear={() => setLockPrice("")}
                     clearLabel={tc("filters.clearField")}
-                    customValidity={
-                      lockPrice === lockPrice.trim()
-                        ? ""
-                        : tc("filters.invalidNumber")
-                    }
                   />
-                  {lockPrice !== lockPrice.trim() && (
-                    <p className="text-[0.6875rem] text-muted">
-                      {tc("filters.invalidNumber")}
-                    </p>
-                  )}
                 </div>
               </>
             )}
@@ -2488,7 +2600,7 @@ function ExecReportDialog({
                   ))}
                 </div>
                 {commissionMode !== "none" && (
-                  <div className="grid grid-cols-2 items-end gap-3">
+                  <div className="grid grid-cols-2 items-end gap-3 has-[[aria-invalid=true]]:items-start">
                     <div className="flex flex-col gap-y-1.5">
                       <Label htmlFor="er-commission-amount">
                         {t("execReport.dialog.commissionAmount")}
@@ -2503,6 +2615,9 @@ function ExecReportDialog({
                         disabled={busy}
                         onClear={() => setCommissionAmount("")}
                         clearLabel={tc("filters.clearField")}
+                        customValidity={
+                          commissionSigned ? tc("filters.signNotAllowed") : ""
+                        }
                       />
                     </div>
                     <div className="flex flex-col gap-y-1.5">
@@ -2510,6 +2625,7 @@ function ExecReportDialog({
                         {t("execReport.dialog.commissionCurrency")}
                       </Label>
                       <Autocomplete
+                        trim={true}
                         id="er-commission-currency"
                         value={commissionCurrency}
                         onChange={setCommissionCurrency}
@@ -2538,11 +2654,6 @@ function ExecReportDialog({
                   value={leavesQuantity}
                   valueType="quantity"
                   onChange={setLeavesQuantity}
-                  customValidity={
-                    leavesQuantity === leavesQuantity.trim()
-                      ? ""
-                      : t("execReport.dialog.leavesInvalid")
-                  }
                   placeholder={t("execReport.dialog.leavesQtyPlaceholder")}
                   disabled={busy}
                   onClear={() => setLeavesQuantity("")}
@@ -2561,11 +2672,6 @@ function ExecReportDialog({
                   <Calculator />
                 </Button>
               </div>
-              {leavesQuantity !== "" && !leavesValid && (
-                <p className="text-[0.6875rem] text-muted">
-                  {t("execReport.dialog.leavesInvalid")}
-                </p>
-              )}
             </div>
 
             <label className="flex items-center gap-2 text-xs text-text cursor-pointer select-none">
@@ -2584,6 +2690,7 @@ function ExecReportDialog({
             )}
 
             <DialogFooter>
+              <VideoGuideButton video="manualFills" className="sm:mr-auto" />
               <Button
                 variant="outline"
                 size="sm"
@@ -2709,6 +2816,7 @@ function OrderReviewSection({
   onDecision: (action: ReviewAction) => void;
 }) {
   const { t } = useTranslation("orders");
+  const can = useCan();
   const [cancelOpen, setCancelOpen] = useState(false);
   const [forceOpen, setForceOpen] = useState(false);
   return (
@@ -2773,29 +2881,33 @@ function OrderReviewSection({
       )}
       {error && <ErrorBanner message={error} onDismiss={onDismissError} />}
       <div className="flex gap-2">
-        <Button
-          size="sm"
-          disabled={action !== null}
-          onClick={() => onDecision("confirm")}
-        >
-          {action === "confirm"
-            ? t("detail.dialog.workflow.confirmBusy")
-            : review.lastConfirm
-              ? t("detail.dialog.review.retry")
-              : t("detail.dialog.workflow.confirm")}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="text-[var(--danger)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
-          disabled={action !== null}
-          onClick={() => setCancelOpen(true)}
-        >
-          {action === "cancel"
-            ? t("detail.dialog.workflow.cancelBusy")
-            : t("detail.dialog.workflow.cancel")}
-        </Button>
-        {review.held && (
+        {can("orders.review.confirm.post") && (
+          <Button
+            size="sm"
+            disabled={action !== null}
+            onClick={() => onDecision("confirm")}
+          >
+            {action === "confirm"
+              ? t("detail.dialog.workflow.confirmBusy")
+              : review.lastConfirm
+                ? t("detail.dialog.review.retry")
+                : t("detail.dialog.workflow.confirm")}
+          </Button>
+        )}
+        {can("orders.review.cancel.post") && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="text-[var(--danger)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+            disabled={action !== null}
+            onClick={() => setCancelOpen(true)}
+          >
+            {action === "cancel"
+              ? t("detail.dialog.workflow.cancelBusy")
+              : t("detail.dialog.workflow.cancel")}
+          </Button>
+        )}
+        {review.held && can("orders.review.force.post") && (
           <Button
             variant="outline"
             size="sm"
@@ -2866,6 +2978,15 @@ function OrderDetailDialog({
   } = useOfficerApi();
   const globalAccountFilter = useGlobalAccountFilter();
   const { showsAccounts } = accountScope();
+  const can = useCan();
+  const canClone = allowedSubmitTabs(can).length > 0;
+  const canSubmitExecReport = can("orders.execution-reports.post");
+  const canConfirm = can("orders.confirm.post");
+  const canCancel = can("orders.cancel.post");
+  // The key button opens the verification panel, which has a tab only for a
+  // read the host allows.
+  const canOpenVerification =
+    can("orders.events.reproduction.get") || can("signing.keys.public.get");
 
   const [state, setState] = useState<DetailState>({ phase: "loading" });
   // The event whose per-event reproduction/verification panel is open, or null
@@ -2958,9 +3079,9 @@ function OrderDetailDialog({
 
   // Amount label: "100 qty" or "500 vol".
   function amountLabel(kind: string, value: string): string {
-    return kind === "quantity"
-      ? t("amount.qty", { value })
-      : t("amount.vol", { value });
+    return t(kind === "quantity" ? "amount.qty" : "amount.vol", {
+      value: formatDecimal(value),
+    });
   }
 
   // Price display: empty string or "0" → "market".
@@ -2968,7 +3089,7 @@ function OrderDetailDialog({
     if (!price || price === "0") {
       return t("price.market");
     }
-    return price;
+    return formatDecimal(price);
   }
 
   const awaitingReview =
@@ -2989,7 +3110,8 @@ function OrderDetailDialog({
   // Cancellation leaves are optional and recorded verbatim: an absent value is
   // the request's own shape, a supplied one must survive the report contract.
   const cancelLeavesValid =
-    cancelLeavesQuantity === "" || isOpenQuantityString(cancelLeavesQuantity);
+    cancelLeavesQuantity === "" ||
+    isUnpaddedDecimalString(cancelLeavesQuantity);
 
   const venueOrder = state.phase === "ready" ? state.venueOrder : undefined;
   const review = state.phase === "ready" ? state.review : undefined;
@@ -3267,21 +3389,25 @@ function OrderDetailDialog({
             <div className="flex flex-col gap-y-5">
               {/* Order header fields */}
               <div className="grid grid-cols-3 gap-2 rounded-card border border-border bg-surface-2 p-3 text-xs">
-                <div>
+                <div className="min-w-0">
                   <span className="text-muted-lt">{t("table.externalId")}</span>
                   <div className="mt-0.5">
                     <IdCell
                       value={state.order.id}
                       copyTitle={t("common:rowActions.copyId")}
                       copiedTitle={t("common:rowActions.copiedId")}
-                    />
+                    >
+                      <span className="block truncate" title={state.order.id}>
+                        {state.order.id}
+                      </span>
+                    </IdCell>
                     {state.order.dropCopy && (
                       <Badge variant="danger">{t("dropCopy.badge")}</Badge>
                     )}
                   </div>
                 </div>
                 {showsAccounts && (
-                  <div>
+                  <div className="min-w-0">
                     <span className="text-muted-lt">
                       {t("detail.dialog.fieldAccount")}
                     </span>
@@ -3290,7 +3416,14 @@ function OrderDetailDialog({
                         value={state.order.account}
                         copyTitle={t("common:rowActions.copyId")}
                         copiedTitle={t("common:rowActions.copiedId")}
-                      />
+                      >
+                        <span
+                          className="block truncate"
+                          title={state.order.account}
+                        >
+                          {state.order.account}
+                        </span>
+                      </IdCell>
                     </div>
                   </div>
                 )}
@@ -3309,9 +3442,7 @@ function OrderDetailDialog({
                     {t("detail.dialog.fieldSource")}
                   </span>
                   <div className="mt-0.5">
-                    <Badge variant={sourceVariant(state.order.source)}>
-                      {sourceLabel(state.order.source)}
-                    </Badge>
+                    <Badge>{sourceLabel(state.order.source)}</Badge>
                   </div>
                 </div>
                 <div className="col-span-3">
@@ -3328,7 +3459,7 @@ function OrderDetailDialog({
                       {t("detail.dialog.fieldDisplayPrice")}
                     </span>
                     <div className="nums mt-0.5 text-text">
-                      {state.order.displayPrice}
+                      {formatDecimal(state.order.displayPrice)}
                     </div>
                   </div>
                 )}
@@ -3476,7 +3607,7 @@ function OrderDetailDialog({
                           key={ev.id}
                           className="flex gap-3 rounded-card border border-border bg-surface-2 p-2.5 text-xs"
                         >
-                          <div className="w-32 shrink-0">
+                          <div className="w-32 shrink-0 sm:w-56">
                             <div className="nums text-muted-lt">
                               {formatDateTime(ev.at)}
                             </div>
@@ -3485,9 +3616,7 @@ function OrderDetailDialog({
                             <Badge variant={eventTypeVariant(ev.type)}>
                               {eventTypeLabel(ev.type)}
                             </Badge>
-                            <Badge variant={sourceVariant(ev.source)}>
-                              {sourceLabel(ev.source)}
-                            </Badge>
+                            <Badge>{sourceLabel(ev.source)}</Badge>
                             {ev.principal && (
                               <span className="text-muted-lt">
                                 {t("detail.dialog.timeline.by", {
@@ -3499,13 +3628,13 @@ function OrderDetailDialog({
                             {ev.fillQuantity !== undefined && (
                               <span className="text-text">
                                 {t("detail.dialog.timeline.fillQty", {
-                                  qty: ev.fillQuantity,
+                                  qty: formatDecimal(ev.fillQuantity),
                                 })}
                                 {ev.fillPrice !== undefined && (
                                   <>
                                     {" "}
                                     {t("detail.dialog.timeline.fillAt", {
-                                      price: ev.fillPrice,
+                                      price: formatDecimal(ev.fillPrice),
                                     })}
                                   </>
                                 )}
@@ -3513,7 +3642,7 @@ function OrderDetailDialog({
                                   <span className="text-muted-lt">
                                     {" "}
                                     {t("detail.dialog.timeline.fillLock", {
-                                      price: ev.fillLockPrice,
+                                      price: formatDecimal(ev.fillLockPrice),
                                     })}
                                   </span>
                                 )}
@@ -3568,6 +3697,12 @@ function OrderDetailDialog({
                                   {ev.rejectDetails}
                                 </span>
                               )}
+                            {ev.rejectCode !== undefined && (
+                              <MarketBuyShortage
+                                code={ev.rejectCode}
+                                order={state.order}
+                              />
+                            )}
                             {blockReason !== null && (
                               <div className="w-full rounded-card border border-[var(--danger)] bg-[var(--danger-dim)] px-3 py-2 text-[var(--danger)]">
                                 <span className="font-medium">
@@ -3584,7 +3719,7 @@ function OrderDetailDialog({
                           </div>
                           {/* Per-event attestation: open the reproduction /
                           verification panel for this event's signature. */}
-                          {eventHasAttestation(ev) && (
+                          {eventHasAttestation(ev) && canOpenVerification && (
                             <button
                               type="button"
                               className={cn(
@@ -3613,7 +3748,7 @@ function OrderDetailDialog({
                           )}
                           {/* Re-issue the engine action this event recorded:
                           a submission clones the order, a fill clones the report. */}
-                          {ev.type === "submitted" && (
+                          {ev.type === "submitted" && canClone && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -3635,6 +3770,7 @@ function OrderDetailDialog({
                             </Button>
                           )}
                           {canUseExecutionActions &&
+                            canSubmitExecReport &&
                             !venueOrder &&
                             ev.type === "fill" &&
                             ev.fillQuantity !== undefined && (
@@ -3758,44 +3894,50 @@ function OrderDetailDialog({
                             />
                           </TableCell>
                           <TableCell className="nums text-xs">
-                            {trade.quantity}
+                            {formatDecimal(trade.quantity)}
                           </TableCell>
                           <TableCell className="nums text-xs">
-                            {trade.price}
+                            {formatDecimal(trade.price)}
                           </TableCell>
                           <TableCell className="nums text-xs text-muted-lt">
-                            {trade.lockPrice || tc("value.none")}
+                            {trade.lockPrice
+                              ? formatDecimal(trade.lockPrice)
+                              : tc("value.none")}
                           </TableCell>
                           <TableCell className="nums text-xs text-muted-lt">
-                            {tradeCommissionLabel(trade) || tc("value.none")}
+                            <CommissionAmounts
+                              commissions={
+                                trade.commission ? [trade.commission] : []
+                              }
+                            />
                           </TableCell>
                           <TableCell>
-                            <Badge variant={sourceVariant(trade.source)}>
-                              {sourceLabel(trade.source)}
-                            </Badge>
+                            <Badge>{sourceLabel(trade.source)}</Badge>
                           </TableCell>
                           <TableCell className="nums whitespace-nowrap text-xs text-muted-lt">
                             {formatDateTime(trade.at)}
                           </TableCell>
                           <TableCell className="text-right">
-                            {canUseExecutionActions && !venueOrder && (
-                              <RowActions>
-                                <CloneButton
-                                  title={t("clone.execReportAriaLabel", {
-                                    tradeId: trade.id,
-                                  })}
-                                  onClick={() =>
-                                    onCloneExecReport(orderExternalId, {
-                                      quantity: trade.quantity,
-                                      price: trade.price,
-                                      lockPrice: trade.lockPrice,
-                                      commission: trade.commission,
-                                      leaves: state.order.leavesQuantity,
-                                    })
-                                  }
-                                />
-                              </RowActions>
-                            )}
+                            {canUseExecutionActions &&
+                              canSubmitExecReport &&
+                              !venueOrder && (
+                                <RowActions>
+                                  <CloneButton
+                                    title={t("clone.execReportAriaLabel", {
+                                      tradeId: trade.id,
+                                    })}
+                                    onClick={() =>
+                                      onCloneExecReport(orderExternalId, {
+                                        quantity: trade.quantity,
+                                        price: trade.price,
+                                        lockPrice: trade.lockPrice,
+                                        commission: trade.commission,
+                                        leaves: state.order.leavesQuantity,
+                                      })
+                                    }
+                                  />
+                                </RowActions>
+                              )}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -3804,7 +3946,7 @@ function OrderDetailDialog({
                 )}
               </div>
 
-              {canUseWorkflowShortcut && (
+              {canUseWorkflowShortcut && (canConfirm || canCancel) && (
                 <div className="flex flex-col gap-y-3 rounded-card border border-border bg-surface-2 p-3">
                   <div>
                     <h4 className="text-xs font-bold text-text">
@@ -3821,16 +3963,18 @@ function OrderDetailDialog({
                     />
                   )}
                   <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => void runWorkflowShortcut("confirm")}
-                      disabled={shortcutAction !== null}
-                    >
-                      {shortcutAction === "confirm"
-                        ? t("detail.dialog.workflow.confirmBusy")
-                        : t("detail.dialog.workflow.confirm")}
-                    </Button>
-                    {!cancelFormOpen && (
+                    {canConfirm && (
+                      <Button
+                        size="sm"
+                        onClick={() => void runWorkflowShortcut("confirm")}
+                        disabled={shortcutAction !== null}
+                      >
+                        {shortcutAction === "confirm"
+                          ? t("detail.dialog.workflow.confirmBusy")
+                          : t("detail.dialog.workflow.confirm")}
+                      </Button>
+                    )}
+                    {canCancel && !cancelFormOpen && (
                       <Button
                         variant="outline"
                         size="sm"
@@ -3842,7 +3986,7 @@ function OrderDetailDialog({
                       </Button>
                     )}
                   </div>
-                  {cancelFormOpen && (
+                  {canCancel && cancelFormOpen && (
                     <div className="flex flex-col gap-y-2 border-t border-border pt-3">
                       <div className="flex flex-col gap-y-1.5">
                         <Label htmlFor="workflow-cancel-leaves">
@@ -3853,11 +3997,6 @@ function OrderDetailDialog({
                           value={cancelLeavesQuantity}
                           valueType="quantity"
                           onChange={setCancelLeavesQuantity}
-                          customValidity={
-                            cancelLeavesQuantity === cancelLeavesQuantity.trim()
-                              ? ""
-                              : t("execReport.dialog.leavesInvalid")
-                          }
                           placeholder={t(
                             "execReport.dialog.leavesQtyPlaceholder",
                           )}
@@ -3865,11 +4004,6 @@ function OrderDetailDialog({
                           onClear={() => setCancelLeavesQuantity("")}
                           clearLabel={tc("filters.clearField")}
                         />
-                        {!cancelLeavesValid && (
-                          <p className="text-[0.6875rem] text-muted">
-                            {t("execReport.dialog.leavesInvalid")}
-                          </p>
-                        )}
                       </div>
                       <Button
                         variant="outline"
@@ -3888,25 +4022,27 @@ function OrderDetailDialog({
               )}
 
               <DialogFooter>
-                {canUseExecutionActions && !venueOrder && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="sm:mr-auto"
-                    onClick={() =>
-                      onExecReport(
-                        orderExternalId,
-                        execReportInitialValuesFromOrder(
-                          state.order,
-                          state.events,
-                        ),
-                      )
-                    }
-                  >
-                    {t("detail.dialog.trades.submitExecReport")}
-                  </Button>
-                )}
-                {state.phase === "ready" && (
+                {canUseExecutionActions &&
+                  canSubmitExecReport &&
+                  !venueOrder && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="sm:mr-auto"
+                      onClick={() =>
+                        onExecReport(
+                          orderExternalId,
+                          execReportInitialValuesFromOrder(
+                            state.order,
+                            state.events,
+                          ),
+                        )
+                      }
+                    >
+                      {t("detail.dialog.trades.submitExecReport")}
+                    </Button>
+                  )}
+                {state.phase === "ready" && canClone && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -3956,6 +4092,20 @@ function OrderDetailDialog({
 // Orders table
 // ---------------------------------------------------------------------------
 
+/** A side in a table row: plain text in its buy or sell colour. */
+function SideText({ side }: { side: OrderSide }) {
+  return (
+    <span
+      className={cn(
+        "text-xs font-medium",
+        side === "buy" ? "text-buy" : "text-sell",
+      )}
+    >
+      {sideLabel(side)}
+    </span>
+  );
+}
+
 interface OrdersTableProps {
   venueLabels?: ReadonlyMap<string, string>;
   orders: Order[];
@@ -3980,8 +4130,12 @@ function OrdersTable({
   onClone,
 }: OrdersTableProps) {
   const { t } = useTranslation("orders");
+  const { decimals } = useDisplayPreferences();
   const { t: tc } = useTranslation();
   const { showsAccounts } = accountScope();
+  const can = useCan();
+  const canOpenDetail = can("orders.get");
+  const canClone = allowedSubmitTabs(can).length > 0;
   const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
 
@@ -3996,7 +4150,9 @@ function OrdersTable({
   ) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      onRowClick(order);
+      if (canOpenDetail) {
+        onRowClick(order);
+      }
       return;
     }
     if (event.key === "ArrowDown" || event.key === "j") {
@@ -4016,9 +4172,9 @@ function OrdersTable({
 
   // Amount label: "100 qty" or "500 vol".
   function amountLabel(kind: string, value: string): string {
-    return kind === "quantity"
-      ? t("amount.qty", { value })
-      : t("amount.vol", { value });
+    return t(kind === "quantity" ? "amount.qty" : "amount.vol", {
+      value: formatDecimal(value, { decimals }),
+    });
   }
 
   // Price display: empty string or "0" → "market".
@@ -4026,12 +4182,13 @@ function OrdersTable({
     if (!price || price === "0") {
       return t("price.market");
     }
-    return price;
+    return formatDecimal(price, { decimals });
   }
 
   return (
     <Table>
-      <TableHeader>
+      {/* Long column names wrap between words to leave room for every column. */}
+      <TableHeader className="[&_span]:whitespace-normal [&_span]:break-keep">
         <TableRow className="hover:bg-transparent">
           <TableHead>
             <ColumnHeader
@@ -4142,19 +4299,23 @@ function OrdersTable({
         {orders.map((order, index) => (
           <TableRow
             key={order.id}
+            tone={
+              statusVariant(order.status) === "danger" ? "danger" : undefined
+            }
             ref={(node) => {
               rowRefs.current[index] = node;
             }}
             tabIndex={0}
             className={cn(
-              "cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+              canOpenDetail && "cursor-pointer",
               selectedIndex === index && "ring-1 ring-inset ring-ring",
             )}
-            onClick={() => onRowClick(order)}
+            onClick={canOpenDetail ? () => onRowClick(order) : undefined}
             onFocus={() => setSelectedIndex(index)}
             onKeyDown={(event) => onRowKeyDown(event, index, order)}
           >
-            <TableCell className="max-w-64 text-muted-lt">
+            <TableCell className="max-w-44 text-muted-lt">
               <div className="flex min-w-0 items-center gap-1">
                 <IdCell
                   value={order.id}
@@ -4222,23 +4383,26 @@ function OrdersTable({
               </div>
             </TableCell>
             <TableCell className="orders-side-cell">
-              <Badge variant={order.side === "buy" ? "buy" : "sell"}>
-                {sideLabel(order.side)}
-              </Badge>
+              <SideText side={order.side} />
             </TableCell>
             <TableCell className="nums text-xs">
-              {amountLabel(order.amountKind, order.amountValue)}
+              <Amount>
+                {amountLabel(order.amountKind, order.amountValue)}
+              </Amount>
             </TableCell>
             <TableCell className="nums text-xs">
               {priceLabel(order.price)}
             </TableCell>
             <TableCell className="nums text-xs text-muted-lt">
               {order.displayPrice !== ""
-                ? order.displayPrice
+                ? formatDecimal(order.displayPrice, { decimals })
                 : tc("value.none")}
             </TableCell>
             <TableCell className="nums text-xs text-muted-lt">
-              {commissionLabel(order.commissionSubtotals) || tc("value.none")}
+              <CommissionAmounts
+                commissions={order.commissionSubtotals}
+                decimals={decimals}
+              />
             </TableCell>
             <TableCell className="w-[var(--orders-status-column-width)]">
               <Badge variant={statusVariant(order.status)}>
@@ -4246,9 +4410,7 @@ function OrdersTable({
               </Badge>
             </TableCell>
             <TableCell>
-              <Badge variant={sourceVariant(order.source)}>
-                {sourceLabel(order.source)}
-              </Badge>
+              <Badge>{sourceLabel(order.source)}</Badge>
             </TableCell>
             {venueLabels && (
               <TableCell className="whitespace-nowrap text-xs text-muted-lt">
@@ -4257,29 +4419,33 @@ function OrdersTable({
                   : tc("value.none")}
               </TableCell>
             )}
-            <TableCell className="nums whitespace-nowrap text-xs text-muted-lt">
-              {formatDateTime(order.at)}
+            <TableCell className="nums text-xs text-muted-lt">
+              <SplitTime iso={order.at} />
             </TableCell>
             <TableCell
               className="text-right"
               onClick={(event) => event.stopPropagation()}
             >
               <RowActions>
-                <ViewEntityButton
-                  title={tc("rowActions.viewTitle", {
-                    entity: order.id,
-                  })}
-                  href={ordersFilterHref({ order: order.id })}
-                  onClick={() => onRowClick(order)}
-                />
-                <CloneButton
-                  title={t("clone.orderAriaLabel", {
-                    orderExternalId: order.id,
-                  })}
-                  onClick={() =>
-                    onClone(orderInitialValues(order, order.venueConnection))
-                  }
-                />
+                {canOpenDetail && (
+                  <ViewEntityButton
+                    title={tc("rowActions.viewTitle", {
+                      entity: order.id,
+                    })}
+                    href={ordersFilterHref({ order: order.id })}
+                    onClick={() => onRowClick(order)}
+                  />
+                )}
+                {canClone && (
+                  <CloneButton
+                    title={t("clone.orderAriaLabel", {
+                      orderExternalId: order.id,
+                    })}
+                    onClick={() =>
+                      onClone(orderInitialValues(order, order.venueConnection))
+                    }
+                  />
+                )}
               </RowActions>
             </TableCell>
           </TableRow>
@@ -4320,9 +4486,13 @@ function TradesTable({
   onCloneExecReport,
 }: TradesTableProps) {
   const { t } = useTranslation("orders");
+  const { decimals } = useDisplayPreferences();
   const { t: tc } = useTranslation();
   const { showsAccounts } = accountScope();
   const openInNewTabHint = useOpenInNewTabHint();
+  const can = useCan();
+  const canOpenDetail = can("orders.get");
+  const canSubmitExecReport = can("orders.execution-reports.post");
   const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
 
@@ -4337,7 +4507,9 @@ function TradesTable({
   ) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      onOrderClick(trade.order);
+      if (canOpenDetail) {
+        onOrderClick(trade.order);
+      }
       return;
     }
     if (event.key === "ArrowDown" || event.key === "j") {
@@ -4501,16 +4673,18 @@ function TradesTable({
                 copyTitle={t("common:rowActions.copyId")}
                 copiedTitle={t("common:rowActions.copiedId")}
               >
-                <a
-                  className="nums text-xs text-accent underline-offset-2 hover:underline"
-                  href={ordersFilterHref({ order: trade.order })}
-                  title={`${tc("rowActions.viewTitle", {
-                    entity: trade.order,
-                  })}\n${openInNewTabHint}`}
-                  onClick={(event) => onOrderLinkClick(event, trade.order)}
-                >
-                  {trade.order}
-                </a>
+                {canOpenDetail ? (
+                  <a
+                    className="nums text-xs text-accent underline-offset-2 hover:underline"
+                    href={ordersFilterHref({ order: trade.order })}
+                    title={`${tc("rowActions.viewTitle", {
+                      entity: trade.order,
+                    })}\n${openInNewTabHint}`}
+                    onClick={(event) => onOrderLinkClick(event, trade.order)}
+                  >
+                    {trade.order}
+                  </a>
+                ) : undefined}
               </IdCell>
             </TableCell>
             {showsAccounts && (
@@ -4563,22 +4737,27 @@ function TradesTable({
               </div>
             </TableCell>
             <TableCell className="trades-side-cell">
-              <Badge variant={trade.side === "buy" ? "buy" : "sell"}>
-                {sideLabel(trade.side)}
-              </Badge>
+              <SideText side={trade.side} />
             </TableCell>
-            <TableCell className="nums text-xs">{trade.quantity}</TableCell>
-            <TableCell className="nums text-xs">{trade.price}</TableCell>
-            <TableCell className="nums text-xs text-muted-lt">
-              {trade.lockPrice || tc("value.none")}
+            <TableCell className="nums text-xs">
+              {formatDecimal(trade.quantity, { decimals })}
+            </TableCell>
+            <TableCell className="nums text-xs">
+              {formatDecimal(trade.price, { decimals })}
             </TableCell>
             <TableCell className="nums text-xs text-muted-lt">
-              {tradeCommissionLabel(trade) || tc("value.none")}
+              {trade.lockPrice
+                ? formatDecimal(trade.lockPrice, { decimals })
+                : tc("value.none")}
+            </TableCell>
+            <TableCell className="nums text-xs text-muted-lt">
+              <CommissionAmounts
+                commissions={trade.commission ? [trade.commission] : []}
+                decimals={decimals}
+              />
             </TableCell>
             <TableCell>
-              <Badge variant={sourceVariant(trade.source)}>
-                {sourceLabel(trade.source)}
-              </Badge>
+              <Badge>{sourceLabel(trade.source)}</Badge>
             </TableCell>
             {venueLabels && (
               <TableCell className="whitespace-nowrap text-xs text-muted-lt">
@@ -4592,19 +4771,21 @@ function TradesTable({
             </TableCell>
             <TableCell className="text-right">
               <RowActions>
-                <CloneButton
-                  title={t("clone.execReportAriaLabel", {
-                    tradeId: trade.id,
-                  })}
-                  onClick={() =>
-                    onCloneExecReport(trade.order, {
-                      quantity: trade.quantity,
-                      price: trade.price,
-                      lockPrice: trade.lockPrice,
-                      commission: trade.commission,
-                    })
-                  }
-                />
+                {canSubmitExecReport && (
+                  <CloneButton
+                    title={t("clone.execReportAriaLabel", {
+                      tradeId: trade.id,
+                    })}
+                    onClick={() =>
+                      onCloneExecReport(trade.order, {
+                        quantity: trade.quantity,
+                        price: trade.price,
+                        lockPrice: trade.lockPrice,
+                        commission: trade.commission,
+                      })
+                    }
+                  />
+                )}
               </RowActions>
             </TableCell>
           </TableRow>
@@ -4619,45 +4800,19 @@ function TradesTable({
 // ---------------------------------------------------------------------------
 
 const SOURCES = ["", "panel", "api", "mcp", "system"] as const;
-const RANGE_MODES: RangeFilterMode[] = [
-  "all",
-  "greater_than",
-  "less_than",
-  "between",
-];
-const NUMBER_FILTER_MODES: RangeFilterMode[] = [
-  "eq",
-  "neq",
-  "gt",
-  "lt",
-  "gte",
-  "lte",
-  "between",
-];
-const TIME_FILTER_MODES: RangeFilterMode[] = ["after", "before", "between"];
+
+function sharedOrderFilters(reader: LinkFilters) {
+  return {
+    side: reader.one("side", ["all", "buy", "sell"], "all"),
+    source: reader.one("source", [...SOURCES, "_all"], ""),
+  };
+}
+
 function normalizeSourceFilter(value: string): Source | undefined {
-  const trimmed = value.trim();
-  if (trimmed === "" || trimmed === "_all") {
+  if (value === "" || value === "_all") {
     return undefined;
   }
-  return trimmed as Source;
-}
-
-function rangeModeFromParams(
-  params: URLSearchParams,
-  key: string,
-  modes: RangeFilterMode[] = RANGE_MODES,
-  fallback: RangeFilterMode = "all",
-): RangeFilterMode {
-  const value = params.get(key);
-  return modes.includes(value as RangeFilterMode)
-    ? (value as RangeFilterMode)
-    : fallback;
-}
-
-function trimmedOrUndefined(value: string): string | undefined {
-  const trimmed = value.trim();
-  return trimmed === "" ? undefined : trimmed;
+  return value as Source;
 }
 
 function appendShareParam(
@@ -4685,89 +4840,66 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
-function dateTimeFilter(value: string): string | undefined {
-  const trimmed = value.trim();
-  if (trimmed === "") {
-    return undefined;
-  }
-  const date = new Date(trimmed);
-  if (Number.isNaN(date.getTime())) {
-    return undefined;
-  }
-  return date.toISOString();
+const UPPER_RANGE_MODES: readonly RangeFilterMode[] = [
+  "lt",
+  "lte",
+  "before",
+  "less_than",
+];
+
+/** The stored bound a single-value mode compares against. The controls keep
+ *  the operand of "less_than" in max and of every other mode in min. */
+function rangeOperand(mode: RangeFilterMode, min: string, max: string): string {
+  return mode === "less_than" ? max : min;
 }
 
-function addAmountRange(
-  filter: OrderListFilters,
+/** Add one range to a list request, or nothing while an operand is missing.
+ *  The server reads the operand of an upper mode from max alone. */
+function addRange(
+  filter: OrderListFilters | TradesFilter,
+  key: "amount" | "price" | "at" | "quantity" | "lockPrice",
   mode: RangeFilterMode,
   min: string,
   max: string,
 ) {
-  if (mode === "greater_than" && min !== "") {
-    filter.amountMode = mode;
-    filter.amountMin = min;
-  } else if (
-    (mode === "lt" || mode === "lte" || mode === "less_than") &&
-    min !== ""
-  ) {
-    filter.amountMode = mode;
-    filter.amountMax = min;
-  } else if (mode === "between" && min !== "" && max !== "") {
-    filter.amountMode = mode;
-    filter.amountMin = min;
-    filter.amountMax = max;
+  if (mode === "all") {
+    return;
   }
+  const target = filter as Record<string, string | undefined>;
+  if (mode === "between") {
+    if (min === "" || max === "") {
+      return;
+    }
+    target[`${key}Min`] = min;
+    target[`${key}Max`] = max;
+  } else {
+    const operand = rangeOperand(mode, min, max);
+    if (operand === "") {
+      return;
+    }
+    target[`${key}${UPPER_RANGE_MODES.includes(mode) ? "Max" : "Min"}`] =
+      operand;
+  }
+  target[`${key}Mode`] = mode;
 }
 
-function addPriceRange(
-  filter: OrderListFilters,
+/** Summarize a range for its filter chip by the operands the request sends. */
+function rangeChipValue(
+  operator: string,
   mode: RangeFilterMode,
   min: string,
   max: string,
-) {
-  if (mode === "greater_than" && min !== "") {
-    filter.priceMode = mode;
-    filter.priceMin = min;
-  } else if (
-    (mode === "lt" || mode === "lte" || mode === "less_than") &&
-    min !== ""
-  ) {
-    filter.priceMode = mode;
-    filter.priceMax = min;
-  } else if (mode === "between" && min !== "" && max !== "") {
-    filter.priceMode = mode;
-    filter.priceMin = min;
-    filter.priceMax = max;
-  }
-}
-
-function addAtRange(
-  filter: OrderListFilters,
-  mode: RangeFilterMode,
-  min: string | undefined,
-  max: string | undefined,
-) {
-  if (mode === "greater_than" && min !== undefined) {
-    filter.atMode = mode;
-    filter.atMin = min;
-  } else if (
-    (mode === "lt" ||
-      mode === "lte" ||
-      mode === "less_than" ||
-      mode === "before") &&
-    min !== undefined
-  ) {
-    filter.atMode = mode;
-    filter.atMax = min;
-  } else if (mode === "between" && min !== undefined && max !== undefined) {
-    filter.atMode = mode;
-    filter.atMin = min;
-    filter.atMax = max;
-  }
+): string {
+  const operands =
+    mode === "between" ? [min, max] : [rangeOperand(mode, min, max)];
+  return [operator, ...operands.map((operand) => operand.trim())]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function RangeFilterControls({
   label,
+  refused,
   mode,
   min,
   max,
@@ -4777,6 +4909,7 @@ function RangeFilterControls({
   onMax,
 }: {
   label: string;
+  refused: boolean;
   mode: RangeFilterMode;
   min: string;
   max: string;
@@ -4797,7 +4930,7 @@ function RangeFilterControls({
     { value: "less_than", label: t("filter.range.less_than"), sign: "<" },
     { value: "between", label: t("filter.range.between") },
   ];
-  const firstValue = activeMode === "less_than" ? max : min;
+  const firstValue = rangeOperand(activeMode, min, max);
   const secondValue = activeMode === "between" ? max : "";
   const updateMode = (next: string) => {
     const nextMode = next as RangeFilterMode;
@@ -4830,6 +4963,7 @@ function RangeFilterControls({
       {inputType === "datetime-local" ? (
         <TimeRangeFilter
           operator={activeMode}
+          refused={refused && mode === "all"}
           operators={rangeOperators}
           operatorAriaLabel={label}
           from={firstValue}
@@ -4844,6 +4978,7 @@ function RangeFilterControls({
       ) : (
         <NumberRangeFilter
           operator={activeMode}
+          refused={refused && mode === "all"}
           operators={rangeOperators}
           operatorAriaLabel={label}
           min={firstValue}
@@ -4880,16 +5015,16 @@ type OrderAdvancedFilterDraft = {
 
 type TradeAdvancedFilterDraft = {
   venue: string;
-  atMode: RangeFilterMode;
+  atMode: RangeFilterMode | "";
   atMin: string;
   atMax: string;
-  quantityMode: RangeFilterMode;
+  quantityMode: RangeFilterMode | "";
   quantityMin: string;
   quantityMax: string;
-  priceMode: RangeFilterMode;
+  priceMode: RangeFilterMode | "";
   priceMin: string;
   priceMax: string;
-  lockPriceMode: RangeFilterMode;
+  lockPriceMode: RangeFilterMode | "";
   lockPriceMin: string;
   lockPriceMax: string;
 };
@@ -4900,7 +5035,7 @@ function rangeFilterControlsValid(
   max: string,
 ): boolean {
   const activeMode = mode === "all" ? "greater_than" : mode;
-  const firstValue = activeMode === "less_than" ? max : min;
+  const firstValue = rangeOperand(activeMode, min, max);
   const secondValue = activeMode === "between" ? max : "";
   return isDecimalRangeValid(activeMode, firstValue, secondValue);
 }
@@ -5011,6 +5146,13 @@ function OrderStatusFilterGroup({
 }
 
 export function Orders() {
+  const [params] = useSearchParams();
+  const filters = new URLSearchParams(params);
+  filters.delete("order");
+  return <OrdersPage key={filters.toString()} />;
+}
+
+function OrdersPage() {
   const { t } = useTranslation("orders");
   const { t: tc } = useTranslation("common");
   const { fetchAccounts, fetchOrderDetail } = useOfficerApi();
@@ -5021,53 +5163,86 @@ export function Orders() {
   const [params, setSearchParams] = useSearchParams();
   const globalAccountFilter = useGlobalAccountFilter();
   const { showsAccounts } = accountScope();
-  const tradingResult = useTrading();
+  const can = useCan();
+  const tabAllowed = {
+    orders: can("orders.list.get"),
+    trades: can("trades.list.get"),
+  };
+  // With both lists denied no list view, filter or list action is shown.
+  const hasListTab = tabAllowed.orders || tabAllowed.trades;
+  const canGetOrder = can("orders.get");
+  const canListAccounts = can("accounts.list.get");
+  const canAddOrder = allowedSubmitTabs(can).length > 0;
+  const tradingResult = useTrading(can("trading.list.get"));
   const tradingSnapshot =
     tradingResult.load.state === "ready" ? tradingResult.load.data : null;
   const { labels: venueLabels, connections: venueConnections } =
     useVenueConnectionLabels(tradingSnapshot);
   // A deep link from the Assets screen lands on the trades tab when asked
-  // (?tab=trades) and seeds the matching base-asset filter on both tabs.
-  const [tab, setTab] = useState<TabId>(
-    params.get("tab") === "trades" ? "trades" : "orders",
-  );
-  const initialBaseAsset = params.get("baseAsset") ?? "";
+  // (?tab=trades) and seeds the matching base-asset filter on both tabs. A tab
+  // whose list the host denies is never selected.
+  const link = useLinkFilters(params, (reader) => {
+    const orders = reader.forTab("orders");
+    const trades = reader.forTab("trades");
+    return {
+      requested: reader.one("tab", ["orders", "trades"], "orders"),
+      orders: {
+        ...sharedOrderFilters(orders),
+        statuses: orders.statuses(),
+        amountMode: orders.one("amountMode", RANGE_MODES, "all"),
+        price: orders.range("price", RANGE_MODES, NUMBER_FILTER_MODES, "all"),
+        at: orders.range("at", RANGE_MODES, TIME_FILTER_MODES, "all"),
+      },
+      trades: {
+        ...sharedOrderFilters(trades),
+        price: trades.range("price", NUMBER_FILTER_MODES, RANGE_MODES, "eq"),
+        at: trades.range("at", TIME_FILTER_MODES, RANGE_MODES, "after"),
+        quantityMode: trades.one("quantityMode", NUMBER_FILTER_MODES, "eq"),
+        lockPriceMode: trades.one("lockPriceMode", NUMBER_FILTER_MODES, "eq"),
+      },
+    };
+  });
+  const initialTab: TabId =
+    tabAllowed.trades && (!tabAllowed.orders || link.requested === "trades")
+      ? "trades"
+      : "orders";
+  const [selectedTab, setTab] = useState<TabId>(initialTab);
+  const tab = tabAllowed[selectedTab] ? selectedTab : initialTab;
+  const orderLink = link.orders;
+  const tradeLink = link.trades;
+  const activeLink = link.forTab(tab);
+  const linkProblem = activeLink.problem;
+  const initialBaseAsset = textParam(params.get("baseAsset")) ?? "";
   // While accounts are hidden the account filter stays empty, so no request,
   // export or share link from this page carries an account.
   const initialAccount = showsAccounts
-    ? globalAccountFilter.account || params.get("account") || ""
+    ? globalAccountFilter.account || textParam(params.get("account")) || ""
     : "";
   const initialVenue = normalizeVenueFilterValue(params.get("venue") ?? "");
 
   // Filter state - seeded from URL on mount
   const [orderAccount, setOrderAccount] = useState(initialAccount);
   const [orderAccountDraft, setOrderAccountDraft] = useState(initialAccount);
-  const [orderSource, setOrderSource] = useState(params.get("source") ?? "");
+  const [orderSource, setOrderSource] = useState<string>(orderLink.source);
   const [orderVenue, setOrderVenue] = useState(initialVenue);
-  const [orderSide, setOrderSide] = useState<"all" | OrderSide>(
-    params.get("side") === "buy" || params.get("side") === "sell"
-      ? (params.get("side") as OrderSide)
-      : "all",
-  );
+  const [orderSide, setOrderSide] = useState<"all" | OrderSide>(orderLink.side);
   // The applied status filter is a set; empty means "all statuses". The quick
   // buttons and the advanced checkbox group are shorthands over this one set.
-  const [orderStatuses, setOrderStatuses] = useState<OrderStatusValue[]>(() =>
-    parseStatusSet(params.get("status")),
+  const [orderStatuses, setOrderStatuses] = useState<OrderStatusValue[]>(
+    () => orderLink.statuses,
   );
   const [orderStatusesDraft, setOrderStatusesDraft] = useState<
     OrderStatusValue[]
-  >(() => parseStatusSet(params.get("status")));
+  >(() => orderLink.statuses);
   const [orderBaseAsset, setOrderBaseAsset] = useState(initialBaseAsset);
   const [orderBaseAssetDraft, setOrderBaseAssetDraft] =
     useState(initialBaseAsset);
-  const [orderQuoteAsset, setOrderQuoteAsset] = useState(
-    params.get("quoteAsset") ?? "",
-  );
-  const [orderQuoteAssetDraft, setOrderQuoteAssetDraft] = useState(
-    params.get("quoteAsset") ?? "",
-  );
+  const initialQuoteAsset = textParam(params.get("quoteAsset")) ?? "";
+  const [orderQuoteAsset, setOrderQuoteAsset] = useState(initialQuoteAsset);
+  const [orderQuoteAssetDraft, setOrderQuoteAssetDraft] =
+    useState(initialQuoteAsset);
   const [orderAmountMode, setOrderAmountMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "amountMode"),
+    orderLink.amountMode,
   );
   const [orderAmountMin, setOrderAmountMin] = useState(
     params.get("amountMin") ?? "",
@@ -5076,19 +5251,15 @@ export function Orders() {
     params.get("amountMax") ?? "",
   );
   const [orderPriceMode, setOrderPriceMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "priceMode"),
+    orderLink.price.mode,
   );
-  const [orderPriceMin, setOrderPriceMin] = useState(
-    params.get("priceMin") ?? "",
-  );
-  const [orderPriceMax, setOrderPriceMax] = useState(
-    params.get("priceMax") ?? "",
-  );
+  const [orderPriceMin, setOrderPriceMin] = useState(orderLink.price.min);
+  const [orderPriceMax, setOrderPriceMax] = useState(orderLink.price.max);
   const [orderAtMode, setOrderAtMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "atMode"),
+    orderLink.at.mode,
   );
-  const [orderAtMin, setOrderAtMin] = useState(params.get("atMin") ?? "");
-  const [orderAtMax, setOrderAtMax] = useState(params.get("atMax") ?? "");
+  const [orderAtMin, setOrderAtMin] = useState(orderLink.at.min);
+  const [orderAtMax, setOrderAtMax] = useState(orderLink.at.max);
   const [orderSize, setOrderSize] = usePersistentPageSize(
     "pit-officer-orders-page-size",
   );
@@ -5100,35 +5271,26 @@ export function Orders() {
 
   const [tradeAccount, setTradeAccount] = useState(initialAccount);
   const [tradeAccountDraft, setTradeAccountDraft] = useState(initialAccount);
-  const [tradeExternalId, setTradeExternalId] = useState(
-    params.get("id") ?? "",
-  );
-  const [appliedTradeExternalId, setAppliedTradeExternalId] = useState(
-    params.get("id") ?? "",
-  );
-  const [tradeSource, setTradeSource] = useState(params.get("source") ?? "");
+  const initialId = textParam(params.get("id")) ?? "";
+  const [tradeExternalId, setTradeExternalId] = useState(initialId);
+  const [appliedTradeExternalId, setAppliedTradeExternalId] =
+    useState(initialId);
+  const [tradeSource, setTradeSource] = useState<string>(tradeLink.source);
   const [tradeVenue, setTradeVenue] = useState(initialVenue);
-  const [tradeSide, setTradeSide] = useState<"all" | OrderSide>(
-    params.get("side") === "buy" || params.get("side") === "sell"
-      ? (params.get("side") as OrderSide)
-      : "all",
-  );
+  const [tradeSide, setTradeSide] = useState<"all" | OrderSide>(tradeLink.side);
   const [tradeBaseAsset, setTradeBaseAsset] = useState(initialBaseAsset);
   const [tradeBaseAssetDraft, setTradeBaseAssetDraft] =
     useState(initialBaseAsset);
-  const [tradeQuoteAsset, setTradeQuoteAsset] = useState(
-    params.get("quoteAsset") ?? "",
-  );
-  const [tradeQuoteAssetDraft, setTradeQuoteAssetDraft] = useState(
-    params.get("quoteAsset") ?? "",
-  );
+  const [tradeQuoteAsset, setTradeQuoteAsset] = useState(initialQuoteAsset);
+  const [tradeQuoteAssetDraft, setTradeQuoteAssetDraft] =
+    useState(initialQuoteAsset);
   const [tradeAtMode, setTradeAtMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "atMode", TIME_FILTER_MODES, "after"),
+    tradeLink.at.mode,
   );
-  const [tradeAtMin, setTradeAtMin] = useState(params.get("atMin") ?? "");
-  const [tradeAtMax, setTradeAtMax] = useState(params.get("atMax") ?? "");
+  const [tradeAtMin, setTradeAtMin] = useState(tradeLink.at.min);
+  const [tradeAtMax, setTradeAtMax] = useState(tradeLink.at.max);
   const [tradeQuantityMode, setTradeQuantityMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "quantityMode", NUMBER_FILTER_MODES, "eq"),
+    tradeLink.quantityMode,
   );
   const [tradeQuantityMin, setTradeQuantityMin] = useState(
     params.get("quantityMin") ?? "",
@@ -5137,16 +5299,12 @@ export function Orders() {
     params.get("quantityMax") ?? "",
   );
   const [tradePriceMode, setTradePriceMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "priceMode", NUMBER_FILTER_MODES, "eq"),
+    tradeLink.price.mode,
   );
-  const [tradePriceMin, setTradePriceMin] = useState(
-    params.get("priceMin") ?? "",
-  );
-  const [tradePriceMax, setTradePriceMax] = useState(
-    params.get("priceMax") ?? "",
-  );
+  const [tradePriceMin, setTradePriceMin] = useState(tradeLink.price.min);
+  const [tradePriceMax, setTradePriceMax] = useState(tradeLink.price.max);
   const [tradeLockPriceMode, setTradeLockPriceMode] = useState<RangeFilterMode>(
-    rangeModeFromParams(params, "lockPriceMode", NUMBER_FILTER_MODES, "eq"),
+    tradeLink.lockPriceMode,
   );
   const [tradeLockPriceMin, setTradeLockPriceMin] = useState(
     params.get("lockPriceMin") ?? "",
@@ -5193,69 +5351,14 @@ export function Orders() {
       lockPriceMax: tradeLockPriceMax,
     });
   const debouncedOrderAccountDraft = useDebouncedValue(
-    orderAccountDraft.trim(),
+    orderAccountDraft,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
   const debouncedTradeAccountDraft = useDebouncedValue(
-    tradeAccountDraft.trim(),
+    tradeAccountDraft,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
-  const debouncedTradeAtMin = useDebouncedValue(
-    tradeAtMin,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradeAtMax = useDebouncedValue(
-    tradeAtMax,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradeQuantityMin = useDebouncedValue(
-    tradeQuantityMin.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradeQuantityMax = useDebouncedValue(
-    tradeQuantityMax.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradePriceMin = useDebouncedValue(
-    tradePriceMin.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradePriceMax = useDebouncedValue(
-    tradePriceMax.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradeLockPriceMin = useDebouncedValue(
-    tradeLockPriceMin.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedTradeLockPriceMax = useDebouncedValue(
-    tradeLockPriceMax.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedOrderAmountMin = useDebouncedValue(
-    orderAmountMin.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedOrderAmountMax = useDebouncedValue(
-    orderAmountMax.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedOrderPriceMin = useDebouncedValue(
-    orderPriceMin.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedOrderPriceMax = useDebouncedValue(
-    orderPriceMax.trim(),
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedOrderAtMin = useDebouncedValue(
-    orderAtMin,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedOrderAtMax = useDebouncedValue(
-    orderAtMax,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
+  // Range edits stay in the dialog draft until Apply or Clear.
   const normalizedOrderSource = normalizeSourceFilter(orderSource);
   const normalizedTradeSource = normalizeSourceFilter(tradeSource);
 
@@ -5281,7 +5384,9 @@ export function Orders() {
 
   function syncAdvancedDrafts() {
     setOrderStatusesDraft(
-      orderStatuses.length === 0 ? [...ALL_ORDER_STATUSES] : orderStatuses,
+      orderStatuses.length === 0 && !activeLink.invalid("status")
+        ? [...ALL_ORDER_STATUSES]
+        : orderStatuses,
     );
     setOrderAdvancedDraft({
       venue: orderVenue,
@@ -5297,16 +5402,18 @@ export function Orders() {
     });
     setTradeAdvancedDraft({
       venue: tradeVenue,
-      atMode: tradeAtMode,
+      atMode: activeLink.invalid("atMode") ? "" : tradeAtMode,
       atMin: tradeAtMin,
       atMax: tradeAtMax,
-      quantityMode: tradeQuantityMode,
+      quantityMode: activeLink.invalid("quantityMode") ? "" : tradeQuantityMode,
       quantityMin: tradeQuantityMin,
       quantityMax: tradeQuantityMax,
-      priceMode: tradePriceMode,
+      priceMode: activeLink.invalid("priceMode") ? "" : tradePriceMode,
       priceMin: tradePriceMin,
       priceMax: tradePriceMax,
-      lockPriceMode: tradeLockPriceMode,
+      lockPriceMode: activeLink.invalid("lockPriceMode")
+        ? ""
+        : tradeLockPriceMode,
       lockPriceMin: tradeLockPriceMin,
       lockPriceMax: tradeLockPriceMax,
     });
@@ -5321,6 +5428,12 @@ export function Orders() {
         return;
       }
       const nextStatuses = normalizeOrderStatusSet(orderStatusesDraft);
+      activeLink.fix("status");
+      if (orderAdvancedDraft.amountMode !== orderAmountMode)
+        activeLink.fix("amountMode");
+      if (orderAdvancedDraft.priceMode !== orderPriceMode)
+        activeLink.fix("priceMode");
+      if (orderAdvancedDraft.atMode !== orderAtMode) activeLink.fix("atMode");
       setOrderStatuses(nextStatuses);
       setOrderStatusesDraft(nextStatuses);
       setOrderAmountMode(orderAdvancedDraft.amountMode);
@@ -5335,17 +5448,49 @@ export function Orders() {
       setOrderAtMax(orderAdvancedDraft.atMax);
       setOrderPage(0);
     } else {
-      setTradeAtMode(tradeAdvancedDraft.atMode);
+      if (
+        tradeAdvancedDraft.atMode !== "" ||
+        ((tradeAtMin || tradeAtMax) &&
+          !tradeAdvancedDraft.atMin &&
+          !tradeAdvancedDraft.atMax)
+      )
+        activeLink.fix("atMode");
+      if (
+        tradeAdvancedDraft.priceMode !== "" ||
+        ((tradePriceMin || tradePriceMax) &&
+          !tradeAdvancedDraft.priceMin &&
+          !tradeAdvancedDraft.priceMax)
+      )
+        activeLink.fix("priceMode");
+      if (
+        tradeAdvancedDraft.quantityMode !== "" ||
+        ((tradeQuantityMin || tradeQuantityMax) &&
+          !tradeAdvancedDraft.quantityMin &&
+          !tradeAdvancedDraft.quantityMax)
+      )
+        activeLink.fix("quantityMode");
+      if (
+        tradeAdvancedDraft.lockPriceMode !== "" ||
+        ((tradeLockPriceMin || tradeLockPriceMax) &&
+          !tradeAdvancedDraft.lockPriceMin &&
+          !tradeAdvancedDraft.lockPriceMax)
+      )
+        activeLink.fix("lockPriceMode");
+      if (tradeAdvancedDraft.atMode !== "")
+        setTradeAtMode(tradeAdvancedDraft.atMode);
       setTradeVenue(tradeAdvancedDraft.venue);
       setTradeAtMin(tradeAdvancedDraft.atMin);
       setTradeAtMax(tradeAdvancedDraft.atMax);
-      setTradeQuantityMode(tradeAdvancedDraft.quantityMode);
+      if (tradeAdvancedDraft.quantityMode !== "")
+        setTradeQuantityMode(tradeAdvancedDraft.quantityMode);
       setTradeQuantityMin(tradeAdvancedDraft.quantityMin);
       setTradeQuantityMax(tradeAdvancedDraft.quantityMax);
-      setTradePriceMode(tradeAdvancedDraft.priceMode);
+      if (tradeAdvancedDraft.priceMode !== "")
+        setTradePriceMode(tradeAdvancedDraft.priceMode);
       setTradePriceMin(tradeAdvancedDraft.priceMin);
       setTradePriceMax(tradeAdvancedDraft.priceMax);
-      setTradeLockPriceMode(tradeAdvancedDraft.lockPriceMode);
+      if (tradeAdvancedDraft.lockPriceMode !== "")
+        setTradeLockPriceMode(tradeAdvancedDraft.lockPriceMode);
       setTradeLockPriceMin(tradeAdvancedDraft.lockPriceMin);
       setTradeLockPriceMax(tradeAdvancedDraft.lockPriceMax);
       resetTradePage();
@@ -5399,37 +5544,39 @@ export function Orders() {
   }
 
   function applyAllStatuses() {
+    if (linkProblem) activeLink.fix("status");
     setOrderStatuses([]);
     setOrderStatusesDraft([]);
     setOrderPage(0);
   }
 
   function applyActiveStatuses() {
+    if (linkProblem) activeLink.fix("status");
     setOrderStatuses(ACTIVE_STATUS_SET);
     setOrderStatusesDraft(ACTIVE_STATUS_SET);
     setOrderPage(0);
   }
 
   const orderIdentityDraftChanged =
-    orderAccountDraft.trim() !== orderAccount ||
-    orderBaseAssetDraft.trim() !== orderBaseAsset ||
-    orderQuoteAssetDraft.trim() !== orderQuoteAsset;
+    orderAccountDraft !== orderAccount ||
+    orderBaseAssetDraft !== orderBaseAsset ||
+    orderQuoteAssetDraft !== orderQuoteAsset;
   const tradeIdentityDraftChanged =
-    tradeAccountDraft.trim() !== tradeAccount ||
-    tradeBaseAssetDraft.trim() !== tradeBaseAsset ||
-    tradeQuoteAssetDraft.trim() !== tradeQuoteAsset;
+    tradeAccountDraft !== tradeAccount ||
+    tradeBaseAssetDraft !== tradeBaseAsset ||
+    tradeQuoteAssetDraft !== tradeQuoteAsset;
 
   function applyOrderIdentityFilters() {
-    setOrderAccount(orderAccountDraft.trim());
-    setOrderBaseAsset(orderBaseAssetDraft.trim());
-    setOrderQuoteAsset(orderQuoteAssetDraft.trim());
+    setOrderAccount(orderAccountDraft);
+    setOrderBaseAsset(orderBaseAssetDraft);
+    setOrderQuoteAsset(orderQuoteAssetDraft);
     setOrderPage(0);
   }
 
   function applyTradeIdentityFilters() {
-    setTradeAccount(tradeAccountDraft.trim());
-    setTradeBaseAsset(tradeBaseAssetDraft.trim());
-    setTradeQuoteAsset(tradeQuoteAssetDraft.trim());
+    setTradeAccount(tradeAccountDraft);
+    setTradeBaseAsset(tradeBaseAssetDraft);
+    setTradeQuoteAsset(tradeQuoteAssetDraft);
     resetTradePage();
   }
 
@@ -5437,16 +5584,15 @@ export function Orders() {
     field: "account" | "baseAsset" | "quoteAsset",
     value: string,
   ) {
-    const nextValue = value.trim();
     if (field === "account") {
-      setOrderAccountDraft(nextValue);
-      setOrderAccount(nextValue);
+      setOrderAccountDraft(value);
+      setOrderAccount(value);
     } else if (field === "baseAsset") {
-      setOrderBaseAssetDraft(nextValue);
-      setOrderBaseAsset(nextValue);
+      setOrderBaseAssetDraft(value);
+      setOrderBaseAsset(value);
     } else {
-      setOrderQuoteAssetDraft(nextValue);
-      setOrderQuoteAsset(nextValue);
+      setOrderQuoteAssetDraft(value);
+      setOrderQuoteAsset(value);
     }
     setOrderPage(0);
   }
@@ -5455,43 +5601,17 @@ export function Orders() {
     field: "account" | "baseAsset" | "quoteAsset",
     value: string,
   ) {
-    const nextValue = value.trim();
     if (field === "account") {
-      setTradeAccountDraft(nextValue);
-      setTradeAccount(nextValue);
+      setTradeAccountDraft(value);
+      setTradeAccount(value);
     } else if (field === "baseAsset") {
-      setTradeBaseAssetDraft(nextValue);
-      setTradeBaseAsset(nextValue);
+      setTradeBaseAssetDraft(value);
+      setTradeBaseAsset(value);
     } else {
-      setTradeQuoteAssetDraft(nextValue);
-      setTradeQuoteAsset(nextValue);
+      setTradeQuoteAssetDraft(value);
+      setTradeQuoteAsset(value);
     }
     resetTradePage();
-  }
-
-  function accountGlobalToggle(
-    value: string,
-    applyAccount: (account: string) => void,
-  ) {
-    const nextAccount = value.trim();
-    return {
-      active: nextAccount !== "" && nextAccount === globalAccountFilter.account,
-      disabled: nextAccount === "",
-      activeLabel: tc("filters.globalAccount.active"),
-      inactiveLabel: tc("filters.globalAccount.inactive"),
-      disabledLabel: tc("filters.globalAccount.disabled"),
-      onToggle: () => {
-        if (nextAccount === "") {
-          return;
-        }
-        if (globalAccountFilter.account === nextAccount) {
-          globalAccountFilter.clear();
-          return;
-        }
-        globalAccountFilter.setAccount(nextAccount);
-        applyAccount(nextAccount);
-      },
-    };
   }
 
   function applyOrderIdentityFiltersOnEnter(
@@ -5513,7 +5633,7 @@ export function Orders() {
   // Data
   const orderListFilters = useMemo<OrderListFilters>(() => {
     const filter: OrderListFilters = {
-      account: orderAccount.trim() || undefined,
+      account: orderAccount || undefined,
       source: normalizedOrderSource,
       limit: orderSize,
       offset: orderPage * orderSize,
@@ -5529,40 +5649,41 @@ export function Orders() {
     if (orderStatuses.length > 0) {
       filter.status = orderStatuses.join(",");
     }
-    const baseAsset = trimmedOrUndefined(orderBaseAsset);
-    if (baseAsset !== undefined) {
-      filter.baseAsset = baseAsset;
+    if (orderBaseAsset !== "") {
+      filter.baseAsset = orderBaseAsset;
     }
-    const quoteAsset = trimmedOrUndefined(orderQuoteAsset);
-    if (quoteAsset !== undefined) {
-      filter.quoteAsset = quoteAsset;
+    if (orderQuoteAsset !== "") {
+      filter.quoteAsset = orderQuoteAsset;
     }
-    addAmountRange(
+    addRange(
       filter,
+      "amount",
       orderAmountMode,
-      debouncedOrderAmountMin,
-      debouncedOrderAmountMax,
+      orderAmountMin.trim(),
+      orderAmountMax.trim(),
     );
-    addPriceRange(
+    addRange(
       filter,
+      "price",
       orderPriceMode,
-      debouncedOrderPriceMin,
-      debouncedOrderPriceMax,
+      orderPriceMin.trim(),
+      orderPriceMax.trim(),
     );
-    addAtRange(
+    addRange(
       filter,
+      "at",
       orderAtMode,
-      dateTimeFilter(debouncedOrderAtMin),
-      dateTimeFilter(debouncedOrderAtMax),
+      localDateTimeFilter(orderAtMin),
+      localDateTimeFilter(orderAtMax),
     );
     return filter;
   }, [
-    debouncedOrderAmountMax,
-    debouncedOrderAmountMin,
-    debouncedOrderAtMax,
-    debouncedOrderAtMin,
-    debouncedOrderPriceMax,
-    debouncedOrderPriceMin,
+    orderAmountMax,
+    orderAmountMin,
+    orderAtMax,
+    orderAtMin,
+    orderPriceMax,
+    orderPriceMin,
     normalizedOrderSource,
     orderVenue,
     orderAccount,
@@ -5578,11 +5699,14 @@ export function Orders() {
     orderSort.sort,
     orderStatuses,
   ]);
-  const ordersResult = useOrdersPage(orderListFilters);
+  const ordersResult = useOrdersPage(
+    orderListFilters,
+    tabAllowed.orders && !link.forTab("orders").problem,
+  );
   const tradeListFilters = useMemo<TradesFilter>(() => {
     const filter: TradesFilter = {
-      id: appliedTradeExternalId.trim() || undefined,
-      account: tradeAccount.trim() || undefined,
+      id: appliedTradeExternalId || undefined,
+      account: tradeAccount || undefined,
       source: normalizedTradeSource,
       limit: tradeSize,
       offset: tradePage * tradeSize,
@@ -5595,78 +5719,51 @@ export function Orders() {
     if (tradeSide !== "all") {
       filter.side = tradeSide;
     }
-    const baseAsset = trimmedOrUndefined(tradeBaseAsset);
-    if (baseAsset !== undefined) {
-      filter.baseAsset = baseAsset;
+    if (tradeBaseAsset !== "") {
+      filter.baseAsset = tradeBaseAsset;
     }
-    const quoteAsset = trimmedOrUndefined(tradeQuoteAsset);
-    if (quoteAsset !== undefined) {
-      filter.quoteAsset = quoteAsset;
+    if (tradeQuoteAsset !== "") {
+      filter.quoteAsset = tradeQuoteAsset;
     }
-    const tradeAtFrom = dateTimeFilter(debouncedTradeAtMin);
-    const tradeAtTo = dateTimeFilter(debouncedTradeAtMax);
-    if (tradeAtMode === "after" && tradeAtFrom !== undefined) {
-      filter.atMode = tradeAtMode;
-      filter.atMin = tradeAtFrom;
-    } else if (tradeAtMode === "before" && tradeAtFrom !== undefined) {
-      filter.atMode = tradeAtMode;
-      filter.atMax = tradeAtFrom;
-    } else if (
-      tradeAtMode === "between" &&
-      tradeAtFrom !== undefined &&
-      tradeAtTo !== undefined
-    ) {
-      filter.atMode = tradeAtMode;
-      filter.atMin = tradeAtFrom;
-      filter.atMax = tradeAtTo;
-    }
-    if (tradeQuantityMode === "between") {
-      if (
-        debouncedTradeQuantityMin !== "" &&
-        debouncedTradeQuantityMax !== ""
-      ) {
-        filter.quantityMode = tradeQuantityMode;
-        filter.quantityMin = debouncedTradeQuantityMin;
-        filter.quantityMax = debouncedTradeQuantityMax;
-      }
-    } else if (debouncedTradeQuantityMin !== "") {
-      filter.quantityMode = tradeQuantityMode as RangeFilterMode;
-      filter.quantityMin = debouncedTradeQuantityMin;
-    }
-    if (tradePriceMode === "between") {
-      if (debouncedTradePriceMin !== "" && debouncedTradePriceMax !== "") {
-        filter.priceMode = tradePriceMode;
-        filter.priceMin = debouncedTradePriceMin;
-        filter.priceMax = debouncedTradePriceMax;
-      }
-    } else if (debouncedTradePriceMin !== "") {
-      filter.priceMode = tradePriceMode as RangeFilterMode;
-      filter.priceMin = debouncedTradePriceMin;
-    }
-    if (tradeLockPriceMode === "between") {
-      if (
-        debouncedTradeLockPriceMin !== "" &&
-        debouncedTradeLockPriceMax !== ""
-      ) {
-        filter.lockPriceMode = tradeLockPriceMode;
-        filter.lockPriceMin = debouncedTradeLockPriceMin;
-        filter.lockPriceMax = debouncedTradeLockPriceMax;
-      }
-    } else if (debouncedTradeLockPriceMin !== "") {
-      filter.lockPriceMode = tradeLockPriceMode as RangeFilterMode;
-      filter.lockPriceMin = debouncedTradeLockPriceMin;
-    }
+    addRange(
+      filter,
+      "at",
+      tradeAtMode,
+      localDateTimeFilter(tradeAtMin),
+      localDateTimeFilter(tradeAtMax),
+    );
+    addRange(
+      filter,
+      "quantity",
+      tradeQuantityMode,
+      tradeQuantityMin.trim(),
+      tradeQuantityMax.trim(),
+    );
+    addRange(
+      filter,
+      "price",
+      tradePriceMode,
+      tradePriceMin.trim(),
+      tradePriceMax.trim(),
+    );
+    addRange(
+      filter,
+      "lockPrice",
+      tradeLockPriceMode,
+      tradeLockPriceMin.trim(),
+      tradeLockPriceMax.trim(),
+    );
     return filter;
   }, [
     appliedTradeExternalId,
-    debouncedTradeAtMax,
-    debouncedTradeAtMin,
-    debouncedTradeLockPriceMax,
-    debouncedTradeLockPriceMin,
-    debouncedTradePriceMax,
-    debouncedTradePriceMin,
-    debouncedTradeQuantityMax,
-    debouncedTradeQuantityMin,
+    tradeAtMax,
+    tradeAtMin,
+    tradeLockPriceMax,
+    tradeLockPriceMin,
+    tradePriceMax,
+    tradePriceMin,
+    tradeQuantityMax,
+    tradeQuantityMin,
     normalizedTradeSource,
     tradeVenue,
     tradeAtMode,
@@ -5682,7 +5779,10 @@ export function Orders() {
     tradeSort.order,
     tradeSort.sort,
   ]);
-  const tradesResult = useTradesPage(tradeListFilters);
+  const tradesResult = useTradesPage(
+    tradeListFilters,
+    tabAllowed.trades && !link.forTab("trades").problem,
+  );
 
   const accountSuggestionQuery =
     tab === "orders" ? debouncedOrderAccountDraft : debouncedTradeAccountDraft;
@@ -5690,16 +5790,34 @@ export function Orders() {
     [],
   );
   const visibleAccountSuggestions =
-    accountSuggestionQuery.trim() === "" ? [] : allAccountSuggestions;
+    accountSuggestionQuery === "" ? [] : allAccountSuggestions;
+  const orderAccountGlobalToggle = useGlobalAccountToggle(
+    orderAccountDraft,
+    visibleAccountSuggestions,
+    (account) => {
+      setOrderAccountDraft(account);
+      setOrderAccount(account);
+      setOrderPage(0);
+    },
+  );
+  const tradeAccountGlobalToggle = useGlobalAccountToggle(
+    tradeAccountDraft,
+    visibleAccountSuggestions,
+    (account) => {
+      setTradeAccountDraft(account);
+      setTradeAccount(account);
+      resetTradePage();
+    },
+  );
+
   useEffect(() => {
-    const query = accountSuggestionQuery.trim();
-    if (query === "") {
+    if (accountSuggestionQuery === "" || !canListAccounts) {
       return;
     }
     const controller = new AbortController();
     fetchAccounts(
       {
-        code: query,
+        code: accountSuggestionQuery,
         codeMatch: "starts_with",
         limit: AUTOCOMPLETE_SUGGESTION_LIMIT,
         sort: "code",
@@ -5713,7 +5831,7 @@ export function Orders() {
         }
       });
     return () => controller.abort();
-  }, [accountSuggestionQuery, fetchAccounts]);
+  }, [accountSuggestionQuery, canListAccounts, fetchAccounts]);
 
   const orderBaseAssetSuggestions = useAssetCodeSuggestions(
     orderBaseAssetDraft,
@@ -5737,9 +5855,13 @@ export function Orders() {
   const [submitInitialValues, setSubmitInitialValues] = useState<
     OrderInitialValues | undefined
   >(undefined);
-  const [detailOrderExternalId, setDetailOrderExternalId] = useState<
+  // The requested order opens only when the host allows reading one; a deep
+  // link, a trade link or a submit then leaves the detail closed and unread.
+  const linkedOrder = params.get("order");
+  const [requestedDetailOrderId, setDetailOrderExternalId] = useState<
     string | null
-  >(params.get("order"));
+  >(linkedOrder);
+  const detailOrderExternalId = canGetOrder ? requestedDetailOrderId : null;
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
   const [inFlightReviewActions, setInFlightReviewActions] = useState<
     ReadonlyMap<string, ReviewAction>
@@ -5751,7 +5873,6 @@ export function Orders() {
   const [detailSuccessBanner, setDetailSuccessBanner] = useState<
     DetailBanner | undefined
   >(undefined);
-  const linkedOrder = params.get("order");
   useEffect(() => {
     if (linkedOrder !== null) {
       // A router navigation may target another order without remounting.
@@ -5791,7 +5912,7 @@ export function Orders() {
       },
       { replace: true },
     );
-  }, [setSearchParams]);
+  }, [setSearchParams, setDetailSuccessBanner]);
 
   function openExecReport(
     externalId: string,
@@ -5837,7 +5958,7 @@ export function Orders() {
   );
   // Deep-link: open the trade's order detail when the applied trade id changes.
   useEffect(() => {
-    const externalId = appliedTradeExternalId.trim();
+    const externalId = appliedTradeExternalId;
     if (externalId === "") {
       openedTradeExternalIdRef.current = null;
       return;
@@ -5896,19 +6017,14 @@ export function Orders() {
 
   // When the active tab is filtered to a single account, opening "Add order"
   // pre-fills that account; with no account filter, the form opens blank.
-  const activeAccountFilter = (
-    tab === "orders" ? orderAccount : tradeAccount
-  ).trim();
-  const activeAccountGlobalLocked =
-    globalAccountFilter.account !== "" &&
-    activeAccountFilter === globalAccountFilter.account;
+  const activeAccountFilter = tab === "orders" ? orderAccount : tradeAccount;
   const activeSourceFilter =
     tab === "orders" ? normalizedOrderSource : normalizedTradeSource;
   const activeExportFilters = {
     ...(activeAccountFilter ? { account: activeAccountFilter } : {}),
     ...(activeSourceFilter ? { source: activeSourceFilter } : {}),
-    ...(tab === "trades" && appliedTradeExternalId.trim()
-      ? { id: appliedTradeExternalId.trim() }
+    ...(tab === "trades" && appliedTradeExternalId
+      ? { id: appliedTradeExternalId }
       : {}),
   };
 
@@ -5916,13 +6032,13 @@ export function Orders() {
     const query = new URLSearchParams();
     if (tab === "trades") {
       query.set("tab", "trades");
-      appendShareParam(query, "id", appliedTradeExternalId.trim());
-      appendShareParam(query, "account", tradeAccount.trim());
+      appendShareParam(query, "id", appliedTradeExternalId);
+      appendShareParam(query, "account", tradeAccount);
       appendShareParam(query, "source", normalizedTradeSource);
       appendShareParam(query, "venue", tradeVenue);
       appendShareParam(query, "side", tradeSide, "all");
-      appendShareParam(query, "baseAsset", tradeBaseAsset.trim());
-      appendShareParam(query, "quoteAsset", tradeQuoteAsset.trim());
+      appendShareParam(query, "baseAsset", tradeBaseAsset);
+      appendShareParam(query, "quoteAsset", tradeQuoteAsset);
       appendShareParam(query, "atMode", tradeAtMode, "after");
       appendShareParam(query, "atMin", tradeAtMin.trim());
       appendShareParam(query, "atMax", tradeAtMax.trim());
@@ -5936,13 +6052,13 @@ export function Orders() {
       appendShareParam(query, "lockPriceMin", tradeLockPriceMin.trim());
       appendShareParam(query, "lockPriceMax", tradeLockPriceMax.trim());
     } else {
-      appendShareParam(query, "account", orderAccount.trim());
+      appendShareParam(query, "account", orderAccount);
       appendShareParam(query, "source", normalizedOrderSource);
       appendShareParam(query, "venue", orderVenue);
       appendShareParam(query, "side", orderSide, "all");
       appendShareParam(query, "status", orderStatuses.join(","));
-      appendShareParam(query, "baseAsset", orderBaseAsset.trim());
-      appendShareParam(query, "quoteAsset", orderQuoteAsset.trim());
+      appendShareParam(query, "baseAsset", orderBaseAsset);
+      appendShareParam(query, "quoteAsset", orderQuoteAsset);
       appendShareParam(query, "amountMode", orderAmountMode, "all");
       appendShareParam(query, "amountMin", orderAmountMin.trim());
       appendShareParam(query, "amountMax", orderAmountMax.trim());
@@ -5993,57 +6109,29 @@ export function Orders() {
     tradeSide,
   ]);
 
-  const orderRangeValue = useCallback(
-    (mode: RangeFilterMode, min: string, max: string) => {
-      const operator = t(`filter.range.${mode}`);
-      const from = min.trim();
-      const to = max.trim();
-      if (mode === "between") {
-        return [operator, from, to].filter(Boolean).join(" ");
-      }
-      if (mode === "less_than") {
-        return [operator, to || from].filter(Boolean).join(" ");
-      }
-      return [operator, from || to].filter(Boolean).join(" ");
-    },
-    [t],
-  );
-  const numberRangeValue = useCallback(
-    (mode: RangeFilterMode, min: string, max: string) => {
-      const operator = tc(`operators.number.${mode}`);
-      const from = min.trim();
-      const to = max.trim();
-      if (mode === "between") {
-        return [operator, from, to].filter(Boolean).join(" ");
-      }
-      if (mode === "lt" || mode === "lte") {
-        return [operator, to || from].filter(Boolean).join(" ");
-      }
-      return [operator, from || to].filter(Boolean).join(" ");
-    },
-    [tc],
-  );
-  const timeRangeValue = useCallback(
-    (mode: RangeFilterMode, min: string, max: string) => {
-      const operator = tc(`operators.time.${mode}`);
-      const from = min.trim();
-      const to = max.trim();
-      if (mode === "between") {
-        return [operator, from, to].filter(Boolean).join(" ");
-      }
-      if (mode === "before") {
-        return [operator, to || from].filter(Boolean).join(" ");
-      }
-      return [operator, from || to].filter(Boolean).join(" ");
-    },
-    [tc],
-  );
-
-  const activeFilterChips = useMemo(() => {
-    const entries: Array<{ key: string; label: string; onRemove: () => void }> =
-      [];
-    const add = (key: string, label: string, onRemove: () => void) => {
-      entries.push({ key, label, onRemove });
+  function filterChipsFor(tab: TabId) {
+    // The status and every range always have an entry. One that is not sent has
+    // no chip, but clearing still resets what it keeps from the link or a draft.
+    const entries: Array<{
+      key: string;
+      label: string;
+      onRemove: () => void;
+      sent: boolean;
+    }> = [];
+    const add = (
+      key: string,
+      label: string,
+      clear: () => void,
+      sent = true,
+    ) => {
+      const onRemove = () => {
+        clear();
+        // Without a change in the request the list stays on its page.
+        if (!sent) return;
+        if (tab === "orders") setOrderPage(0);
+        else resetTradePage();
+      };
+      entries.push({ key, label, onRemove, sent });
     };
     const venue = tab === "orders" ? orderVenue : tradeVenue;
     if (venue !== "") {
@@ -6053,24 +6141,18 @@ export function Orders() {
         noneLabel: tc("filters.venueNone"),
       });
       add("venue", `${tc("filters.venueLabel")}: ${optionLabel}`, () => {
-        if (tab === "orders") {
-          setOrderVenue("");
-          setOrderPage(0);
-        } else {
-          setTradeVenue("");
-          resetTradePage();
-        }
+        if (tab === "orders") setOrderVenue("");
+        else setTradeVenue("");
       });
     }
     if (tab === "orders") {
-      if (orderAccount.trim() !== "") {
-        add("account", `${t("table.account")}: ${orderAccount.trim()}`, () => {
-          if (orderAccount.trim() === globalAccountFilter.account) {
+      if (orderAccount !== "") {
+        add("account", `${t("table.account")}: ${orderAccount}`, () => {
+          if (orderAccount === globalAccountFilter.account) {
             globalAccountFilter.clear();
           }
           setOrderAccountDraft("");
           setOrderAccount("");
-          setOrderPage(0);
         });
       }
       if (normalizedOrderSource !== undefined) {
@@ -6079,7 +6161,6 @@ export function Orders() {
           `${t("table.source")}: ${sourceLabel(normalizedOrderSource)}`,
           () => {
             setOrderSource("");
-            setOrderPage(0);
           },
         );
       }
@@ -6089,101 +6170,92 @@ export function Orders() {
           `${t("filter.sideLabel")}: ${t(`filter.side.${orderSide}`)}`,
           () => {
             setOrderSide("all");
-            setOrderPage(0);
           },
         );
       }
-      if (orderStatuses.length > 0) {
-        const value = statusIsActive
-          ? t("filter.quickStatus.active")
-          : orderStatuses
-              .map((status) => t(`filter.status.${status}`))
-              .join(", ");
-        add("status", `${t("filter.statusLabel")}: ${value}`, () => {
+      const statusValue = statusIsActive
+        ? t("filter.quickStatus.active")
+        : orderStatuses
+            .map((status) => t(`filter.status.${status}`))
+            .join(", ");
+      add(
+        "status",
+        `${t("filter.statusLabel")}: ${statusValue}`,
+        () => {
           setOrderStatuses([]);
           setOrderStatusesDraft([]);
-          setOrderPage(0);
-        });
-      }
-      if (orderBaseAsset.trim() !== "") {
+        },
+        orderStatuses.length > 0,
+      );
+      if (orderBaseAsset !== "") {
         add(
           "baseAsset",
-          `${t("filter.baseAssetLabel")}: ${orderBaseAsset.trim()}`,
+          `${t("filter.baseAssetLabel")}: ${orderBaseAsset}`,
           () => {
             setOrderBaseAssetDraft("");
             setOrderBaseAsset("");
-            setOrderPage(0);
           },
         );
       }
-      if (orderQuoteAsset.trim() !== "") {
+      if (orderQuoteAsset !== "") {
         add(
           "quoteAsset",
-          `${t("filter.quoteAssetLabel")}: ${orderQuoteAsset.trim()}`,
+          `${t("filter.quoteAssetLabel")}: ${orderQuoteAsset}`,
           () => {
             setOrderQuoteAssetDraft("");
             setOrderQuoteAsset("");
-            setOrderPage(0);
           },
         );
       }
-      if (orderAmountMode !== "all") {
-        add(
-          "amount",
-          `${t("filter.amountLabel")}: ${orderRangeValue(orderAmountMode, orderAmountMin, orderAmountMax)}`,
-          () => {
-            setOrderAmountMode("all");
-            setOrderAmountMin("");
-            setOrderAmountMax("");
-            setOrderPage(0);
-          },
-        );
-      }
-      if (orderPriceMode !== "all") {
-        add(
-          "price",
-          `${t("filter.priceLabel")}: ${orderRangeValue(orderPriceMode, orderPriceMin, orderPriceMax)}`,
-          () => {
-            setOrderPriceMode("all");
-            setOrderPriceMin("");
-            setOrderPriceMax("");
-            setOrderPage(0);
-          },
-        );
-      }
-      if (orderAtMode !== "all") {
-        add(
-          "at",
-          `${t("filter.timeLabel")}: ${orderRangeValue(orderAtMode, orderAtMin, orderAtMax)}`,
-          () => {
-            setOrderAtMode("all");
-            setOrderAtMin("");
-            setOrderAtMax("");
-            setOrderPage(0);
-          },
-        );
-      }
+      add(
+        "amount",
+        `${t("filter.amountLabel")}: ${rangeChipValue(t(`filter.range.${orderAmountMode}`), orderAmountMode, orderAmountMin, orderAmountMax)}`,
+        () => {
+          setOrderAmountMode("all");
+          setOrderAmountMin("");
+          setOrderAmountMax("");
+        },
+        orderListFilters.amountMode !== undefined,
+      );
+      add(
+        "price",
+        `${t("filter.priceLabel")}: ${rangeChipValue(t(`filter.range.${orderPriceMode}`), orderPriceMode, orderPriceMin, orderPriceMax)}`,
+        () => {
+          setOrderPriceMode("all");
+          setOrderPriceMin("");
+          setOrderPriceMax("");
+        },
+        orderListFilters.priceMode !== undefined,
+      );
+      add(
+        "at",
+        `${t("filter.timeLabel")}: ${rangeChipValue(t(`filter.range.${orderAtMode}`), orderAtMode, orderAtMin, orderAtMax)}`,
+        () => {
+          setOrderAtMode("all");
+          setOrderAtMin("");
+          setOrderAtMax("");
+        },
+        orderListFilters.atMode !== undefined,
+      );
       return entries;
     }
-    if (appliedTradeExternalId.trim() !== "") {
+    if (appliedTradeExternalId !== "") {
       add(
         "externalId",
-        `${t("table.externalId")}: ${appliedTradeExternalId.trim()}`,
+        `${t("table.externalId")}: ${appliedTradeExternalId}`,
         () => {
           setTradeExternalId("");
           setAppliedTradeExternalId("");
-          resetTradePage();
         },
       );
     }
-    if (tradeAccount.trim() !== "") {
-      add("account", `${t("table.account")}: ${tradeAccount.trim()}`, () => {
-        if (tradeAccount.trim() === globalAccountFilter.account) {
+    if (tradeAccount !== "") {
+      add("account", `${t("table.account")}: ${tradeAccount}`, () => {
+        if (tradeAccount === globalAccountFilter.account) {
           globalAccountFilter.clear();
         }
         setTradeAccountDraft("");
         setTradeAccount("");
-        resetTradePage();
       });
     }
     if (normalizedTradeSource !== undefined) {
@@ -6192,7 +6264,6 @@ export function Orders() {
         `${t("table.source")}: ${sourceLabel(normalizedTradeSource)}`,
         () => {
           setTradeSource("");
-          resetTradePage();
         },
       );
     }
@@ -6202,166 +6273,95 @@ export function Orders() {
         `${t("filter.sideLabel")}: ${t(`filter.side.${tradeSide}`)}`,
         () => {
           setTradeSide("all");
-          resetTradePage();
         },
       );
     }
-    if (tradeBaseAsset.trim() !== "") {
+    if (tradeBaseAsset !== "") {
       add(
         "baseAsset",
-        `${t("filter.baseAssetLabel")}: ${tradeBaseAsset.trim()}`,
+        `${t("filter.baseAssetLabel")}: ${tradeBaseAsset}`,
         () => {
           setTradeBaseAssetDraft("");
           setTradeBaseAsset("");
-          resetTradePage();
         },
       );
     }
-    if (tradeQuoteAsset.trim() !== "") {
+    if (tradeQuoteAsset !== "") {
       add(
         "quoteAsset",
-        `${t("filter.quoteAssetLabel")}: ${tradeQuoteAsset.trim()}`,
+        `${t("filter.quoteAssetLabel")}: ${tradeQuoteAsset}`,
         () => {
           setTradeQuoteAssetDraft("");
           setTradeQuoteAsset("");
-          resetTradePage();
         },
       );
     }
-    if (
-      tradeAtMode !== "after" ||
-      tradeAtMin.trim() !== "" ||
-      tradeAtMax.trim() !== ""
-    ) {
-      add(
-        "at",
-        `${t("filter.timeLabel")}: ${timeRangeValue(tradeAtMode, tradeAtMin, tradeAtMax)}`,
-        () => {
-          setTradeAtMode("after");
-          setTradeAtMin("");
-          setTradeAtMax("");
-          resetTradePage();
-        },
-      );
-    }
-    if (
-      tradeQuantityMode !== "eq" ||
-      tradeQuantityMin.trim() !== "" ||
-      tradeQuantityMax.trim() !== ""
-    ) {
-      add(
-        "quantity",
-        `${t("table.qty")}: ${numberRangeValue(tradeQuantityMode, tradeQuantityMin, tradeQuantityMax)}`,
-        () => {
-          setTradeQuantityMode("eq");
-          setTradeQuantityMin("");
-          setTradeQuantityMax("");
-          resetTradePage();
-        },
-      );
-    }
-    if (
-      tradePriceMode !== "eq" ||
-      tradePriceMin.trim() !== "" ||
-      tradePriceMax.trim() !== ""
-    ) {
-      add(
-        "price",
-        `${t("table.price")}: ${numberRangeValue(tradePriceMode, tradePriceMin, tradePriceMax)}`,
-        () => {
-          setTradePriceMode("eq");
-          setTradePriceMin("");
-          setTradePriceMax("");
-          resetTradePage();
-        },
-      );
-    }
-    if (
-      tradeLockPriceMode !== "eq" ||
-      tradeLockPriceMin.trim() !== "" ||
-      tradeLockPriceMax.trim() !== ""
-    ) {
-      add(
-        "lockPrice",
-        `${t("table.lockPrice")}: ${numberRangeValue(tradeLockPriceMode, tradeLockPriceMin, tradeLockPriceMax)}`,
-        () => {
-          setTradeLockPriceMode("eq");
-          setTradeLockPriceMin("");
-          setTradeLockPriceMax("");
-          resetTradePage();
-        },
-      );
-    }
+    add(
+      "at",
+      `${t("filter.timeLabel")}: ${rangeChipValue(tc(`operators.time.${tradeAtMode}`), tradeAtMode, tradeAtMin, tradeAtMax)}`,
+      () => {
+        setTradeAtMode("after");
+        setTradeAtMin("");
+        setTradeAtMax("");
+      },
+      tradeListFilters.atMode !== undefined,
+    );
+    add(
+      "quantity",
+      `${t("table.qty")}: ${rangeChipValue(tc(`operators.number.${tradeQuantityMode}`), tradeQuantityMode, tradeQuantityMin, tradeQuantityMax)}`,
+      () => {
+        setTradeQuantityMode("eq");
+        setTradeQuantityMin("");
+        setTradeQuantityMax("");
+      },
+      tradeListFilters.quantityMode !== undefined,
+    );
+    add(
+      "price",
+      `${t("table.price")}: ${rangeChipValue(tc(`operators.number.${tradePriceMode}`), tradePriceMode, tradePriceMin, tradePriceMax)}`,
+      () => {
+        setTradePriceMode("eq");
+        setTradePriceMin("");
+        setTradePriceMax("");
+      },
+      tradeListFilters.priceMode !== undefined,
+    );
+    add(
+      "lockPrice",
+      `${t("table.lockPrice")}: ${rangeChipValue(tc(`operators.number.${tradeLockPriceMode}`), tradeLockPriceMode, tradeLockPriceMin, tradeLockPriceMax)}`,
+      () => {
+        setTradeLockPriceMode("eq");
+        setTradeLockPriceMin("");
+        setTradeLockPriceMax("");
+      },
+      tradeListFilters.lockPriceMode !== undefined,
+    );
     return entries;
-  }, [
-    appliedTradeExternalId,
-    normalizedOrderSource,
-    normalizedTradeSource,
-    orderVenue,
-    tradeVenue,
-    numberRangeValue,
-    orderAccount,
-    orderAmountMax,
-    orderAmountMin,
-    orderAmountMode,
-    orderAtMax,
-    orderAtMin,
-    orderAtMode,
-    orderBaseAsset,
-    orderRangeValue,
-    orderPriceMax,
-    orderPriceMin,
-    orderPriceMode,
-    orderQuoteAsset,
-    orderSide,
-    orderStatuses,
-    statusIsActive,
-    t,
-    tc,
-    venueLabels,
-    tab,
-    tradeAccount,
-    tradeAtMax,
-    tradeAtMin,
-    tradeAtMode,
-    tradeBaseAsset,
-    tradeLockPriceMax,
-    tradeLockPriceMin,
-    tradeLockPriceMode,
-    tradePriceMax,
-    tradePriceMin,
-    tradePriceMode,
-    tradeQuantityMax,
-    tradeQuantityMin,
-    tradeQuantityMode,
-    tradeQuoteAsset,
-    tradeSide,
-    timeRangeValue,
-    globalAccountFilter,
-  ]);
+  }
 
-  const visibleFilterChips = useMemo(
-    () =>
-      tab === "orders"
-        ? activeFilterChips.filter(
-            (entry) =>
-              ["venue", "amount", "price", "at"].includes(entry.key) ||
-              (entry.key === "status" && !statusIsActive),
-          )
-        : activeFilterChips.filter((entry) =>
-            ["venue", "at", "quantity", "price", "lockPrice"].includes(
-              entry.key,
-            ),
-          ),
-    [activeFilterChips, statusIsActive, tab],
+  const filterEntries = filterChipsFor(tab);
+  const advancedFilterEntries = filterEntries.filter((entry) =>
+    tab === "orders"
+      ? ["venue", "amount", "price", "at"].includes(entry.key) ||
+        (entry.key === "status" && !statusIsActive)
+      : ["venue", "at", "quantity", "price", "lockPrice"].includes(entry.key),
   );
+  const activeFilterChips = filterEntries.filter(({ sent }) => sent);
+  const visibleFilterChips = advancedFilterEntries.filter(({ sent }) => sent);
+  function removeAdvanced(entry: (typeof visibleFilterChips)[number]) {
+    activeLink.fix(entry.key === "status" ? "status" : entry.key + "Mode");
+    entry.onRemove();
+  }
   const advancedFilterCount = visibleFilterChips.length;
   const clearActiveFilters = () => {
-    for (const entry of activeFilterChips) {
-      if (entry.key === "account" && activeAccountGlobalLocked) {
-        continue;
+    link.reset();
+    for (const list of ["orders", "trades"] as const) {
+      const account = list === "orders" ? orderAccount : tradeAccount;
+      for (const entry of filterChipsFor(list)) {
+        if (entry.key === "account" && account === globalAccountFilter.account)
+          continue;
+        entry.onRemove();
       }
-      entry.onRemove();
     }
   };
 
@@ -6414,11 +6414,10 @@ export function Orders() {
     setSubmitOpen(true);
   }
 
-  async function openOrderById(value: string) {
+  async function openOrderById(externalId: string) {
     if (lookupBusy) {
       return;
     }
-    const externalId = value.trim();
     if (!externalId) {
       return;
     }
@@ -6474,51 +6473,62 @@ export function Orders() {
 
   return (
     <Page
+      wide
       title={t("title")}
       actions={
         <div className="flex items-center gap-2">
-          <PageSizeSelect
-            value={tab === "orders" ? orderSize : tradeSize}
-            onChange={(value) => {
-              if (tab === "orders") {
-                setOrderSize(value);
-                setOrderPage(0);
-              } else {
-                setTradeSize(value);
-                resetTradePage();
-              }
-            }}
-            ariaLabel={t("filter.sizeAriaLabel")}
-            rowCountLabel={(count) => t("filter.sizeRows", { count })}
-          />
-          <RefreshButton
-            onClick={activeReload}
-            busy={activeLoad.load.state === "loading"}
-          />
-          <CsvTransferMenu
-            exports={[
-              {
-                entity: tab,
-                filters: activeExportFilters,
-                label:
-                  tab === "orders"
-                    ? t("businessCsv.exportOrdersCsv")
-                    : t("businessCsv.exportTradesCsv"),
-              },
-            ]}
-          />
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setVerifyEnvelopeOpen(true)}
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            {t("panel.verifyTokenButton")}
-          </Button>
-          <Button size="sm" onClick={openAddOrder}>
-            <Plus className="h-3.5 w-3.5" />
-            {t("addOrder.button")}
-          </Button>
+          {hasListTab && (
+            <>
+              <PageSizeSelect
+                value={tab === "orders" ? orderSize : tradeSize}
+                onChange={(value) => {
+                  if (tab === "orders") {
+                    setOrderSize(value);
+                    setOrderPage(0);
+                  } else {
+                    setTradeSize(value);
+                    resetTradePage();
+                  }
+                }}
+                ariaLabel={t("filter.sizeAriaLabel")}
+                rowCountLabel={(count) => t("filter.sizeRows", { count })}
+              />
+              <RefreshButton
+                onClick={activeReload}
+                busy={activeLoad.load.state === "loading"}
+              />
+              {!linkProblem && (
+                <CsvTransferMenu
+                  exports={[
+                    {
+                      entity: tab,
+                      filters: activeExportFilters,
+                      label:
+                        tab === "orders"
+                          ? t("businessCsv.exportOrdersCsv")
+                          : t("businessCsv.exportTradesCsv"),
+                    },
+                  ]}
+                />
+              )}
+            </>
+          )}
+          {can("signing.keys.public.get") && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setVerifyEnvelopeOpen(true)}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {t("panel.verifyTokenButton")}
+            </Button>
+          )}
+          {canAddOrder && (
+            <Button size="sm" onClick={openAddOrder}>
+              <Plus className="h-3.5 w-3.5" />
+              {t("addOrder.button")}
+            </Button>
+          )}
         </div>
       }
     >
@@ -6530,818 +6540,875 @@ export function Orders() {
       )}
 
       {/* Tab toggle */}
-      <Tabs
-        value={tab}
-        onValueChange={(value) => setTab(value as TabId)}
-        className="flex flex-col gap-y-[var(--dens-row-gap)]"
-      >
-        <TabsList aria-label={t("title")}>
-          {(["orders", "trades"] as TabId[]).map((tabId) => (
-            <TabsTrigger key={tabId} value={tabId}>
-              {t(`tab.${tabId}`)}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+      {hasListTab && (
+        <Tabs
+          value={tab}
+          onValueChange={(value) => {
+            link.fix("tab");
+            setTab(value as TabId);
+          }}
+          className="flex flex-col gap-y-[var(--dens-row-gap)]"
+        >
+          <TabsList aria-label={t("title")}>
+            {(["orders", "trades"] as TabId[])
+              .filter((tabId) => tabAllowed[tabId])
+              .map((tabId) => (
+                <TabsTrigger
+                  key={tabId}
+                  value={tabId}
+                  onClick={() => link.fix("tab")}
+                >
+                  {t(`tab.${tabId}`)}
+                </TabsTrigger>
+              ))}
+          </TabsList>
 
-        {/* Filters */}
-        <div ref={filterRegionRef}>
-          <FilterBar
-            active={activeFilterChips.length > 0}
-            activeLabel={tc("filters.active")}
-            onClearActive={clearActiveFilters}
-            clearActiveLabel={tc("filters.clearAll")}
-            chips={
-              visibleFilterChips.length > 0 ? (
+          {/* Filters */}
+          <div ref={filterRegionRef}>
+            {linkProblem && <ErrorBanner message={linkProblem} />}
+            <FilterBar
+              active={!!linkProblem || activeFilterChips.length > 0}
+              activeLabel={tc("filters.active")}
+              onClearActive={clearActiveFilters}
+              clearActiveLabel={tc("filters.clearAll")}
+              chips={
+                visibleFilterChips.length > 0 ? (
+                  <>
+                    {visibleFilterChips.map((entry) => (
+                      <FilterChip
+                        key={entry.key}
+                        label={entry.label}
+                        removeLabel={tc("filters.removeAdvanced")}
+                        onRemove={() => removeAdvanced(entry)}
+                      />
+                    ))}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 text-[0.6875rem]"
+                      onClick={() => {
+                        for (const entry of advancedFilterEntries) {
+                          removeAdvanced(entry);
+                        }
+                      }}
+                    >
+                      {tc("filters.removeAllAdvanced")}
+                    </Button>
+                  </>
+                ) : undefined
+              }
+              trailing={
                 <>
-                  {visibleFilterChips.map((entry) => (
-                    <FilterChip
-                      key={entry.key}
-                      label={entry.label}
-                      removeLabel={tc("filters.removeAdvanced")}
-                      onRemove={entry.onRemove}
-                    />
-                  ))}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 text-[0.6875rem]"
+                  <MoreFiltersButton
+                    count={advancedFilterCount}
+                    label={tc("filters.more")}
                     onClick={() => {
-                      for (const entry of visibleFilterChips) {
-                        entry.onRemove();
-                      }
+                      syncAdvancedDrafts();
+                      setMoreFiltersOpen(true);
                     }}
-                  >
-                    {tc("filters.removeAdvanced")}
-                  </Button>
-                </>
-              ) : undefined
-            }
-            trailing={
-              <>
-                <MoreFiltersButton
-                  count={advancedFilterCount}
-                  label={tc("filters.more")}
-                  onClick={() => {
-                    syncAdvancedDrafts();
-                    setMoreFiltersOpen(true);
-                  }}
-                />
-                <div className="flex items-end">
-                  <ShareLinkButton
-                    href={shareHref}
-                    title={tc("rowActions.shareFilters")}
-                    copiedTitle={tc("rowActions.copiedLink")}
-                    size={32}
                   />
-                </div>
-              </>
-            }
-            bottom={
-              tab === "orders" ? (
-                <ExactIdField
-                  label={tc("exactLookup.label")}
-                  value={lookupId}
-                  placeholder={t("lookup.placeholder")}
-                  openLabel={
-                    lookupBusy ? t("lookup.searching") : tc("exactLookup.open")
-                  }
-                  onChange={setLookupId}
-                  onOpen={(value) => void openOrderById(value)}
-                  style={{ width: "100%" }}
-                  width={360}
-                />
-              ) : (
-                <ExactIdField
-                  label={tc("exactLookup.label")}
-                  value={tradeExternalId}
-                  placeholder={tc("exactLookup.placeholder", {
-                    entity: tc("entities.trade"),
-                  })}
-                  openLabel={tc("exactLookup.open")}
-                  onChange={setTradeExternalId}
-                  onOpen={(value) => {
-                    setAppliedTradeExternalId(value.trim());
-                    resetTradePage();
-                  }}
-                  style={{ width: "100%" }}
-                  width={360}
-                />
-              )
-            }
-          >
-            {tab === "orders" ? (
-              <>
-                {showsAccounts && (
-                  <AutocompleteFilterField
-                    label={t("table.account")}
-                    value={orderAccountDraft}
-                    placeholder={t("filter.accountPlaceholder")}
-                    suggestions={visibleAccountSuggestions}
-                    onChange={(value) => {
-                      if (
-                        orderAccount.trim() === globalAccountFilter.account &&
-                        value.trim() === ""
-                      ) {
-                        globalAccountFilter.clear();
+                  <DecimalsMenu />
+                  <div className="flex items-end">
+                    {!linkProblem && (
+                      <ShareLinkButton
+                        href={shareHref}
+                        title={tc("rowActions.shareFilters")}
+                        copiedTitle={tc("rowActions.copiedLink")}
+                        size={32}
+                      />
+                    )}
+                  </div>
+                </>
+              }
+              bottom={
+                tab === "orders" ? (
+                  canGetOrder ? (
+                    <ExactIdField
+                      trim={true}
+                      label={tc("exactLookup.label")}
+                      value={lookupId}
+                      placeholder={t("lookup.placeholder")}
+                      openLabel={
+                        lookupBusy
+                          ? t("lookup.searching")
+                          : tc("exactLookup.open")
                       }
-                      setOrderAccountDraft(value);
+                      onChange={setLookupId}
+                      onOpen={(value) => void openOrderById(value)}
+                      style={{ width: "100%" }}
+                      width={360}
+                    />
+                  ) : undefined
+                ) : (
+                  <ExactIdField
+                    trim={true}
+                    label={tc("exactLookup.label")}
+                    value={tradeExternalId}
+                    placeholder={tc("exactLookup.placeholder", {
+                      entity: tc("entities.trade"),
+                    })}
+                    openLabel={tc("exactLookup.open")}
+                    onChange={setTradeExternalId}
+                    onOpen={(value) => {
+                      setAppliedTradeExternalId(value);
+                      resetTradePage();
                     }}
+                    style={{ width: "100%" }}
+                    width={360}
+                  />
+                )
+              }
+            >
+              {tab === "orders" ? (
+                <>
+                  {showsAccounts && (
+                    <AutocompleteFilterField
+                      trim={true}
+                      label={t("table.account")}
+                      value={orderAccountDraft}
+                      placeholder={t("filter.accountPlaceholder")}
+                      suggestions={visibleAccountSuggestions}
+                      onChange={(value) => {
+                        if (
+                          orderAccount === globalAccountFilter.account &&
+                          value === ""
+                        ) {
+                          globalAccountFilter.clear();
+                        }
+                        setOrderAccountDraft(value);
+                      }}
+                      onSuggestionSelect={(value) =>
+                        applyOrderIdentityField("account", value)
+                      }
+                      onKeyDown={applyOrderIdentityFiltersOnEnter}
+                      onClear={() => {
+                        if (orderAccount === globalAccountFilter.account) {
+                          globalAccountFilter.clear();
+                        }
+                        setOrderAccountDraft("");
+                        setOrderAccount("");
+                        setOrderPage(0);
+                      }}
+                      clearLabel={tc("filters.clearField")}
+                      globalToggle={orderAccountGlobalToggle}
+                    />
+                  )}
+                  <AutocompleteFilterField
+                    trim={true}
+                    label={t("filter.baseAssetLabel")}
+                    value={orderBaseAssetDraft}
+                    placeholder={t("filter.baseAssetPlaceholder")}
+                    suggestions={orderBaseAssetSuggestions.codes}
+                    onChange={setOrderBaseAssetDraft}
                     onSuggestionSelect={(value) =>
-                      applyOrderIdentityField("account", value)
+                      applyOrderIdentityField("baseAsset", value)
                     }
                     onKeyDown={applyOrderIdentityFiltersOnEnter}
                     onClear={() => {
-                      if (orderAccount.trim() === globalAccountFilter.account) {
-                        globalAccountFilter.clear();
-                      }
-                      setOrderAccountDraft("");
-                      setOrderAccount("");
+                      setOrderBaseAssetDraft("");
+                      setOrderBaseAsset("");
                       setOrderPage(0);
                     }}
                     clearLabel={tc("filters.clearField")}
-                    globalToggle={accountGlobalToggle(
-                      orderAccountDraft,
-                      (account) => {
-                        setOrderAccountDraft(account);
-                        setOrderAccount(account);
-                        setOrderPage(0);
-                      },
-                    )}
                   />
-                )}
-                <AutocompleteFilterField
-                  label={t("filter.baseAssetLabel")}
-                  value={orderBaseAssetDraft}
-                  placeholder={t("filter.baseAssetPlaceholder")}
-                  suggestions={orderBaseAssetSuggestions.codes}
-                  onChange={setOrderBaseAssetDraft}
-                  onSuggestionSelect={(value) =>
-                    applyOrderIdentityField("baseAsset", value)
-                  }
-                  onKeyDown={applyOrderIdentityFiltersOnEnter}
-                  onClear={() => {
-                    setOrderBaseAssetDraft("");
-                    setOrderBaseAsset("");
-                    setOrderPage(0);
-                  }}
-                  clearLabel={tc("filters.clearField")}
-                />
-                <AutocompleteFilterField
-                  label={t("filter.quoteAssetLabel")}
-                  value={orderQuoteAssetDraft}
-                  placeholder={t("filter.quoteAssetPlaceholder")}
-                  suggestions={orderQuoteAssetSuggestions.codes}
-                  onChange={setOrderQuoteAssetDraft}
-                  onSuggestionSelect={(value) =>
-                    applyOrderIdentityField("quoteAsset", value)
-                  }
-                  onKeyDown={applyOrderIdentityFiltersOnEnter}
-                  onClear={() => {
-                    setOrderQuoteAssetDraft("");
-                    setOrderQuoteAsset("");
-                    setOrderPage(0);
-                  }}
-                  clearLabel={tc("filters.clearField")}
-                />
-                <div className="flex items-end">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={applyOrderIdentityFilters}
-                    disabled={!orderIdentityDraftChanged}
-                  >
-                    {tc("filters.apply")}
-                  </Button>
-                </div>
-                <div className="grid gap-1">
-                  <FieldLabel>{t("filter.quickStatusLabel")}</FieldLabel>
-                  <Segmented
-                    value={statusIsAll ? "all" : statusIsActive ? "active" : ""}
-                    options={[
-                      { value: "all", label: t("filter.quickStatus.all") },
-                      {
-                        value: "active",
-                        label: t("filter.quickStatus.active"),
-                      },
-                    ]}
-                    onChange={(next) => {
-                      if (next === "active") {
-                        applyActiveStatuses();
-                      } else {
-                        applyAllStatuses();
-                      }
-                    }}
-                  />
-                </div>
-                <div className="grid gap-1">
-                  <FieldLabel>{t("filter.sideLabel")}</FieldLabel>
-                  <Segmented
-                    value={orderSide}
-                    options={[
-                      { value: "all", label: t("filter.side.all") },
-                      { value: "buy", label: t("filter.side.buy") },
-                      { value: "sell", label: t("filter.side.sell") },
-                    ]}
-                    onChange={(next) => {
-                      setOrderSide(next as "all" | OrderSide);
-                      setOrderPage(0);
-                    }}
-                  />
-                </div>
-                <div className="grid gap-1">
-                  <FieldLabel>{t("filter.sourceAriaLabel")}</FieldLabel>
-                  <Select
-                    value={orderSource || "_all"}
-                    onValueChange={(value) => {
-                      setOrderSource(value === "_all" ? "" : value);
-                      setOrderPage(0);
-                    }}
-                  >
-                    <SelectTrigger
-                      className="h-8 w-44 text-xs"
-                      aria-label={t("filter.sourceAriaLabel")}
-                    >
-                      <SelectValue placeholder={t("filter.sourceAll")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="_all">
-                        {t("filter.sourceAll")}
-                      </SelectItem>
-                      {SOURCES.filter(Boolean).map((source) => (
-                        <SelectItem key={source} value={source}>
-                          {sourceLabel(source)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </>
-            ) : (
-              <>
-                {showsAccounts && (
                   <AutocompleteFilterField
-                    label={t("table.account")}
-                    value={tradeAccountDraft}
-                    placeholder={t("filter.accountPlaceholder")}
-                    suggestions={visibleAccountSuggestions}
-                    onChange={(value) => {
-                      if (
-                        tradeAccount.trim() === globalAccountFilter.account &&
-                        value.trim() === ""
-                      ) {
-                        globalAccountFilter.clear();
-                      }
-                      setTradeAccountDraft(value);
-                    }}
+                    trim={true}
+                    label={t("filter.quoteAssetLabel")}
+                    value={orderQuoteAssetDraft}
+                    placeholder={t("filter.quoteAssetPlaceholder")}
+                    suggestions={orderQuoteAssetSuggestions.codes}
+                    onChange={setOrderQuoteAssetDraft}
                     onSuggestionSelect={(value) =>
-                      applyTradeIdentityField("account", value)
+                      applyOrderIdentityField("quoteAsset", value)
+                    }
+                    onKeyDown={applyOrderIdentityFiltersOnEnter}
+                    onClear={() => {
+                      setOrderQuoteAssetDraft("");
+                      setOrderQuoteAsset("");
+                      setOrderPage(0);
+                    }}
+                    clearLabel={tc("filters.clearField")}
+                  />
+                  <div className="flex items-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={applyOrderIdentityFilters}
+                      disabled={!orderIdentityDraftChanged}
+                    >
+                      {tc("filters.apply")}
+                    </Button>
+                  </div>
+                  <div className="grid gap-1">
+                    <FieldLabel>{t("filter.quickStatusLabel")}</FieldLabel>
+                    <Segmented
+                      ariaLabel={t("filter.quickStatusLabel")}
+                      value={
+                        activeLink.invalid("status")
+                          ? undefined
+                          : statusIsAll
+                            ? "all"
+                            : statusIsActive
+                              ? "active"
+                              : ""
+                      }
+                      options={[
+                        { value: "all", label: t("filter.quickStatus.all") },
+                        {
+                          value: "active",
+                          label: t("filter.quickStatus.active"),
+                        },
+                      ]}
+                      onChange={(next) => {
+                        if (next === "active") {
+                          applyActiveStatuses();
+                        } else {
+                          applyAllStatuses();
+                        }
+                      }}
+                    />
+                  </div>
+                  <div className="grid gap-1">
+                    <FieldLabel>{t("filter.sideLabel")}</FieldLabel>
+                    <Segmented
+                      ariaLabel={t("filter.sideLabel")}
+                      value={activeLink.invalid("side") ? undefined : orderSide}
+                      options={[
+                        { value: "all", label: t("filter.side.all") },
+                        { value: "buy", label: t("filter.side.buy") },
+                        { value: "sell", label: t("filter.side.sell") },
+                      ]}
+                      onChange={(next) => {
+                        if (linkProblem) activeLink.fix("side");
+                        setOrderSide(next as "all" | OrderSide);
+                        setOrderPage(0);
+                      }}
+                    />
+                  </div>
+                  <div className="grid gap-1">
+                    <FieldLabel>{t("filter.sourceAriaLabel")}</FieldLabel>
+                    <Select
+                      value={
+                        activeLink.invalid("source")
+                          ? ""
+                          : orderSource || "_all"
+                      }
+                      onValueChange={(value) => {
+                        if (linkProblem) activeLink.fix("source");
+                        setOrderSource(value === "_all" ? "" : value);
+                        setOrderPage(0);
+                      }}
+                    >
+                      <SelectTrigger
+                        className="h-8 w-44 text-xs"
+                        aria-label={t("filter.sourceAriaLabel")}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="_all">
+                          {t("filter.sourceAll")}
+                        </SelectItem>
+                        {SOURCES.filter(Boolean).map((source) => (
+                          <SelectItem key={source} value={source}>
+                            {sourceLabel(source)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {showsAccounts && (
+                    <AutocompleteFilterField
+                      trim={true}
+                      label={t("table.account")}
+                      value={tradeAccountDraft}
+                      placeholder={t("filter.accountPlaceholder")}
+                      suggestions={visibleAccountSuggestions}
+                      onChange={(value) => {
+                        if (
+                          tradeAccount === globalAccountFilter.account &&
+                          value === ""
+                        ) {
+                          globalAccountFilter.clear();
+                        }
+                        setTradeAccountDraft(value);
+                      }}
+                      onSuggestionSelect={(value) =>
+                        applyTradeIdentityField("account", value)
+                      }
+                      onKeyDown={applyTradeIdentityFiltersOnEnter}
+                      onClear={() => {
+                        if (tradeAccount === globalAccountFilter.account) {
+                          globalAccountFilter.clear();
+                        }
+                        setTradeAccountDraft("");
+                        setTradeAccount("");
+                        resetTradePage();
+                      }}
+                      clearLabel={tc("filters.clearField")}
+                      globalToggle={tradeAccountGlobalToggle}
+                    />
+                  )}
+                  <AutocompleteFilterField
+                    trim={true}
+                    label={t("filter.baseAssetLabel")}
+                    value={tradeBaseAssetDraft}
+                    placeholder={t("filter.baseAssetPlaceholder")}
+                    suggestions={tradeBaseAssetSuggestions.codes}
+                    onChange={setTradeBaseAssetDraft}
+                    onSuggestionSelect={(value) =>
+                      applyTradeIdentityField("baseAsset", value)
                     }
                     onKeyDown={applyTradeIdentityFiltersOnEnter}
                     onClear={() => {
-                      if (tradeAccount.trim() === globalAccountFilter.account) {
-                        globalAccountFilter.clear();
-                      }
-                      setTradeAccountDraft("");
-                      setTradeAccount("");
+                      setTradeBaseAssetDraft("");
+                      setTradeBaseAsset("");
                       resetTradePage();
                     }}
                     clearLabel={tc("filters.clearField")}
-                    globalToggle={accountGlobalToggle(
-                      tradeAccountDraft,
-                      (account) => {
-                        setTradeAccountDraft(account);
-                        setTradeAccount(account);
-                        resetTradePage();
-                      },
-                    )}
                   />
-                )}
-                <AutocompleteFilterField
-                  label={t("filter.baseAssetLabel")}
-                  value={tradeBaseAssetDraft}
-                  placeholder={t("filter.baseAssetPlaceholder")}
-                  suggestions={tradeBaseAssetSuggestions.codes}
-                  onChange={setTradeBaseAssetDraft}
-                  onSuggestionSelect={(value) =>
-                    applyTradeIdentityField("baseAsset", value)
-                  }
-                  onKeyDown={applyTradeIdentityFiltersOnEnter}
-                  onClear={() => {
-                    setTradeBaseAssetDraft("");
-                    setTradeBaseAsset("");
-                    resetTradePage();
-                  }}
-                  clearLabel={tc("filters.clearField")}
-                />
-                <AutocompleteFilterField
-                  label={t("filter.quoteAssetLabel")}
-                  value={tradeQuoteAssetDraft}
-                  placeholder={t("filter.quoteAssetPlaceholder")}
-                  suggestions={tradeQuoteAssetSuggestions.codes}
-                  onChange={setTradeQuoteAssetDraft}
-                  onSuggestionSelect={(value) =>
-                    applyTradeIdentityField("quoteAsset", value)
-                  }
-                  onKeyDown={applyTradeIdentityFiltersOnEnter}
-                  onClear={() => {
-                    setTradeQuoteAssetDraft("");
-                    setTradeQuoteAsset("");
-                    resetTradePage();
-                  }}
-                  clearLabel={tc("filters.clearField")}
-                />
-                <div className="flex items-end">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={applyTradeIdentityFilters}
-                    disabled={!tradeIdentityDraftChanged}
-                  >
-                    {tc("filters.apply")}
-                  </Button>
-                </div>
-                <div className="grid gap-1">
-                  <FieldLabel>{t("filter.sideLabel")}</FieldLabel>
-                  <Segmented
-                    value={tradeSide}
-                    options={[
-                      { value: "all", label: t("filter.side.all") },
-                      { value: "buy", label: t("filter.side.buy") },
-                      { value: "sell", label: t("filter.side.sell") },
-                    ]}
-                    onChange={(next) => {
-                      setTradeSide(next as "all" | OrderSide);
+                  <AutocompleteFilterField
+                    trim={true}
+                    label={t("filter.quoteAssetLabel")}
+                    value={tradeQuoteAssetDraft}
+                    placeholder={t("filter.quoteAssetPlaceholder")}
+                    suggestions={tradeQuoteAssetSuggestions.codes}
+                    onChange={setTradeQuoteAssetDraft}
+                    onSuggestionSelect={(value) =>
+                      applyTradeIdentityField("quoteAsset", value)
+                    }
+                    onKeyDown={applyTradeIdentityFiltersOnEnter}
+                    onClear={() => {
+                      setTradeQuoteAssetDraft("");
+                      setTradeQuoteAsset("");
                       resetTradePage();
                     }}
+                    clearLabel={tc("filters.clearField")}
                   />
-                </div>
-                <div className="grid gap-1">
-                  <FieldLabel>{t("filter.sourceAriaLabel")}</FieldLabel>
-                  <Select
-                    value={tradeSource || "_all"}
-                    onValueChange={(value) => {
-                      setTradeSource(value === "_all" ? "" : value);
-                      resetTradePage();
-                    }}
-                  >
-                    <SelectTrigger
-                      className="h-8 w-44 text-xs"
-                      aria-label={t("filter.sourceAriaLabel")}
+                  <div className="flex items-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={applyTradeIdentityFilters}
+                      disabled={!tradeIdentityDraftChanged}
                     >
-                      <SelectValue placeholder={t("filter.sourceAll")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="_all">
-                        {t("filter.sourceAll")}
-                      </SelectItem>
-                      {SOURCES.filter(Boolean).map((source) => (
-                        <SelectItem key={source} value={source}>
-                          {sourceLabel(source)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </>
-            )}
-          </FilterBar>
-        </div>
-
-        <Dialog
-          open={moreFiltersOpen}
-          onOpenChange={(next) => {
-            if (next) {
-              syncAdvancedDrafts();
-            }
-            setMoreFiltersOpen(next);
-          }}
-        >
-          <DialogContent className="max-w-2xl">
-            <DialogHeader>
-              <DialogTitle>{tc("filters.more")}</DialogTitle>
-              <DialogDescription>
-                {t("filter.advancedDescription")}
-              </DialogDescription>
-            </DialogHeader>
-            {tab === "orders" ? (
-              <div ref={advancedFilterDialogRef} className="grid gap-3">
-                {venueLabels && (
-                  <VenueFilter
-                    width={VENUE_FILTER_WIDTH}
-                    label={tc("filters.venueLabel")}
-                    value={orderAdvancedDraft.venue}
-                    connections={venueConnections}
-                    allLabel={tc("filters.all")}
-                    anyLabel={tc("filters.venueAny")}
-                    noneLabel={tc("filters.venueNone")}
-                    onChange={(venue) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        venue,
-                      }))
-                    }
-                  />
-                )}
-                <OrderStatusFilterGroup
-                  selected={orderStatusesDraft}
-                  onChange={setOrderStatusesDraft}
-                />
-                <div className="mt-2 grid gap-3 border-t border-border pt-3">
-                  <RangeFilterControls
-                    label={t("filter.amountLabel")}
-                    mode={orderAdvancedDraft.amountMode}
-                    min={orderAdvancedDraft.amountMin}
-                    max={orderAdvancedDraft.amountMax}
-                    onMode={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        amountMode: value,
-                      }))
-                    }
-                    onMin={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        amountMin: value,
-                      }))
-                    }
-                    onMax={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        amountMax: value,
-                      }))
-                    }
-                  />
-                  <RangeFilterControls
-                    label={t("filter.priceLabel")}
-                    mode={orderAdvancedDraft.priceMode}
-                    min={orderAdvancedDraft.priceMin}
-                    max={orderAdvancedDraft.priceMax}
-                    onMode={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        priceMode: value,
-                      }))
-                    }
-                    onMin={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        priceMin: value,
-                      }))
-                    }
-                    onMax={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        priceMax: value,
-                      }))
-                    }
-                  />
-                  <RangeFilterControls
-                    label={t("filter.timeLabel")}
-                    mode={orderAdvancedDraft.atMode}
-                    min={orderAdvancedDraft.atMin}
-                    max={orderAdvancedDraft.atMax}
-                    inputType="datetime-local"
-                    onMode={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        atMode: value,
-                      }))
-                    }
-                    onMin={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        atMin: value,
-                      }))
-                    }
-                    onMax={(value) =>
-                      setOrderAdvancedDraft((current) => ({
-                        ...current,
-                        atMax: value,
-                      }))
-                    }
-                  />
-                </div>
-              </div>
-            ) : (
-              <div ref={advancedFilterDialogRef} className="grid gap-3">
-                {venueLabels && (
-                  <VenueFilter
-                    width={VENUE_FILTER_WIDTH}
-                    label={tc("filters.venueLabel")}
-                    value={tradeAdvancedDraft.venue}
-                    connections={venueConnections}
-                    allLabel={tc("filters.all")}
-                    anyLabel={tc("filters.venueAny")}
-                    noneLabel={tc("filters.venueNone")}
-                    onChange={(venue) =>
-                      setTradeAdvancedDraft((current) => ({
-                        ...current,
-                        venue,
-                      }))
-                    }
-                  />
-                )}
-                <div className="grid gap-3">
+                      {tc("filters.apply")}
+                    </Button>
+                  </div>
                   <div className="grid gap-1">
-                    <FieldLabel>{t("filter.timeLabel")}</FieldLabel>
-                    <TimeRangeFilter
-                      operator={tradeAdvancedDraft.atMode}
-                      operators={operatorOptions(t, "time")}
-                      operatorAriaLabel={t("table.time")}
-                      from={tradeAdvancedDraft.atMin}
-                      to={tradeAdvancedDraft.atMax}
-                      showPresets={false}
-                      clearLabel={tc("filters.clearField")}
-                      onOperatorChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
+                    <FieldLabel>{t("filter.sideLabel")}</FieldLabel>
+                    <Segmented
+                      ariaLabel={t("filter.sideLabel")}
+                      value={activeLink.invalid("side") ? undefined : tradeSide}
+                      options={[
+                        { value: "all", label: t("filter.side.all") },
+                        { value: "buy", label: t("filter.side.buy") },
+                        { value: "sell", label: t("filter.side.sell") },
+                      ]}
+                      onChange={(next) => {
+                        if (linkProblem) activeLink.fix("side");
+                        setTradeSide(next as "all" | OrderSide);
+                        resetTradePage();
+                      }}
+                    />
+                  </div>
+                  <div className="grid gap-1">
+                    <FieldLabel>{t("filter.sourceAriaLabel")}</FieldLabel>
+                    <Select
+                      value={
+                        activeLink.invalid("source")
+                          ? ""
+                          : tradeSource || "_all"
+                      }
+                      onValueChange={(value) => {
+                        if (linkProblem) activeLink.fix("source");
+                        setTradeSource(value === "_all" ? "" : value);
+                        resetTradePage();
+                      }}
+                    >
+                      <SelectTrigger
+                        className="h-8 w-44 text-xs"
+                        aria-label={t("filter.sourceAriaLabel")}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="_all">
+                          {t("filter.sourceAll")}
+                        </SelectItem>
+                        {SOURCES.filter(Boolean).map((source) => (
+                          <SelectItem key={source} value={source}>
+                            {sourceLabel(source)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </>
+              )}
+            </FilterBar>
+          </div>
+
+          <Dialog
+            open={moreFiltersOpen}
+            onOpenChange={(next) => {
+              if (next) {
+                syncAdvancedDrafts();
+              }
+              setMoreFiltersOpen(next);
+            }}
+          >
+            <DialogContent className="max-w-2xl">
+              <DialogHeader>
+                <DialogTitle>{tc("filters.more")}</DialogTitle>
+                <DialogDescription>
+                  {t("filter.advancedDescription")}
+                </DialogDescription>
+              </DialogHeader>
+              {tab === "orders" ? (
+                <div ref={advancedFilterDialogRef} className="grid gap-3">
+                  {venueLabels && (
+                    <VenueFilter
+                      width={VENUE_FILTER_WIDTH}
+                      label={tc("filters.venueLabel")}
+                      value={orderAdvancedDraft.venue}
+                      connections={venueConnections}
+                      allLabel={tc("filters.all")}
+                      anyLabel={tc("filters.venueAny")}
+                      noneLabel={tc("filters.venueNone")}
+                      onChange={(venue) =>
+                        setOrderAdvancedDraft((current) => ({
                           ...current,
-                          atMode: value as RangeFilterMode,
+                          venue,
                         }))
                       }
-                      onFromChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
+                    />
+                  )}
+                  <OrderStatusFilterGroup
+                    selected={orderStatusesDraft}
+                    onChange={setOrderStatusesDraft}
+                  />
+                  <div className="mt-2 grid gap-3 border-t border-border pt-3">
+                    <RangeFilterControls
+                      label={t("filter.amountLabel")}
+                      mode={orderAdvancedDraft.amountMode}
+                      refused={activeLink.invalid("amountMode")}
+                      min={orderAdvancedDraft.amountMin}
+                      max={orderAdvancedDraft.amountMax}
+                      onMode={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          amountMode: value,
+                        }))
+                      }
+                      onMin={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          amountMin: value,
+                        }))
+                      }
+                      onMax={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          amountMax: value,
+                        }))
+                      }
+                    />
+                    <RangeFilterControls
+                      label={t("filter.priceLabel")}
+                      mode={orderAdvancedDraft.priceMode}
+                      refused={activeLink.invalid("priceMode")}
+                      min={orderAdvancedDraft.priceMin}
+                      max={orderAdvancedDraft.priceMax}
+                      onMode={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          priceMode: value,
+                        }))
+                      }
+                      onMin={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          priceMin: value,
+                        }))
+                      }
+                      onMax={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          priceMax: value,
+                        }))
+                      }
+                    />
+                    <RangeFilterControls
+                      label={t("filter.timeLabel")}
+                      mode={orderAdvancedDraft.atMode}
+                      refused={activeLink.invalid("atMode")}
+                      min={orderAdvancedDraft.atMin}
+                      max={orderAdvancedDraft.atMax}
+                      inputType="datetime-local"
+                      onMode={(value) =>
+                        setOrderAdvancedDraft((current) => ({
+                          ...current,
+                          atMode: value,
+                        }))
+                      }
+                      onMin={(value) =>
+                        setOrderAdvancedDraft((current) => ({
                           ...current,
                           atMin: value,
                         }))
                       }
-                      onToChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
+                      onMax={(value) =>
+                        setOrderAdvancedDraft((current) => ({
                           ...current,
                           atMax: value,
                         }))
                       }
                     />
                   </div>
-                  <div className="grid gap-1">
-                    <FieldLabel>{t("table.qty")}</FieldLabel>
-                    <NumberRangeFilter
-                      operator={tradeAdvancedDraft.quantityMode}
-                      operators={operatorOptions(t, "number")}
-                      operatorAriaLabel={t("table.qty")}
-                      min={tradeAdvancedDraft.quantityMin}
-                      max={tradeAdvancedDraft.quantityMax}
-                      clearLabel={tc("filters.clearField")}
-                      onOperatorChange={(value) =>
+                </div>
+              ) : (
+                <div ref={advancedFilterDialogRef} className="grid gap-3">
+                  {venueLabels && (
+                    <VenueFilter
+                      width={VENUE_FILTER_WIDTH}
+                      label={tc("filters.venueLabel")}
+                      value={tradeAdvancedDraft.venue}
+                      connections={venueConnections}
+                      allLabel={tc("filters.all")}
+                      anyLabel={tc("filters.venueAny")}
+                      noneLabel={tc("filters.venueNone")}
+                      onChange={(venue) =>
                         setTradeAdvancedDraft((current) => ({
                           ...current,
-                          quantityMode: value as RangeFilterMode,
-                        }))
-                      }
-                      onMinChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          quantityMin: value,
-                        }))
-                      }
-                      onMaxChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          quantityMax: value,
+                          venue,
                         }))
                       }
                     />
-                  </div>
-                  <div className="grid gap-1">
-                    <FieldLabel>{t("table.price")}</FieldLabel>
-                    <NumberRangeFilter
-                      operator={tradeAdvancedDraft.priceMode}
-                      operators={operatorOptions(t, "number")}
-                      operatorAriaLabel={t("table.price")}
-                      min={tradeAdvancedDraft.priceMin}
-                      max={tradeAdvancedDraft.priceMax}
-                      clearLabel={tc("filters.clearField")}
-                      onOperatorChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          priceMode: value as RangeFilterMode,
-                        }))
-                      }
-                      onMinChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          priceMin: value,
-                        }))
-                      }
-                      onMaxChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          priceMax: value,
-                        }))
-                      }
-                    />
-                  </div>
-                  <div className="grid gap-1">
-                    <FieldLabel>{t("table.lockPrice")}</FieldLabel>
-                    <NumberRangeFilter
-                      operator={tradeAdvancedDraft.lockPriceMode}
-                      operators={operatorOptions(t, "number")}
-                      operatorAriaLabel={t("table.lockPrice")}
-                      min={tradeAdvancedDraft.lockPriceMin}
-                      max={tradeAdvancedDraft.lockPriceMax}
-                      clearLabel={tc("filters.clearField")}
-                      onOperatorChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          lockPriceMode: value as RangeFilterMode,
-                        }))
-                      }
-                      onMinChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          lockPriceMin: value,
-                        }))
-                      }
-                      onMaxChange={(value) =>
-                        setTradeAdvancedDraft((current) => ({
-                          ...current,
-                          lockPriceMax: value,
-                        }))
-                      }
-                    />
+                  )}
+                  <div className="grid gap-3">
+                    <div className="grid gap-1">
+                      <FieldLabel>{t("filter.timeLabel")}</FieldLabel>
+                      <TimeRangeFilter
+                        operator={tradeAdvancedDraft.atMode || tradeAtMode}
+                        refused={tradeAdvancedDraft.atMode === ""}
+                        operators={operatorOptions(t, "time")}
+                        operatorAriaLabel={t("table.time")}
+                        from={tradeAdvancedDraft.atMin}
+                        to={tradeAdvancedDraft.atMax}
+                        showPresets={false}
+                        clearLabel={tc("filters.clearField")}
+                        onOperatorChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            atMode: value as RangeFilterMode,
+                          }))
+                        }
+                        onFromChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            atMin: value,
+                          }))
+                        }
+                        onToChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            atMax: value,
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="grid gap-1">
+                      <FieldLabel>{t("table.qty")}</FieldLabel>
+                      <NumberRangeFilter
+                        operator={
+                          tradeAdvancedDraft.quantityMode || tradeQuantityMode
+                        }
+                        refused={tradeAdvancedDraft.quantityMode === ""}
+                        operators={operatorOptions(t, "number")}
+                        operatorAriaLabel={t("table.qty")}
+                        min={tradeAdvancedDraft.quantityMin}
+                        max={tradeAdvancedDraft.quantityMax}
+                        clearLabel={tc("filters.clearField")}
+                        onOperatorChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            quantityMode: value as RangeFilterMode,
+                          }))
+                        }
+                        onMinChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            quantityMin: value,
+                          }))
+                        }
+                        onMaxChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            quantityMax: value,
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="grid gap-1">
+                      <FieldLabel>{t("table.price")}</FieldLabel>
+                      <NumberRangeFilter
+                        operator={
+                          tradeAdvancedDraft.priceMode || tradePriceMode
+                        }
+                        refused={tradeAdvancedDraft.priceMode === ""}
+                        operators={operatorOptions(t, "number")}
+                        operatorAriaLabel={t("table.price")}
+                        min={tradeAdvancedDraft.priceMin}
+                        max={tradeAdvancedDraft.priceMax}
+                        clearLabel={tc("filters.clearField")}
+                        onOperatorChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            priceMode: value as RangeFilterMode,
+                          }))
+                        }
+                        onMinChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            priceMin: value,
+                          }))
+                        }
+                        onMaxChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            priceMax: value,
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="grid gap-1">
+                      <FieldLabel>{t("table.lockPrice")}</FieldLabel>
+                      <NumberRangeFilter
+                        operator={
+                          tradeAdvancedDraft.lockPriceMode || tradeLockPriceMode
+                        }
+                        refused={tradeAdvancedDraft.lockPriceMode === ""}
+                        operators={operatorOptions(t, "number")}
+                        operatorAriaLabel={t("table.lockPrice")}
+                        min={tradeAdvancedDraft.lockPriceMin}
+                        max={tradeAdvancedDraft.lockPriceMax}
+                        clearLabel={tc("filters.clearField")}
+                        onOperatorChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            lockPriceMode: value as RangeFilterMode,
+                          }))
+                        }
+                        onMinChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            lockPriceMin: value,
+                          }))
+                        }
+                        onMaxChange={(value) =>
+                          setTradeAdvancedDraft((current) => ({
+                            ...current,
+                            lockPriceMax: value,
+                          }))
+                        }
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  if (tab === "orders") {
-                    setOrderStatusesDraft([]);
-                    setOrderAdvancedDraft({
-                      venue: "",
-                      amountMode: "all",
-                      amountMin: "",
-                      amountMax: "",
-                      priceMode: "all",
-                      priceMin: "",
-                      priceMax: "",
-                      atMode: "all",
-                      atMin: "",
-                      atMax: "",
-                    });
-                  } else {
-                    setTradeAdvancedDraft({
-                      venue: "",
-                      atMode: "after",
-                      atMin: "",
-                      atMax: "",
-                      quantityMode: "eq",
-                      quantityMin: "",
-                      quantityMax: "",
-                      priceMode: "eq",
-                      priceMin: "",
-                      priceMax: "",
-                      lockPriceMode: "eq",
-                      lockPriceMin: "",
-                      lockPriceMax: "",
-                    });
-                  }
-                }}
-              >
-                {tc("filters.removeAdvanced")}
-              </Button>
-              <Button
-                type="button"
-                onClick={applyAdvancedFilters}
-                disabled={
-                  (tab === "orders" &&
-                    (orderStatusesDraft.length === 0 ||
-                      !orderAdvancedNumericValid)) ||
-                  (tab === "trades" && !tradeAdvancedNumericValid)
-                }
-              >
-                {tc("filters.applyAdvanced")}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        {/* Orders view */}
-        <TabsContent
-          value="orders"
-          className="flex flex-col gap-y-[var(--dens-row-gap)]"
-        >
-          {ordersResult.load.state === "loading" && (
-            <TableSkeleton
-              cols={(venueLabels ? 10 : 9) + (showsAccounts ? 1 : 0)}
-            />
-          )}
-          <StaleState {...ordersResult} />
-          {ordersResult.load.state === "error" && (
-            <ErrorState
-              message={ordersResult.load.error}
-              onRetry={ordersResult.reload}
-            />
-          )}
-          {ordersResult.load.state === "ready" &&
-            (ordersResult.load.data.items.length === 0 ? (
-              <>
-                {ordersResult.load.error === null &&
-                  activeFilterChips.length === 0 && (
-                    <VideoGuideNotice videos={["mcp"]} />
-                  )}
-                <EmptyState
-                  title={t("empty.orders.title")}
-                  hint={t("empty.orders.hint")}
-                  action={
-                    <Button size="sm" onClick={openAddOrder}>
-                      <Plus className="h-3.5 w-3.5" />
-                      {t("addOrder.button")}
-                    </Button>
-                  }
-                />
-              </>
-            ) : (
-              <>
-                {orderPager}
-                <OrdersTable
-                  venueLabels={venueLabels}
-                  orders={pagedOrders}
-                  activeSort={orderSort.sort}
-                  activeOrder={orderSort.order}
-                  onSortChange={(sort, order) => {
-                    setOrderSort(order === "none" ? {} : { sort, order });
-                    setOrderPage(0);
+              )}
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    if (tab === "orders") {
+                      setOrderStatusesDraft([]);
+                      setOrderAdvancedDraft({
+                        venue: "",
+                        amountMode: "all",
+                        amountMin: "",
+                        amountMax: "",
+                        priceMode: "all",
+                        priceMin: "",
+                        priceMax: "",
+                        atMode: "all",
+                        atMin: "",
+                        atMax: "",
+                      });
+                    } else {
+                      setTradeAdvancedDraft({
+                        venue: "",
+                        atMode: "after",
+                        atMin: "",
+                        atMax: "",
+                        quantityMode: "eq",
+                        quantityMin: "",
+                        quantityMax: "",
+                        priceMode: "eq",
+                        priceMin: "",
+                        priceMax: "",
+                        lockPriceMode: "eq",
+                        lockPriceMin: "",
+                        lockPriceMax: "",
+                      });
+                    }
                   }}
-                  onRowClick={(o) => openDetail(o.id)}
-                  onFilterAccount={filterOrdersAccount}
-                  onFilterInstrument={filterOrdersInstrument}
-                  onClone={openCloneOrder}
-                />
-                {orderPager}
-              </>
-            ))}
-        </TabsContent>
+                >
+                  {tc("filters.removeAdvanced")}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={applyAdvancedFilters}
+                  disabled={
+                    (tab === "orders" &&
+                      (orderStatusesDraft.length === 0 ||
+                        !orderAdvancedNumericValid)) ||
+                    (tab === "trades" && !tradeAdvancedNumericValid)
+                  }
+                >
+                  {tc("filters.applyAdvanced")}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
-        {/* Trades view */}
-        <TabsContent
-          value="trades"
-          className="flex flex-col gap-y-[var(--dens-row-gap)]"
-        >
-          {tradesResult.load.state === "loading" && (
-            <TableSkeleton
-              cols={(venueLabels ? 10 : 9) + (showsAccounts ? 1 : 0)}
-            />
-          )}
-          <StaleState {...tradesResult} />
-          {tradesResult.load.state === "error" && (
-            <ErrorState
-              message={tradesResult.load.error}
-              onRetry={tradesResult.reload}
-            />
-          )}
-          {tradesResult.load.state === "ready" &&
-            (tradesResult.load.data.total === 0 ? (
-              <EmptyState
-                title={t("empty.trades.title")}
-                hint={t("empty.trades.hint")}
-              />
-            ) : (
-              <>
-                {tradePager}
-                <TradesTable
-                  venueLabels={venueLabels}
-                  trades={pagedTrades}
-                  activeSort={tradeSort.sort}
-                  activeOrder={tradeSort.order}
-                  onSortChange={(sort, order) => {
-                    setTradeSort(order === "none" ? {} : { sort, order });
-                    resetTradePage();
-                  }}
-                  onOrderClick={openDetail}
-                  onFilterAccount={filterTradesAccount}
-                  onFilterInstrument={filterTradesInstrument}
-                  onCloneExecReport={openCloneExecReport}
+          {/* Orders view */}
+          {tabAllowed.orders && (
+            <TabsContent
+              value="orders"
+              className="flex flex-col gap-y-[var(--dens-row-gap)]"
+            >
+              {ordersResult.load.state === "loading" && (
+                <TableSkeleton
+                  cols={(venueLabels ? 10 : 9) + (showsAccounts ? 1 : 0)}
                 />
-                {tradePager}
-              </>
-            ))}
-        </TabsContent>
-      </Tabs>
+              )}
+              <StaleState {...ordersResult} />
+              {ordersResult.load.state === "error" && (
+                <ErrorState
+                  message={ordersResult.load.error}
+                  onRetry={ordersResult.reload}
+                />
+              )}
+              {ordersResult.load.state === "ready" &&
+                (ordersResult.load.data.items.length === 0 ? (
+                  <>
+                    {ordersResult.load.error === null &&
+                      activeFilterChips.length === 0 && (
+                        <VideoGuideNotice videos={["mcp"]} />
+                      )}
+                    <EmptyState
+                      title={t("empty.orders.title")}
+                      hint={t("empty.orders.hint")}
+                      action={
+                        canAddOrder ? (
+                          <Button size="sm" onClick={openAddOrder}>
+                            <Plus className="h-3.5 w-3.5" />
+                            {t("addOrder.button")}
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  </>
+                ) : (
+                  <>
+                    {orderPager}
+                    <OrdersTable
+                      venueLabels={venueLabels}
+                      orders={pagedOrders}
+                      activeSort={orderSort.sort}
+                      activeOrder={orderSort.order}
+                      onSortChange={(sort, order) => {
+                        setOrderSort(order === "none" ? {} : { sort, order });
+                        setOrderPage(0);
+                      }}
+                      onRowClick={(o) => openDetail(o.id)}
+                      onFilterAccount={filterOrdersAccount}
+                      onFilterInstrument={filterOrdersInstrument}
+                      onClone={openCloneOrder}
+                    />
+                    {orderPager}
+                  </>
+                ))}
+            </TabsContent>
+          )}
+
+          {/* Trades view */}
+          {tabAllowed.trades && (
+            <TabsContent
+              value="trades"
+              className="flex flex-col gap-y-[var(--dens-row-gap)]"
+            >
+              {tradesResult.load.state === "loading" && (
+                <TableSkeleton
+                  cols={(venueLabels ? 10 : 9) + (showsAccounts ? 1 : 0)}
+                />
+              )}
+              <StaleState {...tradesResult} />
+              {tradesResult.load.state === "error" && (
+                <ErrorState
+                  message={tradesResult.load.error}
+                  onRetry={tradesResult.reload}
+                />
+              )}
+              {tradesResult.load.state === "ready" &&
+                (tradesResult.load.data.total === 0 ? (
+                  <EmptyState
+                    title={t("empty.trades.title")}
+                    hint={t("empty.trades.hint")}
+                  />
+                ) : (
+                  <>
+                    {tradePager}
+                    <TradesTable
+                      venueLabels={venueLabels}
+                      trades={pagedTrades}
+                      activeSort={tradeSort.sort}
+                      activeOrder={tradeSort.order}
+                      onSortChange={(sort, order) => {
+                        setTradeSort(order === "none" ? {} : { sort, order });
+                        resetTradePage();
+                      }}
+                      onOrderClick={openDetail}
+                      onFilterAccount={filterTradesAccount}
+                      onFilterInstrument={filterTradesInstrument}
+                      onCloneExecReport={openCloneExecReport}
+                    />
+                    {tradePager}
+                  </>
+                ))}
+            </TabsContent>
+          )}
+        </Tabs>
+      )}
 
       {/* Dialogs */}
-      <SubmitOrderDialog
-        open={submitOpen}
-        onClose={() => {
-          setSubmitOpen(false);
-          setSubmitInitialValues(undefined);
-        }}
-        onCreated={ordersResult.reload}
-        onOpenDetail={(id, banner) =>
-          openDetailWithBanner(
-            id,
-            banner ?? { text: t("addOrder.added"), tone: "ok" },
-          )
-        }
-        accountSuggestions={allAccountSuggestions}
-        tradingSnapshot={tradingSnapshot}
-        initialValues={submitInitialValues}
-      />
+      {canAddOrder && (
+        <SubmitOrderDialog
+          open={submitOpen}
+          onClose={() => {
+            setSubmitOpen(false);
+            setSubmitInitialValues(undefined);
+          }}
+          onCreated={ordersResult.reload}
+          onOpenDetail={(id, banner) =>
+            openDetailWithBanner(
+              id,
+              banner ?? { text: t("addOrder.added"), tone: "ok" },
+            )
+          }
+          accountSuggestions={allAccountSuggestions}
+          tradingSnapshot={tradingSnapshot}
+          initialValues={submitInitialValues}
+        />
+      )}
 
       <OrderDetailDialog
         orderExternalId={detailOrderExternalId}
@@ -7402,7 +7469,7 @@ export function Orders() {
             <DialogTitle>{t("lookup.notFound.title")}</DialogTitle>
             <DialogDescription>
               {t("lookup.notFound.description", {
-                externalId: lookupId.trim(),
+                externalId: lookupId,
               })}
             </DialogDescription>
           </DialogHeader>

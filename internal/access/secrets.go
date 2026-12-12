@@ -26,11 +26,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
-
-	"go.openpit.dev/officer/framework/domain"
 )
 
 const (
@@ -38,10 +35,6 @@ const (
 	tokenBytes = 32
 	// sessionIDBytes is the size of a session id.
 	sessionIDBytes = 32
-
-	// The bounds of a panel password, in Unicode code points.
-	minPasswordRunes = 8
-	maxPasswordRunes = 256
 
 	// The argon2id cost of a password hash, after OWASP: 19 MiB of memory, two
 	// passes, one lane.
@@ -135,24 +128,6 @@ func sessionIDHash(cookie string) ([sha256.Size]byte, bool) {
 		return [sha256.Size]byte{}, false
 	}
 	return sha256.Sum256(id), true
-}
-
-// validatePassword refuses a new panel password shorter than 8 or longer
-// than 256 characters, counted as Unicode code points. Any characters are
-// allowed and nothing about their mix is required.
-func validatePassword(password string) error {
-	length := utf8.RuneCountInString(password)
-	if length < minPasswordRunes {
-		return domain.NewValidationError("/password", "min_length", fmt.Sprintf(
-			"password must be at least %d characters", minPasswordRunes,
-		))
-	}
-	if length > maxPasswordRunes {
-		return domain.NewValidationError("/password", "max_length", fmt.Sprintf(
-			"password must be at most %d characters", maxPasswordRunes,
-		))
-	}
-	return nil
 }
 
 // hashPassword returns the argon2id hash of password, with a new random salt,

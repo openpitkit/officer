@@ -254,7 +254,7 @@ func TestReservedGroupOperationsAreForbidden(t *testing.T) {
 		{"update", http.MethodPut, "/api/v1/groups/-", `{"code":"x","title":"X"}`},
 		{"delete", http.MethodDelete, "/api/v1/groups/-", ""},
 		{
-			"currency", http.MethodPut, "/api/v1/groups/-/currency",
+			"currency", http.MethodPut, "/api/v1/groups/-/currency?missingAsset=reject",
 			`{"currency":"USD"}`,
 		},
 		{"notes", http.MethodPut, "/api/v1/groups/-/notes", `{"notes":"n"}`},
@@ -296,7 +296,7 @@ func TestReservedGroupGuardKeepsDefaultCurrencyRoute(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, newBlockTestRequest(
-		http.MethodPut, "/api/v1/groups/-/default/currency",
+		http.MethodPut, "/api/v1/groups/-/default/currency?missingAsset=reject",
 		`{"currency":"USD"}`,
 	))
 	if rec.Code != http.StatusOK {
@@ -350,7 +350,7 @@ func TestAccountAndGroupMutationsRejectUnknownFields(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, newBlockTestRequest(
-			http.MethodPost, "/api/v1/accounts",
+			http.MethodPost, "/api/v1/accounts?missingAsset=create",
 			`{"code":"acc-1","title":"One","blocked":true}`,
 		))
 		assertUnknownFieldRejected(t, rec, "blocked")
@@ -384,7 +384,7 @@ func TestAccountAndGroupMutationsRejectUnknownFields(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, newBlockTestRequest(
-			http.MethodPost, "/api/v1/groups",
+			http.MethodPost, "/api/v1/groups?missingAsset=create",
 			`{"code":"desk","title":"Desk","blocked":true}`,
 		))
 		assertUnknownFieldRejected(t, rec, "blocked")
@@ -401,7 +401,7 @@ func TestAccountAndGroupMutationsRejectUnknownFields(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, newBlockTestRequest(
-			http.MethodPut, "/api/v1/groups/desk/currency",
+			http.MethodPut, "/api/v1/groups/desk/currency?missingAsset=reject",
 			`{"currency":"USD","notes":"x"}`,
 		))
 		assertUnknownFieldRejected(t, rec, "notes")
@@ -442,7 +442,7 @@ func TestReservedGroupCodeIsRejected(t *testing.T) {
 		path   string
 		body   string
 	}{
-		{"create", http.MethodPost, "/api/v1/groups", `{"code":"-","title":"Dash"}`},
+		{"create", http.MethodPost, "/api/v1/groups?missingAsset=create", `{"code":"-","title":"Dash"}`},
 		{
 			"rename", http.MethodPut, "/api/v1/groups/desk",
 			`{"code":"-","title":"Dash"}`,

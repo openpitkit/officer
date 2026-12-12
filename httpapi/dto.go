@@ -102,8 +102,11 @@ type policyOrderSizeValuesDTO struct {
 	MaxNotional string `json:"maxNotional"`
 }
 
+// policyPositionValuesDTO carries the position-specific values of a policy
+// row. The ceilings are exact decimal strings; an unset ceiling is empty.
 type policyPositionValuesDTO struct {
 	MaxPosition string `json:"maxPosition"`
+	MaxShort    string `json:"maxShort"`
 }
 
 // policyPnlBoundsValuesDTO carries the P&L-bounds-specific values of a policy
@@ -235,6 +238,7 @@ func toPolicyRowDTO(row store.PolicyListRow) policyDTO {
 		dto.Mode = &row.Position.Mode
 		dto.Values.Position = &policyPositionValuesDTO{
 			MaxPosition: row.Position.MaxPosition,
+			MaxShort:    row.Position.MaxShort,
 		}
 	case row.SpotFundsPnlBounds != nil:
 		dto.Mode = &row.SpotFundsPnlBounds.Mode
@@ -442,7 +446,7 @@ type marketDataQuoteDTO struct {
 	Ask        string `json:"ask"`
 }
 
-func toMarketDataDTO(status backend.MarketDataStatus) marketDataDTO {
+func toMarketDataDTO(status backend.MarketDataStatus) (marketDataDTO, error) {
 	providers := make([]marketDataProviderDTO, 0, len(status.Providers))
 	for _, provider := range status.Providers {
 		providers = append(providers, marketDataProviderDTO{
@@ -452,17 +456,21 @@ func toMarketDataDTO(status backend.MarketDataStatus) marketDataDTO {
 	}
 	instances := make([]marketDataInstanceDTO, 0, len(status.Instances))
 	for _, instance := range status.Instances {
-		instances = append(instances, toMarketDataInstanceDTO(instance))
+		dto, err := toMarketDataInstanceDTO(instance)
+		if err != nil {
+			return marketDataDTO{}, err
+		}
+		instances = append(instances, dto)
 	}
 	return marketDataDTO{
 		Providers:        providers,
 		Instances:        instances,
 		FreshnessSeconds: status.FreshnessSeconds,
 		RestartRequired:  status.RestartRequired,
-	}
+	}, nil
 }
 
-func toMarketDataInstanceDTO(status backend.MarketDataInstanceStatus) marketDataInstanceDTO {
+func toMarketDataInstanceDTO(status backend.MarketDataInstanceStatus) (marketDataInstanceDTO, error) {
 	instruments := make([]marketDataInstrumentDTO, 0, len(status.Instruments))
 	for _, instrument := range status.Instruments {
 		instruments = append(instruments, toMarketDataInstrumentDTO(instrument))
@@ -474,9 +482,10 @@ func toMarketDataInstanceDTO(status backend.MarketDataInstanceStatus) marketData
 			SymbolsURL: r.SymbolsURL,
 		}
 	}
-	// Stored credentials that are not a JSON object deliberately show no
-	// secret markers.
-	secrets, _ := backend.MarketDataSecrets(status.Instance)
+	secrets, err := backend.MarketDataSecrets(status.Instance)
+	if err != nil {
+		return marketDataInstanceDTO{}, fmt.Errorf("market-data source %s: %w", status.Instance.ExternalID, err)
+	}
 	return marketDataInstanceDTO{
 		ID:              status.Instance.ExternalID.String(),
 		Provider:        status.Instance.Provider,
@@ -491,7 +500,7 @@ func toMarketDataInstanceDTO(status backend.MarketDataInstanceStatus) marketData
 		References:      refs,
 		Instruments:     instruments,
 		Diagnostics:     httpx.ToDiagnosticDTOs(status.Diagnostics),
-	}
+	}, nil
 }
 
 func marketDataSafeSettings(instance domain.MarketDataInstance) map[string]any {
@@ -572,45 +581,11 @@ func toMarketDataQuoteDTO(quote *domain.MarketDataQuote) *marketDataQuoteDTO {
 
 // --- balance ----------------------------------------------------------------
 
-// balanceDTO is the wire shape of one per-(account, asset) holdings snapshot.
-// All amounts are exact decimal strings passed through verbatim. Available,
-// held and incoming are quantities of Asset; realizedPnl and averageEntryPrice
-// are denominated in AccountCurrency, which is empty when the account's
-// currency cascade sets no tier and the two values therefore carry no unit.
-type balanceDTO struct {
-	UpdatedAt             time.Time `json:"updatedAt"`
-	Account               string    `json:"account"`
-	Asset                 string    `json:"asset"`
-	Available             string    `json:"available"`
-	Held                  string    `json:"held"`
-	Incoming              string    `json:"incoming"`
-	RealizedPnl           string    `json:"realizedPnl"`
-	RealizedPnlHaltReason string    `json:"realizedPnlHaltReason"`
-	AverageEntryPrice     string    `json:"averageEntryPrice"`
-	AccountCurrency       string    `json:"accountCurrency"`
-}
-
 // balanceRealizedPnlRequestDTO is the wire body for updating the realized P&L
 // snapshot on one per-(account, asset) balance row.
 type balanceRealizedPnlRequestDTO struct {
 	Asset       string `json:"asset"`
 	RealizedPnl string `json:"realizedPnl"`
-}
-
-// toBalanceDTO maps a domain.Balance onto the wire DTO.
-func toBalanceDTO(b domain.Balance) balanceDTO {
-	return balanceDTO{
-		UpdatedAt:             b.UpdatedAt,
-		Account:               string(b.Account),
-		Asset:                 b.Asset,
-		Available:             b.Available,
-		Held:                  b.Held,
-		Incoming:              b.Incoming,
-		RealizedPnl:           b.RealizedPnl,
-		RealizedPnlHaltReason: string(b.RealizedPnlHaltReason),
-		AverageEntryPrice:     b.AverageEntryPrice,
-		AccountCurrency:       b.AccountCurrency,
-	}
 }
 
 // --- order ------------------------------------------------------------------
@@ -714,10 +689,9 @@ type attestationBlockDTO struct {
 }
 
 // eventReproductionDTO is the controller-facing reproduction bundle for a single
-// order-history event's attestation: byte-for-byte what a robot / AI agent
-// received from the live APIs for the request that produced this event, assembled
-// from persisted state through the SAME serializers the live endpoints use so it
-// can never drift from real API output.
+// order-history event's attestation. The envelope, canonical approval and
+// signature retain their exact bytes. The response is reconstructed from
+// recorded state, omitting unsigned outcomes.
 //
 // A field is null when the event carries no persisted attestation envelope:
 // attestation, request, response, canonicalApproval and publicKey are then all
@@ -737,10 +711,8 @@ type eventReproductionDTO struct {
 	// the decoded envelope; null when the event has no attestation or the
 	// envelope cannot be decoded.
 	Request *eventReproductionRequestDTO `json:"request"`
-	// Response is the exact type-specific API response the robot received for this
-	// request, reconstructed from persisted state through the SAME serializer
-	// (envelope verbatim); null when the event has no attestation or the envelope
-	// cannot be decoded.
+	// Response carries the reconstructed facet with the recorded envelope.
+	// It is null when that facet cannot be reconstructed.
 	Response *eventReproductionResponseDTO `json:"response"`
 	// CanonicalApproval is the exact signed bytes as a string: the attestation
 	// payload in its canonical signed form, byte-identical to what was signed.
@@ -760,9 +732,8 @@ type eventReproductionDTO struct {
 	Reason string `json:"reason"`
 }
 
-// eventReproductionResponseDTO is the exact type-specific API response the robot
-// received for the attested request, reconstructed through the same serializers;
-// reviewConfirm is the exception and carries only the signed decision.
+// eventReproductionResponseDTO carries the recorded result. Execution reports
+// omit per-asset outcomes. Review confirm and force carry only the decision.
 // Exactly one facet is populated, matching the request type. The populated
 // facet carries the persisted envelope verbatim.
 type eventReproductionResponseDTO struct {
@@ -789,6 +760,8 @@ type eventReproductionResponseDTO struct {
 // would-be account block on reject. The display price is an exact decimal
 // string, never the opaque lock blob.
 type checkResultDTO struct {
+	Verdict           domain.Verdict           `json:"verdict"`
+	Held              bool                     `json:"held"`
 	Reviews           []httpx.ReviewMarkDTO    `json:"reviews,omitempty"`
 	WouldBlock        *httpx.ExecutionBlockDTO `json:"wouldBlock"`
 	Rejects           []httpx.OrderRejectDTO   `json:"rejects"`
@@ -814,6 +787,8 @@ func toCheckResultDTO(r domain.CheckResult) checkResultDTO {
 		}
 	}
 	return checkResultDTO{
+		Verdict:           r.Verdict,
+		Held:              r.Held,
 		Reviews:           httpx.ToReviewMarkDTOs(r.Reviews),
 		WouldBlock:        block,
 		Rejects:           rejects,

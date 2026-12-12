@@ -24,6 +24,7 @@ import (
 
 	"github.com/shopspring/decimal"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/trading"
 )
 
@@ -32,7 +33,7 @@ import (
 func TestRandomizedFillConvergence(t *testing.T) {
 	f := newFixture(t)
 	for _, asset := range []string{"ETH", "USDT", "BNB"} {
-		_, err := f.n.CreateAsset(testCtx, domain.Asset{Code: asset}, testCaller)
+		_, err := f.n.CreateAsset(testCtx, node.NewMutationKey(), domain.Asset{Code: asset}, testCaller)
 		must(t, err)
 	}
 	f.start()

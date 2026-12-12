@@ -15,6 +15,10 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useAssetConfirmation } from "@/components/useAssetConfirmation";
+import type { MissingAssetPolicy } from "@/framework";
+import { useLinkFilters, type LinkFilters } from "@/lib/linkFilters";
+import { ClearSortButton } from "@/components/ClearSortButton";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, CSSProperties } from "react";
 import type { TFunction } from "i18next";
@@ -34,7 +38,6 @@ import {
 import type {
   Account,
   AccountListFilters,
-  ApiErrorDependent,
   AuditEntry,
   Group,
   GroupListFilters,
@@ -47,13 +50,17 @@ import type {
 } from "@/api/types";
 import { useAccountsPage } from "@/api/useAccounts";
 import { AccountVenueAccess } from "@/components/AccountVenueAccess";
+import { canOfferVenueAccess } from "@/components/venues";
 import {
   accountPnlClass,
   AccountRealizedPnl,
   ResetAccountPnlConfirm,
 } from "@/components/AccountPnlReset";
 import { useGroupsPage } from "@/api/useGroups";
-import { AccountManagementSettings } from "@/components/AccountManagementSettings";
+import {
+  AccountManagementSettings,
+  hasAccountSettings,
+} from "@/components/AccountManagementSettings";
 import type { PollingResult } from "@/api/usePolling";
 import { useTrading } from "@/api/useTrading";
 import { validateAccountID } from "@/api/validate";
@@ -67,6 +74,7 @@ import {
 import { AccountStatusBadge } from "@/components/AccountState";
 import { Autocomplete } from "@/components/Autocomplete";
 import { CodeSuggestionFailure } from "@/components/CodeSuggestionFailure";
+import { DependentsDeleteDialog } from "@/components/DependentsDeleteDialog";
 import {
   EmptyState,
   ErrorBanner,
@@ -78,9 +86,11 @@ import { Page } from "@/components/Page";
 import { VideoGuideButton } from "@/components/video/VideoGuideButton";
 import { VideoGuideNotice } from "@/components/video/VideoGuideNotice";
 import { RefreshButton } from "@/components/RefreshButton";
+import { HeldQuoteWarning } from "@/components/HeldQuoteWarning";
 import { StatusDot } from "@/components/StatusDot";
 import {
   CsvTransferMenu,
+  DecimalsMenu,
   PageSizeSelect,
   TablePagination,
 } from "@/components/TableControls";
@@ -127,7 +137,9 @@ import {
   VenueFilter,
   VENUE_FILTER_WIDTH,
   normalizeVenueFilterValue,
+  useCan,
   venueFilterValueLabel,
+  type RouteId,
 } from "@/framework";
 import {
   Dialog,
@@ -152,21 +164,26 @@ import { ClearableInput } from "@/components/ClearableInput";
 import { ClearFieldButton } from "@/components/ClearFieldButton";
 import { useDisplayPreferences } from "@/theme/display-context";
 import type { DensityMode } from "@/theme/display-context";
-import { operatorOptions } from "@/lib/dataControlLabels";
+import {
+  COUNT_MODES,
+  TEXT_MATCH_MODES,
+  operatorOptions,
+} from "@/lib/dataControlLabels";
 import { isNonNegativeIntegerRangeValid } from "@/lib/numberStep";
 import { knownPageCount } from "@/lib/tablePagination";
-import { absoluteAppUrl, shareUrl } from "@/lib/shareLink";
+import { absoluteAppUrl, shareUrl, textParam } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
 import { auditDetailText } from "@/i18n/auditDetail";
-import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
+import { codeLabel, currentPnlHaltText, sourceLabel } from "@/i18n/codeLabel";
 import { formatDateTime } from "@/i18n/format";
 import { accountScope } from "@/lib/accountScope";
 import { usePersistentPageSize } from "@/lib/tablePageSize";
-import { useGlobalAccountFilter } from "@/lib/globalAccountFilter";
 import {
-  DEFAULT_SEARCH_DEBOUNCE_MS,
-  useDebouncedValue,
-} from "@/lib/useDebounce";
+  useGlobalAccountFilter,
+  useGlobalAccountToggle,
+} from "@/lib/globalAccountFilter";
+import { useDebouncedFilter } from "@/lib/useDebounce";
+import { useReferencePageFeatures } from "@/lib/referencePageFeatures";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
 import { cn } from "@/lib/utils";
 import { useVenueConnectionLabels } from "@/lib/useVenueConnectionLabels";
@@ -174,6 +191,8 @@ import { VenueAccessDialogContainer } from "@/pages/VenueAccessDialogContainer";
 import { auditActionLabel } from "@/pages/dashboardActivity";
 
 type AccountsTab = "accounts" | "groups" | "settings";
+/** The tabs in the order the first allowed one is the default. */
+const ACCOUNTS_TABS: AccountsTab[] = ["accounts", "groups", "settings"];
 
 const ACCOUNT_SORT_KEYS = new Set([
   "blockReason",
@@ -222,9 +241,9 @@ type AdvancedListFilters = {
   accountMin: string;
   accountMax: string;
   notes: string;
-  notesMatch: TextMatchMode;
+  notesMatch: TextMatchMode | undefined;
   blockReason: string;
-  blockReasonMatch: TextMatchMode;
+  blockReasonMatch: TextMatchMode | undefined;
 };
 
 const DEFAULT_ADVANCED_FILTERS: AdvancedListFilters = {
@@ -246,35 +265,16 @@ function trimmedOrUndefined(value: string): string | undefined {
   return trimmed === "" ? undefined : trimmed;
 }
 
-const TEXT_MATCH_MODES: TextMatchMode[] = [
-  "contains",
-  "starts_with",
-  "ends_with",
-  "exact",
-];
-
 function isTextMatchMode(value: string | null): value is TextMatchMode {
   return value !== null && (TEXT_MATCH_MODES as string[]).includes(value);
 }
 
-const COUNT_MODES: PositionCountFilterMode[] = [
-  "all",
-  "eq",
-  "neq",
-  "gt",
-  "gte",
-  "lt",
-  "lte",
-  "greater_than",
-  "less_than",
-  "between",
-];
-
-function countModeFromParam(value: string | null): PositionCountFilterMode {
-  return value !== null && (COUNT_MODES as string[]).includes(value)
-    ? (value as PositionCountFilterMode)
-    : "all";
-}
+const advancedParams = {
+  position: "positionCountMode",
+  account: "accountCountMode",
+  notes: "notesMatch",
+  blockReason: "blockReasonMatch",
+} as const;
 
 /** A mode that takes one value. The dialog edits that value in the `*Min`
  *  field for every such mode, "less than" ones included; the request maps it
@@ -283,45 +283,16 @@ function countModeIsSingleValue(mode: PositionCountFilterMode): boolean {
   return mode !== "all" && mode !== "between";
 }
 
-/** Read the shared `codeMatch` param, defaulting to "contains". */
-function textMatchFromParams(params: URLSearchParams): TextMatchMode {
-  const value = params.get("codeMatch");
-  return isTextMatchMode(value) ? value : "contains";
-}
-
-/** Read the shared `status` param, defaulting to "all". */
-function statusFromParams(params: URLSearchParams): StatusListFilter {
-  const value = params.get("status");
-  return value === "active" || value === "blocked" ? value : "all";
-}
-
-/** Read the shared `sort`/`order` params into a sort state object. */
-function sortFromParams(
-  params: URLSearchParams,
-  allowed: Set<string>,
-): {
-  sort?: string;
-  order?: SortOrder;
-} {
-  const sort = params.get("sort");
-  const order = params.get("order");
-  if (
-    sort !== null &&
-    allowed.has(sort) &&
-    (order === "asc" || order === "desc")
-  ) {
-    return { sort, order };
-  }
-  return {};
-}
-
 /** Read the advanced (position/account count, notes, block reason) filters from
  *  the shared params, mirroring the API param names. */
-function advancedFromParams(params: URLSearchParams): AdvancedListFilters {
-  const positionMode = countModeFromParam(params.get("positionCountMode"));
-  const accountMode = countModeFromParam(params.get("accountCountMode"));
-  const notes = params.get("notes") ?? "";
-  const blockReason = params.get("blockReason") ?? "";
+function advancedFromParams(
+  params: URLSearchParams,
+  link: LinkFilters,
+): AdvancedListFilters {
+  const positionMode = link.one("positionCountMode", COUNT_MODES, "all");
+  const accountMode = link.one("accountCountMode", COUNT_MODES, "all");
+  const notes = textParam(params.get("notes")) ?? "";
+  const blockReason = textParam(params.get("blockReason")) ?? "";
   return {
     venue: normalizeVenueFilterValue(params.get("venue") ?? ""),
     positionMode,
@@ -331,15 +302,13 @@ function advancedFromParams(params: URLSearchParams): AdvancedListFilters {
     accountMin: params.get("accountCountMin") ?? "",
     accountMax: params.get("accountCountMax") ?? "",
     notes,
-    notesMatch:
-      notes !== "" && isTextMatchMode(params.get("notesMatch"))
-        ? (params.get("notesMatch") as TextMatchMode)
-        : DEFAULT_ADVANCED_FILTERS.notesMatch,
+    notesMatch: link.one("notesMatch", TEXT_MATCH_MODES, "contains"),
     blockReason,
-    blockReasonMatch:
-      blockReason !== "" && isTextMatchMode(params.get("blockReasonMatch"))
-        ? (params.get("blockReasonMatch") as TextMatchMode)
-        : DEFAULT_ADVANCED_FILTERS.blockReasonMatch,
+    blockReasonMatch: link.one(
+      "blockReasonMatch",
+      TEXT_MATCH_MODES,
+      "contains",
+    ),
   };
 }
 
@@ -389,17 +358,17 @@ function appendAdvancedParams(
       query.set("accountCountMax", accountMax);
     }
   }
-  const notes = trimmedOrUndefined(filters.notes);
+  const notes = filters.notes || undefined;
   if (entity === "groups" && notes !== undefined) {
     query.set("notes", notes);
-    if (filters.notesMatch !== "contains") {
+    if (filters.notesMatch && filters.notesMatch !== "contains") {
       query.set("notesMatch", filters.notesMatch);
     }
   }
-  const blockReason = trimmedOrUndefined(filters.blockReason);
+  const blockReason = filters.blockReason || undefined;
   if (blockReason !== undefined) {
     query.set("blockReason", blockReason);
-    if (filters.blockReasonMatch !== "contains") {
+    if (filters.blockReasonMatch && filters.blockReasonMatch !== "contains") {
       query.set("blockReasonMatch", filters.blockReasonMatch);
     }
   }
@@ -647,24 +616,26 @@ function advancedFilterSummary(
       }),
     });
   }
-  const notes = trimmedOrUndefined(filters.notes);
+  const notes = filters.notes || undefined;
   if (includeNotes && notes !== undefined) {
     out.push({
       field: "notes",
       text: t("filters.advanced.summary.text", {
         field: t("filters.advanced.notesShort"),
-        match: t(matchLabelKey(filters.notesMatch)),
+        match: filters.notesMatch && t(matchLabelKey(filters.notesMatch)),
         value: notes,
       }),
     });
   }
-  const blockReason = trimmedOrUndefined(filters.blockReason);
+  const blockReason = filters.blockReason || undefined;
   if (blockReason !== undefined) {
     out.push({
       field: "blockReason",
       text: t("filters.advanced.summary.text", {
         field: t("filters.advanced.blockReasonShort"),
-        match: t(matchLabelKey(filters.blockReasonMatch)),
+        match:
+          filters.blockReasonMatch &&
+          t(matchLabelKey(filters.blockReasonMatch)),
         value: blockReason,
       }),
     });
@@ -710,9 +681,11 @@ function clearAdvancedField(
 }
 
 function ListFilters({
+  problem,
   entity,
   code,
   codeMatch,
+  codeMatchRefused,
   codeSuggestions,
   codeLoading,
   groupSearch,
@@ -731,18 +704,20 @@ function ListFilters({
   onOpenAdvanced,
   accountGlobalToggle,
 }: {
+  problem: string;
   entity: "accounts" | "groups";
   code: string;
   codeMatch: TextMatchMode;
+  codeMatchRefused: boolean;
   codeSuggestions?: string[];
   codeLoading?: boolean;
   groupSearch?: string;
   groupSuggestions?: string[];
   groupLoading?: boolean;
   groupActive?: boolean;
-  status: StatusListFilter;
+  status: StatusListFilter | undefined;
   advancedSummary: AdvancedSummaryEntry[];
-  shareHref: string;
+  shareHref?: string;
   onClearAll: () => void;
   onCode: (value: string) => void;
   onCodeMatch: (value: TextMatchMode) => void;
@@ -762,8 +737,9 @@ function ListFilters({
     groupSearch !== undefined &&
     onGroupSearch !== undefined;
   const active =
-    code.trim() !== "" ||
-    (groupActive ?? (groupSearch?.trim() ?? "") !== "") ||
+    problem !== "" ||
+    code !== "" ||
+    (groupActive ?? (groupSearch ?? "") !== "") ||
     status !== "all" ||
     advancedSummary.length > 0;
   const statusOptions = [
@@ -799,7 +775,7 @@ function ListFilters({
                 }
               }}
             >
-              {tc("filters.removeAdvanced")}
+              {tc("filters.removeAllAdvanced")}
             </Button>
           </>
         ) : undefined
@@ -809,6 +785,7 @@ function ListFilters({
           <div className="grid gap-1.5">
             <FieldLabel>{t("filters.status.ariaLabel")}</FieldLabel>
             <Segmented
+              ariaLabel={t("filters.status.ariaLabel")}
               value={status}
               options={statusOptions}
               onChange={(value) => onStatus(value as StatusListFilter)}
@@ -819,19 +796,23 @@ function ListFilters({
             label={t("filters.advanced.trigger")}
             onClick={onOpenAdvanced}
           />
+          {entity === "accounts" && <DecimalsMenu />}
           <div className="flex items-end">
-            <ShareLinkButton
-              href={shareHref}
-              title={tc("rowActions.shareFilters")}
-              copiedTitle={tc("rowActions.copiedLink")}
-              size={32}
-            />
+            {shareHref !== undefined && (
+              <ShareLinkButton
+                href={shareHref}
+                title={tc("rowActions.shareFilters")}
+                copiedTitle={tc("rowActions.copiedLink")}
+                size={32}
+              />
+            )}
           </div>
         </>
       }
     >
       {accountGroupFilter && (
         <AutocompleteFilterField
+          trim={true}
           label={t("accounts.filters.groupLabel")}
           value={groupSearch}
           placeholder={t("accounts.filters.groupPlaceholder")}
@@ -850,6 +831,7 @@ function ListFilters({
         <FieldLabel>{t(`${entity}.filters.codeLabel`)}</FieldLabel>
         <div className="flex items-center gap-2">
           <AutocompleteFilterField
+            trim={true}
             value={code}
             placeholder={t(`${entity}.filters.codePlaceholder`)}
             title={maskHelp}
@@ -869,6 +851,7 @@ function ListFilters({
           />
           <FilterOperatorSelect
             value={codeMatch}
+            refused={codeMatchRefused}
             options={operatorOptions(t, "text")}
             ariaLabel={
               entity === "groups"
@@ -892,6 +875,7 @@ function AdvancedFilterDialog({
   entity,
   open,
   draft,
+  invalid,
   venueConnections,
   onDraftChange,
   onApply,
@@ -900,6 +884,7 @@ function AdvancedFilterDialog({
   entity: "accounts" | "groups";
   open: boolean;
   draft: AdvancedListFilters;
+  invalid: (name: string) => boolean;
   /** Trading connections for the venue field; undefined hides the field. */
   venueConnections: { id: string; label: string }[] | undefined;
   onDraftChange: (next: AdvancedListFilters) => void;
@@ -912,6 +897,13 @@ function AdvancedFilterDialog({
     key: K,
     value: AdvancedListFilters[K],
   ) => onDraftChange({ ...draft, [key]: value });
+  const updateText = (field: "notes" | "blockReason", value: string) => {
+    if (value === "" && draft[advancedParams[field]] === undefined) {
+      onDraftChange(clearAdvancedField(draft, field));
+    } else {
+      update(field, value);
+    }
+  };
   const updatePositionCount = (
     patch: Partial<
       Pick<AdvancedListFilters, "positionMode" | "positionMin" | "positionMax">
@@ -999,6 +991,10 @@ function AdvancedFilterDialog({
                 integerOnly
                 fluid
                 operator={numberOperatorFromCountMode(draft.positionMode)}
+                refused={
+                  draft.positionMode === "all" &&
+                  invalid(advancedParams.position)
+                }
                 operators={operatorOptions(t, "number")}
                 operatorAriaLabel={t("filters.advanced.positionLabel")}
                 min={draft.positionMin}
@@ -1024,6 +1020,10 @@ function AdvancedFilterDialog({
                   integerOnly
                   fluid
                   operator={numberOperatorFromCountMode(draft.accountMode)}
+                  refused={
+                    draft.accountMode === "all" &&
+                    invalid(advancedParams.account)
+                  }
                   operators={operatorOptions(t, "number")}
                   operatorAriaLabel={t("filters.advanced.accountLabel")}
                   min={draft.accountMin}
@@ -1048,13 +1048,15 @@ function AdvancedFilterDialog({
                 <span>{t("filters.advanced.notesLabel")}</span>
               </Label>
               <TextFilter
+                trim={true}
                 fluid
                 value={draft.notes}
                 operator={draft.notesMatch}
+                refused={draft.notesMatch === undefined}
                 operators={operatorOptions(t, "text")}
                 placeholder={t(`${entity}.filters.notesPlaceholder`)}
-                onValueChange={(value) => update("notes", value)}
-                onClear={() => update("notes", "")}
+                onValueChange={(value) => updateText("notes", value)}
+                onClear={() => updateText("notes", "")}
                 clearLabel={t("common:filters.clearField")}
                 onOperatorChange={(value) => {
                   if (isTextMatchMode(value)) {
@@ -1070,13 +1072,15 @@ function AdvancedFilterDialog({
               <span>{t("filters.advanced.blockReasonLabel")}</span>
             </Label>
             <TextFilter
+              trim={true}
               fluid
               value={draft.blockReason}
               operator={draft.blockReasonMatch}
+              refused={draft.blockReasonMatch === undefined}
               operators={operatorOptions(t, "text")}
               placeholder={t(`${entity}.filters.blockReasonPlaceholder`)}
-              onValueChange={(value) => update("blockReason", value)}
-              onClear={() => update("blockReason", "")}
+              onValueChange={(value) => updateText("blockReason", value)}
+              onClear={() => updateText("blockReason", "")}
               clearLabel={t("common:filters.clearField")}
               onOperatorChange={(value) => {
                 if (isTextMatchMode(value)) {
@@ -1117,6 +1121,7 @@ export function CreateAccountDialog({
 }) {
   const { t } = useTranslation("validation");
   const { t: ta } = useTranslation("accounts");
+  const can = useCan();
   const { createAccount, setAccountGroup } = useOfficerApi();
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState("");
@@ -1136,7 +1141,8 @@ export function CreateAccountDialog({
     setBusy(false);
   };
 
-  const submit = async () => {
+  const registration = useAssetConfirmation();
+  const submit = async (missingAsset: MissingAssetPolicy = "reject") => {
     const v = validateAccountID(code);
     if (v) {
       setError(t(v.key, v.values));
@@ -1145,16 +1151,20 @@ export function CreateAccountDialog({
     setBusy(true);
     setError(null);
     try {
-      await createAccount(code, "", currency.trim());
-      if (group.trim().length > 0) {
+      await createAccount(code, "", currency, missingAsset);
+      if (group.length > 0) {
         // The account was just created above, so it is guaranteed to exist.
-        await setAccountGroup(code, group.trim(), "reject");
+        await setAccountGroup(code, group, "reject");
       }
       setOpen(false);
       reset();
       onCreated();
     } catch (err) {
-      setError(errMessage(err));
+      if (
+        missingAsset !== "reject" ||
+        !registration.ask(err, currency, () => void submit("create"))
+      )
+        setError(errMessage(err));
       setBusy(false);
     }
   };
@@ -1171,6 +1181,7 @@ export function CreateAccountDialog({
         <Plus className="h-3.5 w-3.5" />
         {ta("createAccount.trigger")}
       </Button>
+      {registration.dialog}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{ta("createAccount.title")}</DialogTitle>
@@ -1184,12 +1195,12 @@ export function CreateAccountDialog({
               {ta("createAccount.codeLabel")}
             </Label>
             <ClearableInput
+              trim={true}
               id="account-code"
               value={code}
               autoFocus
               spellCheck={false}
-              placeholder="acc-aapl-desk"
-              onChange={(e) => setCode(e.target.value)}
+              onValueChange={(next) => setCode(next)}
               onClear={() => setCode("")}
               clearLabel={ta("filters.clearField")}
               onKeyDown={(e) => {
@@ -1207,40 +1218,44 @@ export function CreateAccountDialog({
               </p>
             )}
           </div>
-          <div className="flex flex-col gap-y-2">
-            <Label htmlFor="create-account-group">
-              {ta("createAccount.groupLabel")}
-            </Label>
-            <div className="flex items-center gap-2">
-              <div className="min-w-0 flex-1">
-                <Autocomplete
-                  id="create-account-group"
-                  value={group}
-                  onChange={setGroup}
-                  suggestions={groupSuggestions}
-                  placeholder="equity-desks"
-                  spellCheck={false}
-                  onClear={() => setGroup("")}
-                  clearLabel={ta("filters.clearField")}
-                />
+          {can("accounts.group.put") && (
+            <div className="flex flex-col gap-y-2">
+              <Label htmlFor="create-account-group">
+                {ta("createAccount.groupLabel")}
+              </Label>
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <Autocomplete
+                    trim={true}
+                    id="create-account-group"
+                    value={group}
+                    onChange={setGroup}
+                    suggestions={groupSuggestions}
+                    placeholder={ta("createGroup.codeLabel")}
+                    spellCheck={false}
+                    onClear={() => setGroup("")}
+                    clearLabel={ta("filters.clearField")}
+                  />
+                </div>
+                <VideoGuideButton video="groups" size="field" />
               </div>
-              <VideoGuideButton video="groups" size="field" />
+              <p className="text-[0.6875rem] text-muted">
+                {ta("createAccount.groupHint")}
+              </p>
             </div>
-            <p className="text-[0.6875rem] text-muted">
-              {ta("createAccount.groupHint")}
-            </p>
-          </div>
+          )}
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="create-account-currency">
               {ta("createAccount.currencyLabel")}
             </Label>
             <Autocomplete
+              trim={true}
               id="create-account-currency"
               value={currency}
               onChange={setCurrency}
               suggestions={assetSuggestionResult.codes}
               disabled={busy}
-              placeholder="USD"
+              placeholder={ta("assets:createAsset.codeLabel")}
               spellCheck={false}
               onClear={() => setCurrency("")}
               clearLabel={ta("filters.clearField")}
@@ -1300,9 +1315,8 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
   const [busy, setBusy] = useState(false);
   const assetSuggestionResult = useAssetCodeSuggestions(currency, open);
 
-  const codeTrimmed = code.trim();
-  const titleTrimmed = title.trim();
-  const codeReserved = codeTrimmed === RESERVED_GROUP_CODE;
+  const titleTrimmed = title;
+  const codeReserved = code === RESERVED_GROUP_CODE;
 
   const reset = () => {
     setCode("");
@@ -1313,22 +1327,22 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
     setBusy(false);
   };
 
-  const submit = async () => {
-    if (codeTrimmed.length === 0 || codeReserved) return;
+  const registration = useAssetConfirmation();
+  const submit = async (missingAsset: MissingAssetPolicy = "reject") => {
+    if (code.length === 0 || codeReserved) return;
     setBusy(true);
     setError(null);
     try {
-      await createGroup(
-        codeTrimmed,
-        titleTrimmed,
-        notes.trim(),
-        currency.trim(),
-      );
+      await createGroup(code, titleTrimmed, notes, currency, missingAsset);
       setOpen(false);
       reset();
       onCreated();
     } catch (err) {
-      setError(errMessage(err));
+      if (
+        missingAsset !== "reject" ||
+        !registration.ask(err, currency, () => void submit("create"))
+      )
+        setError(errMessage(err));
       setBusy(false);
     }
   };
@@ -1345,6 +1359,7 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
         <Plus className="h-3.5 w-3.5" />
         {t("createGroup.trigger")}
       </Button>
+      {registration.dialog}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("createGroup.title")}</DialogTitle>
@@ -1353,14 +1368,14 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="group-code">{t("createGroup.codeLabel")}</Label>
             <Input
+              trim={true}
               id="group-code"
               value={code}
               autoFocus
               spellCheck={false}
-              placeholder="equity-desks"
-              onChange={(e) => setCode(e.target.value)}
+              onValueChange={(next) => setCode(next)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && codeTrimmed.length > 0) {
+                if (e.key === "Enter" && code.length > 0) {
                   void submit();
                 }
               }}
@@ -1374,13 +1389,14 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="group-title">{t("createGroup.titleLabel")}</Label>
             <Input
+              trim={true}
               id="group-title"
               value={title}
               spellCheck={false}
               placeholder={t("createGroup.titlePlaceholder")}
-              onChange={(e) => setTitle(e.target.value)}
+              onValueChange={(next) => setTitle(next)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && codeTrimmed.length > 0) {
+                if (e.key === "Enter" && code.length > 0) {
                   void submit();
                 }
               }}
@@ -1391,12 +1407,13 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
               {t("createGroup.currencyLabel")}
             </Label>
             <Autocomplete
+              trim={true}
               id="create-group-currency"
               value={currency}
               onChange={setCurrency}
               suggestions={assetSuggestionResult.codes}
               disabled={busy}
-              placeholder="USD"
+              placeholder={t("assets:createAsset.codeLabel")}
               spellCheck={false}
               onClear={() => setCurrency("")}
               clearLabel={t("filters.clearField")}
@@ -1412,10 +1429,11 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="group-notes">{t("createGroup.notesLabel")}</Label>
             <Textarea
+              trim={true}
               id="group-notes"
               value={notes}
               placeholder={t("createGroup.notesPlaceholder")}
-              onChange={(e) => setNotes(e.target.value)}
+              onValueChange={(next) => setNotes(next)}
             />
             <p className="text-[0.6875rem] text-muted">
               {t("createGroup.notesHint")}
@@ -1438,7 +1456,7 @@ function CreateGroupDialog({ onCreated }: { onCreated: () => void }) {
           <Button
             size="sm"
             onClick={() => void submit()}
-            disabled={busy || codeTrimmed.length === 0 || codeReserved}
+            disabled={busy || code.length === 0 || codeReserved}
           >
             {t("createGroup.submit")}
           </Button>
@@ -1469,7 +1487,7 @@ function BlockGroupDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const trimmed = reason.trim();
+  const trimmed = reason;
 
   const submit = async () => {
     if (!group || trimmed.length === 0) return;
@@ -1511,11 +1529,12 @@ function BlockGroupDialog({
             {t("blockGroup.reasonLabel")}
           </Label>
           <Textarea
+            trim={true}
             id="block-group-reason"
             value={reason}
             autoFocus
             placeholder={t("blockGroup.reasonPlaceholder")}
-            onChange={(e) => setReason(e.target.value)}
+            onValueChange={(next) => setReason(next)}
           />
         </div>
         {error && (
@@ -1622,8 +1641,11 @@ function TradingSnapshotState({
 }: {
   trading: PollingResult<TradingSnapshot>;
 }) {
+  const features = useReferencePageFeatures();
+  const canTrading = useCan()("trading.list.get");
   const { t } = useTranslation("accounts");
   const { load } = trading;
+  if (!features.trading || !canTrading) return null;
   if (load.state === "loading") {
     return <p className="text-xs text-muted">{t("tradingCheck.checking")}</p>;
   }
@@ -1736,49 +1758,25 @@ export function DeleteAccountConfirm({
   onDone: () => void;
 }) {
   const { t } = useTranslation("accounts");
+  const features = useReferencePageFeatures();
   const { deleteAccount } = useOfficerApi();
-  const [error, setError] = useState<string | null>(null);
-  const [dependents, setDependents] = useState<ApiErrorDependent[]>([]);
-  const [busy, setBusy] = useState(false);
-
-  const changeOpen = (next: boolean) => {
-    if (!next) {
-      setError(null);
-      setDependents([]);
-    }
-    onOpenChange(next);
-  };
-
-  const submit = async (force: boolean) => {
-    if (!account) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await deleteAccount(account.code, force);
-      changeOpen(false);
-      onDone();
-    } catch (err) {
-      if (err instanceof ApiError && err.code === "has_dependents") {
-        setDependents(err.dependents ?? []);
-        setError(null);
-      } else {
-        setError(errMessage(err));
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
+  if (account === null) return null;
 
   return (
-    <AlertDialog open={open} onOpenChange={changeOpen}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t("deleteAccount.title")}</AlertDialogTitle>
-          <AlertDialogDescription>
-            {t("deleteAccount.descriptionPrefix")}{" "}
-            <span className="nums text-accent">{account?.code}</span>{" "}
-            {t("deleteAccount.descriptionSuffix")}
-          </AlertDialogDescription>
+    <DependentsDeleteDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      onDone={onDone}
+      title={t("deleteAccount.title")}
+      description={
+        <>
+          {t("deleteAccount.descriptionPrefix")}{" "}
+          <span className="nums text-accent">{account.code}</span>{" "}
+          {t("deleteAccount.descriptionSuffix")}
+        </>
+      }
+      header={
+        <>
           <TradingSnapshotState trading={trading} />
           {trading.load.state === "ready" &&
             trading.load.data.connections.length > 0 && (
@@ -1786,50 +1784,18 @@ export function DeleteAccountConfirm({
                 {t("deleteAccount.tradingWarning")}
               </p>
             )}
-        </AlertDialogHeader>
-        {dependents.length > 0 && (
-          <div className="rounded-card border border-[var(--danger)] bg-[var(--danger-dim)] p-3 text-xs">
-            <p className="font-medium text-[var(--danger)]">
-              {t("deleteAccount.dependentsTitle")}
-            </p>
-            <ul className="mt-2 flex flex-col gap-y-1">
-              {dependents.map((dep) => (
-                <li key={dep.kind} className="flex justify-between gap-4">
-                  <span>
-                    {codeLabel(
-                      `accounts:deleteAccount.dependentKinds.${dep.kind}`,
-                      dep.kind,
-                    )}
-                  </span>
-                  <span className="nums">{dep.count}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {error && (
-          <ErrorBanner message={error} onDismiss={() => setError(null)} />
-        )}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>
-            {t("deleteAccount.cancel")}
-          </AlertDialogCancel>
-          <AlertDialogAction
-            onClick={(e) => {
-              e.preventDefault();
-              void submit(dependents.length > 0);
-            }}
-            disabled={busy}
-            className="border-[var(--danger)] bg-[var(--danger)] text-bg hover:border-[var(--danger)] hover:bg-[var(--danger)]"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            {dependents.length > 0
-              ? t("deleteAccount.forceSubmit")
-              : t("deleteAccount.submit")}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+        </>
+      }
+      cancelLabel={t("deleteAccount.cancel")}
+      submitLabel={t("deleteAccount.submit")}
+      forceSubmitLabel={t("deleteAccount.forceSubmit")}
+      dependentsTitle={t("deleteAccount.dependentsTitle")}
+      dependentLabel={(kind) =>
+        codeLabel(`accounts:deleteAccount.dependentKinds.${kind}`, kind)
+      }
+      allowForce={features.forceDelete}
+      onDelete={(force) => deleteAccount(account.code, force)}
+    />
   );
 }
 
@@ -1865,10 +1831,8 @@ export function EditAccountMetadataDialog({
     }
   }, [open, account]);
 
-  const codeTrimmed = code.trim();
-  const titleTrimmed = title.trim();
-  const validation =
-    codeTrimmed.length > 0 ? validateAccountID(codeTrimmed) : null;
+  const titleTrimmed = title;
+  const validation = code.length > 0 ? validateAccountID(code) : null;
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
@@ -1880,15 +1844,11 @@ export function EditAccountMetadataDialog({
   };
 
   const submit = async () => {
-    if (!account || codeTrimmed.length === 0 || validation !== null) return;
+    if (!account || code.length === 0 || validation !== null) return;
     setBusy(true);
     setError(null);
     try {
-      const updated = await updateAccount(
-        account.code,
-        codeTrimmed,
-        titleTrimmed,
-      );
+      const updated = await updateAccount(account.code, code, titleTrimmed);
       onOpenChange(false);
       onDone(updated);
     } catch (err) {
@@ -1914,11 +1874,12 @@ export function EditAccountMetadataDialog({
               {t("editAccount.codeLabel")}
             </Label>
             <ClearableInput
+              trim={true}
               id="account-edit-code"
               value={code}
               autoFocus
               spellCheck={false}
-              onChange={(e) => setCode(e.target.value)}
+              onValueChange={(next) => setCode(next)}
               onClear={() => setCode("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -1934,10 +1895,11 @@ export function EditAccountMetadataDialog({
               {t("editAccount.titleLabel")}
             </Label>
             <ClearableInput
+              trim={true}
               id="account-edit-title"
               value={title}
               spellCheck={false}
-              onChange={(e) => setTitle(e.target.value)}
+              onValueChange={(next) => setTitle(next)}
               onClear={() => setTitle("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -1959,7 +1921,7 @@ export function EditAccountMetadataDialog({
           <Button
             size="sm"
             onClick={() => void submit()}
-            disabled={busy || codeTrimmed.length === 0 || validation !== null}
+            disabled={busy || code.length === 0 || validation !== null}
           >
             {t("editAccount.submit")}
           </Button>
@@ -2000,8 +1962,7 @@ function EditGroupMetadataDialog({
     }
   }, [open, group]);
 
-  const codeTrimmed = code.trim();
-  const titleTrimmed = title.trim();
+  const titleTrimmed = title;
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
@@ -2013,11 +1974,11 @@ function EditGroupMetadataDialog({
   };
 
   const submit = async () => {
-    if (!group || codeTrimmed.length === 0) return;
+    if (!group || code.length === 0) return;
     setBusy(true);
     setError(null);
     try {
-      const updated = await updateGroup(group.code, codeTrimmed, titleTrimmed);
+      const updated = await updateGroup(group.code, code, titleTrimmed);
       onOpenChange(false);
       onDone(updated);
     } catch (err) {
@@ -2041,11 +2002,12 @@ function EditGroupMetadataDialog({
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="group-edit-code">{t("editGroup.codeLabel")}</Label>
             <ClearableInput
+              trim={true}
               id="group-edit-code"
               value={code}
               autoFocus
               spellCheck={false}
-              onChange={(e) => setCode(e.target.value)}
+              onValueChange={(next) => setCode(next)}
               onClear={() => setCode("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -2056,10 +2018,11 @@ function EditGroupMetadataDialog({
               {t("editGroup.titleLabel")}
             </Label>
             <ClearableInput
+              trim={true}
               id="group-edit-title"
               value={title}
               spellCheck={false}
-              onChange={(e) => setTitle(e.target.value)}
+              onValueChange={(next) => setTitle(next)}
               onClear={() => setTitle("")}
               clearLabel={t("filters.clearField")}
               disabled={busy}
@@ -2081,7 +2044,7 @@ function EditGroupMetadataDialog({
           <Button
             size="sm"
             onClick={() => void submit()}
-            disabled={busy || codeTrimmed.length === 0}
+            disabled={busy || code.length === 0}
           >
             {t("editGroup.submit")}
           </Button>
@@ -2160,11 +2123,12 @@ function EditGroupNotesDialog({
           </Label>
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_2rem]">
             <Textarea
+              trim={true}
               id="group-notes-edit"
               value={notes}
               autoFocus
               rows={4}
-              onChange={(e) => setNotes(e.target.value)}
+              onValueChange={(next) => setNotes(next)}
             />
             <ClearFieldButton
               label={t("filters.clearField")}
@@ -2213,6 +2177,7 @@ export function AssignGroupDialog({
 }) {
   const { t } = useTranslation("accounts");
   const { setAccountGroup, createGroup } = useOfficerApi();
+  const canCreateGroup = useCan()("groups.create.post");
   const [group, setGroup] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -2234,7 +2199,7 @@ export function AssignGroupDialog({
 
   const submit = async () => {
     if (!account) return;
-    const trimmed = group.trim();
+    const trimmed = group;
     if (trimmed === RESERVED_GROUP_CODE) {
       setError(t("reservedGroupCode"));
       return;
@@ -2243,10 +2208,16 @@ export function AssignGroupDialog({
     setError(null);
     try {
       // Assigning to a group the engine doesn't know yet creates it on the fly,
-      // so the operator never has to pre-register a group before using it.
-      if (trimmed.length > 0 && !groupSuggestions.includes(trimmed)) {
+      // so the operator never has to pre-register a group before using it. A
+      // caller who may not create groups assigns to existing ones only: the
+      // server rejects an unknown group and the error is shown below.
+      if (
+        canCreateGroup &&
+        trimmed.length > 0 &&
+        !groupSuggestions.includes(trimmed)
+      ) {
         try {
-          await createGroup(trimmed, "", "");
+          await createGroup(trimmed, "", "", "", "reject");
         } catch (err) {
           // The group may already exist outside the loaded suggestions, which
           // the assignment below handles. Every other failure is real and must
@@ -2282,11 +2253,12 @@ export function AssignGroupDialog({
           <div className="flex items-center gap-2">
             <div className="min-w-0 flex-1">
               <Autocomplete
+                trim={true}
                 id="assign-group"
                 value={group}
                 onChange={setGroup}
                 suggestions={groupSuggestions}
-                placeholder="equity-desks"
+                placeholder={t("createGroup.codeLabel")}
                 autoFocus
                 spellCheck={false}
                 disabled={busy}
@@ -2311,7 +2283,7 @@ export function AssignGroupDialog({
           </Button>
           <Button size="sm" onClick={() => void submit()} disabled={busy}>
             <Folder className="h-3.5 w-3.5" />
-            {group.trim().length > 0
+            {group.length > 0
               ? t("assignGroup.assign")
               : t("assignGroup.clear")}
           </Button>
@@ -2340,24 +2312,30 @@ function GroupCurrencyDialog({
   const assetSuggestionResult = useAssetCodeSuggestions(currency, open);
   const hasOpenPositions = (group.positionCount ?? 0) > 0;
 
-  const submit = async () => {
+  const registration = useAssetConfirmation();
+  const submit = async (missingAsset: MissingAssetPolicy = "reject") => {
     setBusy(true);
     setError(null);
     try {
       if (group.code === DEFAULT_GROUP_CODE) {
-        await setDefaultGroupCurrency(currency.trim());
+        await setDefaultGroupCurrency(currency, missingAsset);
       } else {
-        await setGroupCurrency(group.code, currency.trim());
+        await setGroupCurrency(group.code, currency, missingAsset);
       }
       onDone();
     } catch (err) {
-      setError(errMessage(err));
+      if (
+        missingAsset !== "reject" ||
+        !registration.ask(err, currency, () => void submit("create"))
+      )
+        setError(errMessage(err));
       setBusy(false);
     }
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
+      {registration.dialog}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("editGroupCurrency.title")}</DialogTitle>
@@ -2369,21 +2347,25 @@ function GroupCurrencyDialog({
         </DialogHeader>
         <div className="flex flex-col gap-y-4">
           {hasOpenPositions && (
-            <p className="text-xs text-[var(--warning)]">
+            <p className="text-xs text-[var(--warn)]">
               {t("editGroupCurrency.blockedHint")}
             </p>
           )}
+          <p className="text-xs text-[var(--warn)]">
+            {t("editGroupCurrency.pnlResetHint")}
+          </p>
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="group-currency">
               {t("editGroupCurrency.currencyLabel")}
             </Label>
             <Autocomplete
+              trim={true}
               id="group-currency"
               value={currency}
               onChange={setCurrency}
               suggestions={assetSuggestionResult.codes}
               disabled={busy}
-              placeholder="USD"
+              placeholder={t("assets:createAsset.codeLabel")}
               spellCheck={false}
               onClear={() => setCurrency("")}
               clearLabel={t("filters.clearField")}
@@ -2484,11 +2466,12 @@ export function EditAccountNotesDialog({
           </Label>
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_2rem]">
             <Textarea
+              trim={true}
               id="account-notes"
               value={notes}
               autoFocus
               rows={4}
-              onChange={(e) => setNotes(e.target.value)}
+              onValueChange={(next) => setNotes(next)}
             />
             <ClearFieldButton
               label={t("filters.clearField")}
@@ -2556,16 +2539,22 @@ function blockedDetailsAuditGroup(
 
 export function BlockedDetailsDialog({
   target,
+  current,
   open,
   onOpenChange,
   onUnblock,
 }: {
   target: BlockedDetailsTarget | null;
+  /** The target account as it is now, when the page still reads it. */
+  current?: Account;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onUnblock: (target: BlockedDetailsTarget) => void;
 }) {
   const { t } = useTranslation("accounts");
+  const features = useReferencePageFeatures();
+  const can = useCan();
+  const canAudit = can("audit.list.get");
   const { fetchAudit } = useOfficerApi();
   const navigate = useNavigate();
   const [entries, setEntries] = useState<AuditEntry[]>([]);
@@ -2573,7 +2562,7 @@ export function BlockedDetailsDialog({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!open || target === null) {
+    if (!canAudit || !open || target === null) {
       return;
     }
 
@@ -2640,7 +2629,7 @@ export function BlockedDetailsDialog({
     return () => {
       cancelled = true;
     };
-  }, [fetchAudit, open, target]);
+  }, [canAudit, fetchAudit, open, target]);
 
   const changeOpen = (next: boolean) => {
     if (!next) {
@@ -2652,6 +2641,15 @@ export function BlockedDetailsDialog({
   };
 
   const targetAccount = target?.kind === "account" ? target.account : null;
+  // The P&L may start again while the details are open.
+  const pnlAccount = targetAccount && (current ?? targetAccount);
+  const haltText = pnlAccount ? currentPnlHaltText(t, pnlAccount) : null;
+  // A bound on unrealized P&L blocks the account without stopping its own P&L.
+  const namesMissingQuotes =
+    (pnlAccount?.pnlHaltReason === "missing_fx" ||
+      targetAccount?.blockSource === "account") &&
+    can("balances.list.get") &&
+    can("market-data.list.get");
   const auditGroup = blockedDetailsAuditGroup(target);
   const auditAccount = target === null ? "" : blockedDetailsCode(target);
   const auditPath =
@@ -2710,57 +2708,75 @@ export function BlockedDetailsDialog({
                 ? ""
                 : blockedDetailsReason(target) || t("blockDetails.noReason")}
             </p>
-          </section>
-
-          <section className="flex flex-col gap-y-2">
-            <p className="text-[0.6875rem] font-bold uppercase tracking-[0.07em] text-muted">
-              {t("blockDetails.audit")}
-            </p>
-            {busy ? (
-              <p className="text-xs text-muted-lt">
-                {t("blockDetails.auditLoading")}
-              </p>
-            ) : error !== null ? (
-              <ErrorBanner message={error} onDismiss={() => setError(null)} />
-            ) : entries.length === 0 ? (
-              <p className="text-xs text-muted-lt">
-                {t("blockDetails.noAudit")}
-              </p>
-            ) : (
-              <div className="flex flex-col gap-y-2">
-                {entries.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="rounded-card border border-border bg-surface-2 p-3 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="nums text-muted-lt">
-                        {formatDateTime(entry.at)}
-                      </span>
-                      <Badge variant="danger">
-                        {auditActionLabel(entry.action)}
-                      </Badge>
-                      {entry.source && (
-                        <Badge variant="neutral">
-                          {sourceLabel(entry.source)}
-                        </Badge>
-                      )}
-                    </div>
-                    <p className="mt-2 text-text">
-                      {auditDetailText(entry.detail) ||
-                        t("blockDetails.noAuditDetail")}
-                    </p>
-                    {(entry.actorTitle || entry.actor) && (
-                      <p className="mt-1 text-muted-lt">
-                        {t("blockDetails.actor")}{" "}
-                        {entry.actorTitle || entry.actor}
-                      </p>
-                    )}
-                  </div>
-                ))}
+            {haltText !== null && (
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-xs text-text">{haltText}</p>
+                {/* The guide is about a missing quote, not the other stops. */}
+                {pnlAccount?.pnlHaltReason === "missing_fx" && (
+                  <VideoGuideButton video="missingQuote" />
+                )}
               </div>
             )}
+            {namesMissingQuotes && pnlAccount?.effectiveCurrency && (
+              <HeldQuoteWarning
+                currency={pnlAccount.effectiveCurrency}
+                account={pnlAccount.code}
+                describe={(pairs) => t("blockDetails.missingQuotes", { pairs })}
+              />
+            )}
           </section>
+
+          {canAudit && (
+            <section className="flex flex-col gap-y-2">
+              <p className="text-[0.6875rem] font-bold uppercase tracking-[0.07em] text-muted">
+                {t("blockDetails.audit")}
+              </p>
+              {busy ? (
+                <p className="text-xs text-muted-lt">
+                  {t("blockDetails.auditLoading")}
+                </p>
+              ) : error !== null ? (
+                <ErrorBanner message={error} onDismiss={() => setError(null)} />
+              ) : entries.length === 0 ? (
+                <p className="text-xs text-muted-lt">
+                  {t("blockDetails.noAudit")}
+                </p>
+              ) : (
+                <div className="flex flex-col gap-y-2">
+                  {entries.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="rounded-card border border-border bg-surface-2 p-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="nums text-muted-lt">
+                          {formatDateTime(entry.at)}
+                        </span>
+                        <Badge variant="danger">
+                          {auditActionLabel(entry.action)}
+                        </Badge>
+                        {entry.source && (
+                          <Badge variant="neutral">
+                            {sourceLabel(entry.source)}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="mt-2 text-text">
+                        {auditDetailText(entry.detail) ||
+                          t("blockDetails.noAuditDetail")}
+                      </p>
+                      {(entry.actorTitle || entry.actor) && (
+                        <p className="mt-1 text-muted-lt">
+                          {t("blockDetails.actor")}{" "}
+                          {entry.actorTitle || entry.actor}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </div>
 
         {/* No unblock is offered for a block this account does not hold, so
@@ -2777,27 +2793,35 @@ export function BlockedDetailsDialog({
           <Button variant="outline" size="sm" onClick={() => changeOpen(false)}>
             {t("blockDetails.close")}
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              changeOpen(false);
-              navigate(auditPath);
-            }}
-          >
-            {t("blockDetails.openAudit")}
-          </Button>
-          {target !== null && unblockableTarget(target) && (
+          {features.hasPage("audit") && (
             <Button
+              variant="outline"
               size="sm"
               onClick={() => {
-                onUnblock(target);
+                changeOpen(false);
+                navigate(auditPath);
               }}
             >
-              <CircleCheck className="h-3.5 w-3.5" />
-              {t("blockDetails.unblock")}
+              {t("blockDetails.openAudit")}
             </Button>
           )}
+          {target !== null &&
+            unblockableTarget(target) &&
+            can(
+              target.kind === "account"
+                ? "accounts.unblock.post"
+                : "groups.unblock.post",
+            ) && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  onUnblock(target);
+                }}
+              >
+                <CircleCheck className="h-3.5 w-3.5" />
+                {t("blockDetails.unblock")}
+              </Button>
+            )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -2878,6 +2902,7 @@ function CurrencyCell({
   originTitle,
   editTitle,
   noneLabel,
+  editRoute,
   onEdit,
 }: {
   currency: string;
@@ -2886,8 +2911,11 @@ function CurrencyCell({
   originTitle?: string;
   editTitle: string;
   noneLabel?: string;
-  onEdit: () => void;
+  /** The route the edit calls; the button shows only when it is allowed. */
+  editRoute: RouteId;
+  onEdit?: () => void;
 }) {
+  const can = useCan();
   return (
     <div className="flex min-w-0 items-center gap-1" title={title}>
       <span
@@ -2904,12 +2932,14 @@ function CurrencyCell({
           <AccountCurrencyOriginIcon origin={origin} />
         </span>
       )}
-      <EditButton
-        size={28}
-        style={{ marginLeft: "auto" }}
-        onClick={onEdit}
-        title={editTitle}
-      />
+      {onEdit && can(editRoute) && (
+        <EditButton
+          size={28}
+          style={{ marginLeft: "auto" }}
+          onClick={onEdit}
+          title={editTitle}
+        />
+      )}
     </div>
   );
 }
@@ -2962,6 +2992,8 @@ function GroupsPanel({
   onVenueAccess: (group: Group) => void;
   onDelete: (group: Group) => void;
 }) {
+  const features = useReferencePageFeatures();
+  const can = useCan();
   const { t } = useTranslation("accounts");
   const { t: tc } = useTranslation("common");
   return (
@@ -3068,10 +3100,8 @@ function GroupsPanel({
           return (
             <TableRow
               key={code === DEFAULT_GROUP_CODE ? "__default__" : code}
-              className={cn(
-                isBlocked && "bg-accent-dim",
-                isSelected && "ring-1 ring-inset ring-ring",
-              )}
+              tone={isBlocked ? "danger" : undefined}
+              className={isSelected ? "ring-1 ring-inset ring-ring" : undefined}
             >
               <TableCell className="w-[14rem] font-medium">
                 {row.kind === "default" ? (
@@ -3093,7 +3123,7 @@ function GroupsPanel({
                           copiedTitle={tc("rowActions.copiedId")}
                           gap={4}
                         >
-                          <span className="text-[0.6875rem] text-accent">
+                          <span className="text-[0.6875rem] text-muted-lt">
                             {row.group.code}
                           </span>
                         </IdCell>
@@ -3110,11 +3140,13 @@ function GroupsPanel({
                       )}
                     </span>
                     <span className="ml-auto flex shrink-0 items-center">
-                      <EditButton
-                        size={28}
-                        onClick={() => onEdit(row.group)}
-                        title={t("groups.actions.editTitle")}
-                      />
+                      {can("groups.update.put") && (
+                        <EditButton
+                          size={28}
+                          onClick={() => onEdit(row.group)}
+                          title={t("groups.actions.editTitle")}
+                        />
+                      )}
                     </span>
                   </div>
                 )}
@@ -3133,6 +3165,11 @@ function GroupsPanel({
                   currency={row.group.currency ?? ""}
                   title={t("groups.currencyCell.title")}
                   editTitle={t("groups.actions.editCurrencyTitle")}
+                  editRoute={
+                    row.kind === "default"
+                      ? "groups.default.currency.put"
+                      : "groups.currency.put"
+                  }
                   onEdit={() => onEditCurrency(row.group)}
                 />
               </TableCell>
@@ -3173,23 +3210,29 @@ function GroupsPanel({
                           onClick={() => onShowBlockDetails(row.group)}
                         />
                       )}
-                      <ActionButton
-                        icon={row.group.blocked ? "check" : "block"}
-                        size={28}
-                        title={
-                          row.group.blocked
-                            ? t("groups.actions.unblock")
-                            : t("groups.actions.block")
-                        }
-                        onClick={() => {
-                          if (row.group.blocked) {
-                            onUnblock(row.group);
-                          } else {
-                            onBlock(row.group);
+                      {can(
+                        row.group.blocked
+                          ? "groups.unblock.post"
+                          : "groups.block.post",
+                      ) && (
+                        <ActionButton
+                          icon={row.group.blocked ? "check" : "block"}
+                          size={28}
+                          title={
+                            row.group.blocked
+                              ? t("groups.actions.unblock")
+                              : t("groups.actions.block")
                           }
-                        }}
-                        danger={!row.group.blocked}
-                      />
+                          onClick={() => {
+                            if (row.group.blocked) {
+                              onUnblock(row.group);
+                            } else {
+                              onBlock(row.group);
+                            }
+                          }}
+                          danger={!row.group.blocked}
+                        />
+                      )}
                     </div>
                   )}
                 </div>
@@ -3204,12 +3247,14 @@ function GroupsPanel({
                 {row.kind === "real" ? (
                   <div className="flex min-w-0 items-start gap-1">
                     <NotesText text={row.group.notes || "-"} />
-                    <EditButton
-                      size={28}
-                      style={{ marginLeft: "auto" }}
-                      onClick={() => onEditNotes(row.group)}
-                      title={t("groups.actions.editNotesTitle")}
-                    />
+                    {can("groups.notes.put") && (
+                      <EditButton
+                        size={28}
+                        style={{ marginLeft: "auto" }}
+                        onClick={() => onEditNotes(row.group)}
+                        title={t("groups.actions.editNotesTitle")}
+                      />
+                    )}
                   </div>
                 ) : (
                   <span className="italic">{t("groups.defaultGroupNote")}</span>
@@ -3219,51 +3264,65 @@ function GroupsPanel({
               <TableCell className="w-[10.75rem] text-right">
                 {row.kind === "default" ? (
                   <RowActions>
-                    <FilterByButton
-                      title={tc("rowActions.filterByTitle", {
-                        field: t("groups.defaultGroup"),
-                      })}
-                      href={absoluteAppUrl("/accounts?group=")}
-                      onClick={() => onSelect(DEFAULT_GROUP_CODE)}
-                    />
-                    <ShareLinkButton
-                      href={absoluteAppUrl("/accounts?group=")}
-                      title={tc("rowActions.shareTitle", {
-                        entity: t("groups.defaultGroup"),
-                      })}
-                      copiedTitle={tc("rowActions.copiedLink")}
-                    />
+                    {can("accounts.list.get") && (
+                      <FilterByButton
+                        title={tc("rowActions.filterByTitle", {
+                          field: t("groups.defaultGroup"),
+                        })}
+                        href={absoluteAppUrl("/accounts?group=")}
+                        onClick={() => onSelect(DEFAULT_GROUP_CODE)}
+                      />
+                    )}
+                    {can("accounts.list.get") && (
+                      <ShareLinkButton
+                        href={absoluteAppUrl("/accounts?group=")}
+                        title={tc("rowActions.shareTitle", {
+                          entity: t("groups.defaultGroup"),
+                        })}
+                        copiedTitle={tc("rowActions.copiedLink")}
+                      />
+                    )}
                   </RowActions>
                 ) : (
                   <RowActions>
-                    <FilterByButton
-                      title={tc("rowActions.filterByTitle", {
-                        field: row.group.code,
-                      })}
-                      href={absoluteAppUrl(
-                        `/accounts?group=${encodeURIComponent(row.group.code)}`,
+                    {can("accounts.list.get") && (
+                      <FilterByButton
+                        title={tc("rowActions.filterByTitle", {
+                          field: row.group.code,
+                        })}
+                        href={absoluteAppUrl(
+                          `/accounts?group=${encodeURIComponent(row.group.code)}`,
+                        )}
+                        onClick={() => onSelect(code)}
+                      />
+                    )}
+                    {can("accounts.list.get") && (
+                      <ShareLinkButton
+                        href={absoluteAppUrl(
+                          `/accounts?group=${encodeURIComponent(row.group.code)}`,
+                        )}
+                        title={tc("rowActions.shareTitle", {
+                          entity: row.group.code,
+                        })}
+                        copiedTitle={tc("rowActions.copiedLink")}
+                      />
+                    )}
+                    {features.trading &&
+                      can("trading.list.get") &&
+                      canOfferVenueAccess("group", can) && (
+                        <VenueAccessButton
+                          title={t("venueAccessTitle")}
+                          onClick={() => onVenueAccess(row.group)}
+                        />
                       )}
-                      onClick={() => onSelect(code)}
-                    />
-                    <ShareLinkButton
-                      href={absoluteAppUrl(
-                        `/accounts?group=${encodeURIComponent(row.group.code)}`,
-                      )}
-                      title={tc("rowActions.shareTitle", {
-                        entity: row.group.code,
-                      })}
-                      copiedTitle={tc("rowActions.copiedLink")}
-                    />
-                    <VenueAccessButton
-                      title={t("venueAccessTitle")}
-                      onClick={() => onVenueAccess(row.group)}
-                    />
-                    <DeleteButton
-                      title={tc("rowActions.deleteTitle", {
-                        entity: row.group.code,
-                      })}
-                      onClick={() => onDelete(row.group)}
-                    />
+                    {can("groups.delete") && (
+                      <DeleteButton
+                        title={tc("rowActions.deleteTitle", {
+                          entity: row.group.code,
+                        })}
+                        onClick={() => onDelete(row.group)}
+                      />
+                    )}
                   </RowActions>
                 )}
               </TableCell>
@@ -3330,7 +3389,11 @@ export function AccountsTable({
   onDelete: (account: Account) => void;
 }) {
   const { t } = useTranslation("accounts");
+  const features = useReferencePageFeatures();
+  const can = useCan();
+  const showTrading = features.trading && can("trading.list.get");
   const { t: tc } = useTranslation("common");
+  const { decimals } = useDisplayPreferences();
   const managementUnavailable = !accountScope().showsAccounts;
   const managementTitle = (title: string) =>
     managementUnavailable
@@ -3378,7 +3441,7 @@ export function AccountsTable({
         <col className="w-[7rem]" />
         <col className="w-[6rem]" />
         <col className="w-[5rem]" />
-        <col className={VENUE_ACCESS_COLUMN_CLASS} />
+        {showTrading && <col className={VENUE_ACCESS_COLUMN_CLASS} />}
         <col className={STATUS_COLUMN_CLASS} />
         <col />
         <col className="w-[10.75rem]" />
@@ -3421,7 +3484,7 @@ export function AccountsTable({
               t("accounts.columnDescriptions.positions"),
             )}
           </TableHead>
-          {
+          {showTrading && (
             <TableHead className={VENUE_ACCESS_COLUMN_CLASS}>
               {header(
                 "venueAccess",
@@ -3429,7 +3492,7 @@ export function AccountsTable({
                 t("accounts.columnDescriptions.venueAccess"),
               )}
             </TableHead>
-          }
+          )}
           <TableHead className={STATUS_COLUMN_CLASS}>
             {header(
               "status",
@@ -3455,10 +3518,11 @@ export function AccountsTable({
       <TableBody>
         {accounts.map((account) => {
           const title = account.title;
+          const active = account.status === "active";
           return (
             <TableRow
               key={account.code}
-              className={cn(account.blocked && "bg-accent-dim")}
+              tone={account.blocked ? "danger" : undefined}
             >
               <TableCell className="w-[13rem] font-medium">
                 <div className="flex items-start gap-1">
@@ -3473,7 +3537,7 @@ export function AccountsTable({
                         copiedTitle={tc("rowActions.copiedId")}
                         gap={4}
                       >
-                        <span className="text-[0.6875rem] text-accent">
+                        <span className="text-[0.6875rem] text-muted-lt">
                           {account.code}
                         </span>
                       </IdCell>
@@ -3490,12 +3554,14 @@ export function AccountsTable({
                     )}
                   </span>
                   <span className="ml-auto flex shrink-0 items-center">
-                    <EditButton
-                      size={28}
-                      onClick={() => onEditAccount(account)}
-                      disabled={managementUnavailable}
-                      title={managementTitle(t("accounts.actions.editTitle"))}
-                    />
+                    {active && can("accounts.update.put") && (
+                      <EditButton
+                        size={28}
+                        onClick={() => onEditAccount(account)}
+                        disabled={managementUnavailable}
+                        title={managementTitle(t("accounts.actions.editTitle"))}
+                      />
+                    )}
                   </span>
                 </div>
               </TableCell>
@@ -3533,12 +3599,16 @@ export function AccountsTable({
                           onClick={() => onFilterGroup(account.group)}
                         />
                       )}
-                    <EditButton
-                      size={28}
-                      onClick={() => onAssignGroup(account)}
-                      disabled={managementUnavailable}
-                      title={managementTitle(t("accounts.groupCell.editTitle"))}
-                    />
+                    {active && can("accounts.group.put") && (
+                      <EditButton
+                        size={28}
+                        onClick={() => onAssignGroup(account)}
+                        disabled={managementUnavailable}
+                        title={managementTitle(
+                          t("accounts.groupCell.editTitle"),
+                        )}
+                      />
+                    )}
                   </span>
                 </div>
               </TableCell>
@@ -3550,8 +3620,9 @@ export function AccountsTable({
                   origin={account.currencyOrigin}
                   originTitle={currencyOriginTitle(account)}
                   editTitle={t("accounts.actions.editCurrencyTitle")}
+                  editRoute="accounts.currency.put"
                   noneLabel={t("accounts.currencyCell.none")}
-                  onEdit={() => onEditCurrency(account)}
+                  onEdit={active ? () => onEditCurrency(account) : undefined}
                 />
               </TableCell>
 
@@ -3563,7 +3634,10 @@ export function AccountsTable({
               >
                 <AccountRealizedPnl
                   account={account}
-                  onReset={onResetPnl ? () => onResetPnl(account) : undefined}
+                  decimals={decimals}
+                  onReset={
+                    active && onResetPnl ? () => onResetPnl(account) : undefined
+                  }
                 />
               </TableCell>
 
@@ -3571,18 +3645,20 @@ export function AccountsTable({
                 <div className="flex items-center gap-1">
                   <span className="nums">{account.positionCount ?? 0}</span>
                   <span className="ml-auto flex shrink-0">
-                    <PositionsButton
-                      title={t("accounts.links.positions")}
-                      href={absoluteAppUrl(
-                        `/positions?account=${encodeURIComponent(account.code)}`,
-                      )}
-                      onClick={() => onOpenPositions(account)}
-                    />
+                    {features.hasPage("positions") && (
+                      <PositionsButton
+                        title={t("accounts.links.positions")}
+                        href={absoluteAppUrl(
+                          `/positions?account=${encodeURIComponent(account.code)}`,
+                        )}
+                        onClick={() => onOpenPositions(account)}
+                      />
+                    )}
                   </span>
                 </div>
               </TableCell>
 
-              {
+              {showTrading && (
                 <TableCell className={VENUE_ACCESS_COLUMN_CLASS}>
                   <AccountVenueAccess
                     account={account.code}
@@ -3593,16 +3669,17 @@ export function AccountsTable({
                     onOpen={() => onVenueAccess(account)}
                   />
                 </TableCell>
-              }
+              )}
 
               <TableCell
                 className={STATUS_COLUMN_CLASS}
                 title={account.blockReason || undefined}
               >
                 <div className="flex items-center gap-1">
-                  {/* The badge reports the effective state - what the engine
-                        does with the account's orders right now. */}
-                  <AccountStatusBadge blocked={account.blocked} />
+                  <AccountStatusBadge
+                    status={account.status}
+                    blocked={account.blocked}
+                  />
                   <div className="accounts-status-action-area">
                     {account.blocked && (
                       <ActionButton
@@ -3615,22 +3692,27 @@ export function AccountsTable({
                     {/* The tiers are independent, so the action follows
                           the account's own block: an account held down only
                           by its group still needs a Block of its own. */}
-                    {account.accountBlocked ? (
-                      <ActionButton
-                        icon="check"
-                        size={28}
-                        onClick={() => onUnblock(account)}
-                        title={t("accounts.actions.unblock")}
-                      />
-                    ) : (
-                      <ActionButton
-                        icon="block"
-                        size={28}
-                        onClick={() => onBlock(account)}
-                        title={t("accounts.actions.block")}
-                        danger
-                      />
-                    )}
+                    {can(
+                      account.accountBlocked
+                        ? "accounts.unblock.post"
+                        : "accounts.block.post",
+                    ) &&
+                      (account.accountBlocked ? (
+                        <ActionButton
+                          icon="check"
+                          size={28}
+                          onClick={() => onUnblock(account)}
+                          title={t("accounts.actions.unblock")}
+                        />
+                      ) : (
+                        <ActionButton
+                          icon="block"
+                          size={28}
+                          onClick={() => onBlock(account)}
+                          title={t("accounts.actions.block")}
+                          danger
+                        />
+                      ))}
                   </div>
                 </div>
               </TableCell>
@@ -3641,47 +3723,57 @@ export function AccountsTable({
               >
                 <div className="flex min-w-0 items-start gap-1">
                   <NotesText text={account.notes || "-"} />
-                  <EditButton
-                    size={28}
-                    style={{ marginLeft: "auto" }}
-                    onClick={() => onEditNotes(account)}
-                    title={t("accounts.actions.editNotesTitle")}
-                  />
+                  {can("accounts.notes.put") && (
+                    <EditButton
+                      size={28}
+                      style={{ marginLeft: "auto" }}
+                      onClick={() => onEditNotes(account)}
+                      title={t("accounts.actions.editNotesTitle")}
+                    />
+                  )}
                 </div>
               </TableCell>
 
               <TableCell className="w-[10.75rem] text-right">
                 <RowActions>
-                  <TradingButton
-                    title={t("accounts.links.trading")}
-                    href={absoluteAppUrl(
-                      `/trading?account=${encodeURIComponent(account.code)}`,
-                    )}
-                    onClick={() => onOpenTrading(account)}
-                  />
-                  <PoliciesButton
-                    title={t("accounts.links.policies")}
-                    href={absoluteAppUrl(
-                      `/policies?account=${encodeURIComponent(account.code)}`,
-                    )}
-                    onClick={() => onOpenPolicies(account)}
-                  />
-                  <HistoryButton
-                    title={t("accounts.links.audit")}
-                    href={absoluteAppUrl(
-                      `/audit?account=${encodeURIComponent(account.code)}`,
-                    )}
-                    onClick={() => onOpenHistory(account)}
-                  />
-                  <DeleteButton
-                    disabled={managementUnavailable}
-                    title={managementTitle(
-                      tc("rowActions.deleteTitle", {
-                        entity: account.code,
-                      }),
-                    )}
-                    onClick={() => onDelete(account)}
-                  />
+                  {features.hasPage("orders") && (
+                    <TradingButton
+                      title={t("accounts.links.trading")}
+                      href={absoluteAppUrl(
+                        `/trading?account=${encodeURIComponent(account.code)}`,
+                      )}
+                      onClick={() => onOpenTrading(account)}
+                    />
+                  )}
+                  {features.hasPage("policies") && (
+                    <PoliciesButton
+                      title={t("accounts.links.policies")}
+                      href={absoluteAppUrl(
+                        `/policies?account=${encodeURIComponent(account.code)}`,
+                      )}
+                      onClick={() => onOpenPolicies(account)}
+                    />
+                  )}
+                  {features.hasPage("audit") && (
+                    <HistoryButton
+                      title={t("accounts.links.audit")}
+                      href={absoluteAppUrl(
+                        `/audit?account=${encodeURIComponent(account.code)}`,
+                      )}
+                      onClick={() => onOpenHistory(account)}
+                    />
+                  )}
+                  {can("accounts.delete") && (
+                    <DeleteButton
+                      disabled={managementUnavailable}
+                      title={managementTitle(
+                        tc("rowActions.deleteTitle", {
+                          entity: account.code,
+                        }),
+                      )}
+                      onClick={() => onDelete(account)}
+                    />
+                  )}
                 </RowActions>
               </TableCell>
             </TableRow>
@@ -3697,9 +3789,22 @@ export function AccountsTable({
 // ---------------------------------------------------------------------------
 
 export function Accounts() {
+  const [params] = useSearchParams();
+  return <AccountsPage key={params.toString()} />;
+}
+
+function AccountsPage() {
+  const features = useReferencePageFeatures();
+  const can = useCan();
+  const tabAllowed = {
+    accounts: can("accounts.list.get"),
+    groups: can("groups.list.get"),
+    settings: features.settings && hasAccountSettings(can),
+  };
+  const allowedTabs = ACCOUNTS_TABS.filter((tabId) => tabAllowed[tabId]);
   const { t } = useTranslation("accounts");
   const { fetchAccounts, fetchGroups } = useOfficerApi();
-  const resetSupported = accountScope().accountPnlReset;
+  const resetSupported = features.resetPnl && accountScope().accountPnlReset;
   const [resetTarget, setResetTarget] = useState<Account | null>(null);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -3707,7 +3812,7 @@ export function Accounts() {
   // One trading snapshot for the venue column and filter field, the delete
   // warnings and the access dialog. Both venue controls show only once a
   // trading connection exists.
-  const trading = useTrading();
+  const trading = useTrading(features.trading && can("trading.list.get"));
   const { labels: venueLabels, connections: venueConnections } =
     useVenueConnectionLabels(
       trading.load.state === "ready" ? trading.load.data : null,
@@ -3715,39 +3820,75 @@ export function Accounts() {
   const showVenueAccess = venueLabels !== undefined;
   // A shared deep link seeds the initial filter set for the active tab (defaults
   // to accounts); the operator owns it thereafter.
-  const initialTab: AccountsTab =
-    searchParams.get("tab") === "groups" ? "groups" : "accounts";
+  // With no allowed tab there is none: no list is shown or requested.
+  const link = useLinkFilters(searchParams, (reader) => {
+    const requested = reader.one("tab", ACCOUNTS_TABS, null);
+    const tab =
+      requested !== null && requested !== "settings" && tabAllowed[requested]
+        ? requested
+        : (allowedTabs[0] ?? null);
+    return {
+      tab,
+      status: reader.one("status", ["active", "blocked", "all"], "all"),
+      codeMatch: reader.one("codeMatch", TEXT_MATCH_MODES, "contains"),
+      sort: reader.sort(tab === "groups" ? GROUP_SORT_KEYS : ACCOUNT_SORT_KEYS),
+      advanced: advancedFromParams(searchParams, reader),
+    };
+  });
+  function fixAdvanced(
+    current: AdvancedListFilters,
+    next: AdvancedListFilters,
+  ) {
+    if (current.positionMode !== next.positionMode)
+      link.fix(advancedParams.position);
+    if (current.accountMode !== next.accountMode)
+      link.fix(advancedParams.account);
+    if (
+      current.notesMatch !== next.notesMatch ||
+      (current.notes && !next.notes)
+    )
+      link.fix(advancedParams.notes);
+    if (
+      current.blockReasonMatch !== next.blockReasonMatch ||
+      (current.blockReason && !next.blockReason)
+    )
+      link.fix(advancedParams.blockReason);
+  }
+  const initialTab = link.tab;
   const seedAccounts = initialTab === "accounts";
   const seedGroups = initialTab === "groups";
   // The legacy `?group=<code>` link seeds the exact-group filter on the accounts
   // tab, matching the "filter by group" action.
   const [selectedGroupCode, setSelectedGroupCode] = useState<string | null>(
-    () => (seedAccounts ? searchParams.get("group") : null),
+    () => (seedAccounts ? textParam(searchParams.get("group")) : null),
   );
   const [accountCode, setAccountCode] = useState(
     seedAccounts
-      ? globalAccountFilter.account || searchParams.get("code") || ""
+      ? globalAccountFilter.account || textParam(searchParams.get("code")) || ""
       : "",
   );
   const [accountCodeMatch, setAccountCodeMatch] = useState<TextMatchMode>(() =>
-    seedAccounts ? textMatchFromParams(searchParams) : "contains",
+    seedAccounts ? link.codeMatch : "contains",
   );
   const [accountStatus, setAccountStatus] = useState<StatusListFilter>(() =>
-    seedAccounts ? statusFromParams(searchParams) : "all",
+    seedAccounts ? link.status : "all",
   );
   const [accountSort, setAccountSort] = useState<{
     sort?: string;
     order?: SortOrder;
-  }>(() =>
-    seedAccounts ? sortFromParams(searchParams, ACCOUNT_SORT_KEYS) : {},
-  );
-  const initialAccountAdvanced = useMemo(
-    () =>
-      seedAccounts
-        ? advancedFromParams(searchParams)
-        : DEFAULT_ADVANCED_FILTERS,
-    [seedAccounts, searchParams],
-  );
+  }>(() => (seedAccounts ? link.sort : {}));
+  const initialAdvanced: AdvancedListFilters = {
+    ...link.advanced,
+    notesMatch: link.invalid("notesMatch")
+      ? undefined
+      : link.advanced.notesMatch,
+    blockReasonMatch: link.invalid("blockReasonMatch")
+      ? undefined
+      : link.advanced.blockReasonMatch,
+  };
+  const initialAccountAdvanced = seedAccounts
+    ? initialAdvanced
+    : DEFAULT_ADVANCED_FILTERS;
   const [accountAdvancedDraft, setAccountAdvancedDraft] =
     useState<AdvancedListFilters>(initialAccountAdvanced);
   const [accountAdvanced, setAccountAdvanced] = useState<AdvancedListFilters>(
@@ -3757,40 +3898,29 @@ export function Accounts() {
   const [accountGroupSearch, setAccountGroupSearch] = useState("");
   const accountGroupSearchRef = useRef(accountGroupSearch);
   const [groupCode, setGroupCode] = useState(
-    seedGroups ? (searchParams.get("code") ?? "") : "",
+    seedGroups ? (textParam(searchParams.get("code")) ?? "") : "",
   );
   const [groupCodeMatch, setGroupCodeMatch] = useState<TextMatchMode>(() =>
-    seedGroups ? textMatchFromParams(searchParams) : "contains",
+    seedGroups ? link.codeMatch : "contains",
   );
   const [groupStatus, setGroupStatus] = useState<StatusListFilter>(() =>
-    seedGroups ? statusFromParams(searchParams) : "all",
+    seedGroups ? link.status : "all",
   );
   const [groupSort, setGroupSort] = useState<{
     sort?: string;
     order?: SortOrder;
-  }>(() => (seedGroups ? sortFromParams(searchParams, GROUP_SORT_KEYS) : {}));
-  const initialGroupAdvanced = useMemo(
-    () =>
-      seedGroups ? advancedFromParams(searchParams) : DEFAULT_ADVANCED_FILTERS,
-    [seedGroups, searchParams],
-  );
+  }>(() => (seedGroups ? link.sort : {}));
+  const initialGroupAdvanced = seedGroups
+    ? initialAdvanced
+    : DEFAULT_ADVANCED_FILTERS;
   const [groupAdvancedDraft, setGroupAdvancedDraft] =
     useState<AdvancedListFilters>(initialGroupAdvanced);
   const [groupAdvanced, setGroupAdvanced] =
     useState<AdvancedListFilters>(initialGroupAdvanced);
   const [groupAdvancedOpen, setGroupAdvancedOpen] = useState(false);
-  const debouncedAccountCode = useDebouncedValue(
-    accountCode,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedAccountGroupSearch = useDebouncedValue(
-    accountGroupSearch,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
-  const debouncedGroupCode = useDebouncedValue(
-    groupCode,
-    DEFAULT_SEARCH_DEBOUNCE_MS,
-  );
+  const debouncedAccountCode = useDebouncedFilter(accountCode);
+  const debouncedAccountGroupSearch = useDebouncedFilter(accountGroupSearch);
+  const debouncedGroupCode = useDebouncedFilter(groupCode);
   const [accountCodeSuggestions, setAccountCodeSuggestions] = useState<
     string[]
   >([]);
@@ -3801,15 +3931,15 @@ export function Accounts() {
     [],
   );
   const visibleAccountCodeSuggestions =
-    debouncedAccountCode.trim() === "" ? [] : accountCodeSuggestions;
+    debouncedAccountCode === "" ? [] : accountCodeSuggestions;
   const visibleAccountGroupSuggestions =
-    debouncedAccountGroupSearch.trim() === "" ? [] : accountGroupSuggestions;
+    debouncedAccountGroupSearch === "" ? [] : accountGroupSuggestions;
   const visibleGroupCodeSuggestions =
-    debouncedGroupCode.trim() === "" ? [] : groupCodeSuggestions;
+    debouncedGroupCode === "" ? [] : groupCodeSuggestions;
 
   useEffect(() => {
-    const query = debouncedAccountCode.trim();
-    if (query === "") {
+    const query = debouncedAccountCode;
+    if (!tabAllowed.accounts || query === "") {
       return;
     }
     const controller = new AbortController();
@@ -3832,11 +3962,11 @@ export function Accounts() {
         }
       });
     return () => controller.abort();
-  }, [debouncedAccountCode, fetchAccounts]);
+  }, [tabAllowed.accounts, debouncedAccountCode, fetchAccounts]);
 
   useEffect(() => {
-    const query = debouncedAccountGroupSearch.trim();
-    if (query === "") {
+    const query = debouncedAccountGroupSearch;
+    if (!tabAllowed.groups || query === "") {
       return;
     }
     const controller = new AbortController();
@@ -3854,7 +3984,7 @@ export function Accounts() {
           .map((group) => group.code)
           .filter((code) => code !== DEFAULT_GROUP_CODE);
         setAccountGroupSuggestions(suggestions);
-        const exact = accountGroupSearchRef.current.trim();
+        const exact = accountGroupSearchRef.current;
         if (exact !== "" && suggestions.includes(exact)) {
           setSelectedGroupCode(exact);
         }
@@ -3866,11 +3996,11 @@ export function Accounts() {
         }
       });
     return () => controller.abort();
-  }, [debouncedAccountGroupSearch, fetchGroups]);
+  }, [tabAllowed.groups, debouncedAccountGroupSearch, fetchGroups]);
 
   useEffect(() => {
-    const query = debouncedGroupCode.trim();
-    if (query === "") {
+    const query = debouncedGroupCode;
+    if (!tabAllowed.groups || query === "") {
       return;
     }
     const controller = new AbortController();
@@ -3897,19 +4027,20 @@ export function Accounts() {
         }
       });
     return () => controller.abort();
-  }, [debouncedGroupCode, fetchGroups]);
+  }, [tabAllowed.groups, debouncedGroupCode, fetchGroups]);
 
   const accountFilters = useMemo<AccountListFilters>(() => {
-    const blockReason = trimmedOrUndefined(accountAdvanced.blockReason);
+    const blockReason = accountAdvanced.blockReason || undefined;
     const filters: AccountListFilters = {
-      code: trimmedOrUndefined(debouncedAccountCode),
+      code: debouncedAccountCode || undefined,
       codeMatch: accountCodeMatch,
       status: accountStatus,
       ...positionCountQuery(accountAdvanced),
     };
     if (blockReason !== undefined) {
       filters.blockReason = blockReason;
-      filters.blockReasonMatch = accountAdvanced.blockReasonMatch;
+      if (accountAdvanced.blockReasonMatch)
+        filters.blockReasonMatch = accountAdvanced.blockReasonMatch;
     }
     if (selectedGroupCode !== null) {
       filters.group = selectedGroupCode;
@@ -3926,10 +4057,10 @@ export function Accounts() {
     selectedGroupCode,
   ]);
   const groupFilters = useMemo<GroupListFilters>(() => {
-    const notes = trimmedOrUndefined(groupAdvanced.notes);
-    const blockReason = trimmedOrUndefined(groupAdvanced.blockReason);
+    const notes = groupAdvanced.notes || undefined;
+    const blockReason = groupAdvanced.blockReason || undefined;
     const filters: GroupListFilters = {
-      code: trimmedOrUndefined(debouncedGroupCode),
+      code: debouncedGroupCode || undefined,
       codeMatch: groupCodeMatch,
       status: groupStatus,
       ...positionCountQuery(groupAdvanced),
@@ -3937,11 +4068,13 @@ export function Accounts() {
     };
     if (notes !== undefined) {
       filters.notes = notes;
-      filters.notesMatch = groupAdvanced.notesMatch;
+      if (groupAdvanced.notesMatch)
+        filters.notesMatch = groupAdvanced.notesMatch;
     }
     if (blockReason !== undefined) {
       filters.blockReason = blockReason;
-      filters.blockReasonMatch = groupAdvanced.blockReasonMatch;
+      if (groupAdvanced.blockReasonMatch)
+        filters.blockReasonMatch = groupAdvanced.blockReasonMatch;
     }
     if (groupAdvanced.venue !== "") {
       filters.venue = groupAdvanced.venue;
@@ -3973,31 +4106,15 @@ export function Accounts() {
   const [groupSize, setGroupSize] = usePersistentPageSize(
     "pit-officer-groups-page-size",
   );
-  const accountGlobalLocked =
-    globalAccountFilter.account !== "" &&
-    accountCode.trim() === globalAccountFilter.account;
-  const accountGlobalToggle = {
-    active:
-      accountCode.trim() !== "" &&
-      accountCode.trim() === globalAccountFilter.account,
-    disabled: accountCode.trim() === "",
-    activeLabel: t("common:filters.globalAccount.active"),
-    inactiveLabel: t("common:filters.globalAccount.inactive"),
-    disabledLabel: t("common:filters.globalAccount.disabled"),
-    onToggle: () => {
-      const nextAccount = accountCode.trim();
-      if (nextAccount === "") {
-        return;
-      }
-      if (globalAccountFilter.account === nextAccount) {
-        globalAccountFilter.clear();
-        return;
-      }
-      globalAccountFilter.setAccount(nextAccount);
-      setAccountCode(nextAccount);
+  const accountGlobalToggle = useGlobalAccountToggle(
+    accountCode,
+    visibleAccountCodeSuggestions,
+    (account) => {
+      setAccountCode(account);
       setAccountPage(0);
     },
-  };
+  );
+  const accountGlobalLocked = accountGlobalToggle.active;
 
   useEffect(() => {
     const nextAccount = globalAccountFilter.account;
@@ -4052,10 +4169,17 @@ export function Accounts() {
       showVenueAccess,
     ],
   );
-  const { load: accountsLoad, reload: reloadAccounts } =
-    useAccountsPage(accountListFilters);
-  const { load: groupsLoad, reload: reloadGroups } =
-    useGroupsPage(groupListFilters);
+  const accountsEnabled =
+    tabAllowed.accounts && !(seedAccounts && link.problem);
+  const groupsEnabled = tabAllowed.groups && !(seedGroups && link.problem);
+  const { load: accountsLoad, reload: reloadAccounts } = useAccountsPage(
+    accountListFilters,
+    accountsEnabled,
+  );
+  const { load: groupsLoad, reload: reloadGroups } = useGroupsPage(
+    groupListFilters,
+    groupsEnabled,
+  );
   const accountFilterKey = useMemo(
     () => JSON.stringify(accountListFilters),
     [accountListFilters],
@@ -4078,9 +4202,8 @@ export function Accounts() {
   // tab's link is the one surfaced in the filter bar.
   const accountShareHref = useMemo(() => {
     const query = new URLSearchParams();
-    const codeValue = trimmedOrUndefined(accountCode);
-    if (codeValue !== undefined) {
-      query.set("code", codeValue);
+    if (accountCode !== "") {
+      query.set("code", accountCode);
       if (accountCodeMatch !== "contains") {
         query.set("codeMatch", accountCodeMatch);
       }
@@ -4110,6 +4233,7 @@ export function Accounts() {
     showVenueAccess,
   ]);
   const clearGroupFilters = () => {
+    if (seedGroups) link.reset();
     setGroupCode("");
     setGroupCodeMatch("contains");
     setGroupStatus("all");
@@ -4118,6 +4242,7 @@ export function Accounts() {
     setGroupPage(0);
   };
   const clearAccountFilters = () => {
+    if (seedAccounts) link.reset();
     if (!accountGlobalLocked) {
       setAccountCode("");
       setAccountCodeMatch("contains");
@@ -4133,9 +4258,8 @@ export function Accounts() {
   const groupShareHref = useMemo(() => {
     const query = new URLSearchParams();
     query.set("tab", "groups");
-    const codeValue = trimmedOrUndefined(groupCode);
-    if (codeValue !== undefined) {
-      query.set("code", codeValue);
+    if (groupCode !== "") {
+      query.set("code", groupCode);
       if (groupCodeMatch !== "contains") {
         query.set("codeMatch", groupCodeMatch);
       }
@@ -4189,7 +4313,9 @@ export function Accounts() {
     [];
 
   // Which group row is highlighted; null = show all accounts.
-  const [tab, setTab] = useState<AccountsTab>(initialTab);
+  const [selectedTab, setTab] = useState<AccountsTab | null>(initialTab);
+  const tab =
+    selectedTab !== null && tabAllowed[selectedTab] ? selectedTab : initialTab;
 
   // Account dialog targets.
   const [editAccountTarget, setEditAccountTarget] = useState<Account | null>(
@@ -4318,16 +4444,18 @@ export function Accounts() {
   const accountCsvFilters =
     selectedGroupCode === null ? undefined : { groupCode: selectedGroupCode };
   const isLoading =
-    accountsLoad.state === "loading" || groupsLoad.state === "loading";
+    (accountsEnabled && accountsLoad.state === "loading") ||
+    (groupsEnabled && groupsLoad.state === "loading");
   const accountLoadError =
     accountsLoad.state === "error" ? accountsLoad.error : null;
   const groupLoadError = groupsLoad.state === "error" ? groupsLoad.error : null;
 
   return (
     <Page
+      wide
       title={t("page.title")}
       actions={
-        tab === "settings" ? undefined : (
+        tab === null || tab === "settings" ? undefined : (
           <>
             <PageSizeSelect
               value={tab === "accounts" ? accountSize : groupSize}
@@ -4346,32 +4474,38 @@ export function Accounts() {
               }
             />
             <RefreshButton onClick={reloadAll} busy={isLoading} />
-            <CsvTransferMenu
-              exports={[
-                {
-                  entity: "account_groups",
-                  label: t("businessCsv.exportGroupsCsv"),
-                },
-                {
-                  entity: "accounts",
-                  filters: accountCsvFilters,
-                  label: t("businessCsv.exportAccountsCsv"),
-                },
-              ]}
-            />
-            <CreateGroupDialog
-              onCreated={() => {
-                setLocalGroups(null);
-                reloadGroups();
-              }}
-            />
-            <CreateAccountDialog
-              groupSuggestions={groupSuggestions}
-              onCreated={() => {
-                setLocalAccounts(null);
-                reloadAccounts();
-              }}
-            />
+            {features.csv && (
+              <CsvTransferMenu
+                exports={[
+                  {
+                    entity: "account_groups",
+                    label: t("businessCsv.exportGroupsCsv"),
+                  },
+                  {
+                    entity: "accounts",
+                    filters: accountCsvFilters,
+                    label: t("businessCsv.exportAccountsCsv"),
+                  },
+                ]}
+              />
+            )}
+            {can("groups.create.post") && tabAllowed.groups && (
+              <CreateGroupDialog
+                onCreated={() => {
+                  setLocalGroups(null);
+                  reloadGroups();
+                }}
+              />
+            )}
+            {can("accounts.create.post") && tabAllowed.accounts && (
+              <CreateAccountDialog
+                groupSuggestions={groupSuggestions}
+                onCreated={() => {
+                  setLocalAccounts(null);
+                  reloadAccounts();
+                }}
+              />
+            )}
           </>
         )
       }
@@ -4396,23 +4530,28 @@ export function Accounts() {
         </p>
       )}
 
-      <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
-        {(["accounts", "groups", "settings"] as AccountsTab[]).map((tabId) => (
-          <button
-            key={tabId}
-            type="button"
-            onClick={() => setTab(tabId)}
-            className={[
-              "rounded-badge px-3 py-1 text-xs font-medium transition-colors duration-[180ms]",
-              tab === tabId
-                ? "bg-accent-dim text-accent"
-                : "text-muted-lt hover:bg-surface-hover hover:text-text",
-            ].join(" ")}
-          >
-            {t(`tabs.${tabId}`)}
-          </button>
-        ))}
-      </div>
+      {allowedTabs.length > 0 && (
+        <div className="flex w-fit gap-1 rounded-card border border-border bg-surface-2 p-1">
+          {allowedTabs.map((tabId) => (
+            <button
+              key={tabId}
+              type="button"
+              onClick={() => {
+                link.fix("tab");
+                setTab(tabId);
+              }}
+              className={[
+                "rounded-badge px-3 py-1 text-xs font-medium transition-colors duration-[180ms]",
+                tab === tabId
+                  ? "bg-accent-dim text-accent"
+                  : "text-muted-lt hover:bg-surface-hover hover:text-text",
+              ].join(" ")}
+            >
+              {t(`tabs.${tabId}`)}
+            </button>
+          ))}
+        </div>
+      )}
 
       {tab === "settings" && <AccountManagementSettings />}
 
@@ -4422,31 +4561,39 @@ export function Accounts() {
           <p className="text-xs font-medium text-muted">
             {t("groups.heading")}
           </p>
+          {seedGroups && link.problem && <ErrorBanner message={link.problem} />}
+          {seedGroups && <ClearSortButton link={link} />}
           <ListFilters
+            problem={seedGroups ? link.problem : ""}
             entity="groups"
             code={groupCode}
             codeMatch={groupCodeMatch}
+            codeMatchRefused={seedGroups && link.invalid("codeMatch")}
             codeSuggestions={visibleGroupCodeSuggestions}
-            codeLoading={
-              groupsLoad.state === "loading" && groupCode.trim() !== ""
+            codeLoading={groupsLoad.state === "loading" && groupCode !== ""}
+            status={
+              seedGroups && link.invalid("status") ? undefined : groupStatus
             }
-            status={groupStatus}
             advancedSummary={groupAdvancedSummary}
-            shareHref={groupShareHref}
+            shareHref={seedGroups && link.problem ? undefined : groupShareHref}
             onClearAll={clearGroupFilters}
             onCode={(value) => {
               setGroupCode(value);
               setGroupPage(0);
             }}
             onCodeMatch={(value) => {
+              if (seedGroups) link.fix("codeMatch");
               setGroupCodeMatch(value);
               setGroupPage(0);
             }}
             onStatus={(value) => {
+              if (seedGroups) link.fix("status");
               setGroupStatus(value);
               setGroupPage(0);
             }}
             onClearAdvanced={(field) => {
+              if (seedGroups && field !== "venue")
+                link.fix(advancedParams[field]);
               setGroupAdvanced((prev) => clearAdvancedField(prev, field));
               setGroupAdvancedDraft((prev) => clearAdvancedField(prev, field));
               setGroupPage(0);
@@ -4479,6 +4626,7 @@ export function Accounts() {
                   setTab("accounts");
                 }}
                 onSortChange={(sort, order) => {
+                  if (seedGroups) link.fix("sort", "order");
                   setGroupSort({ sort, order });
                   setGroupPage(0);
                 }}
@@ -4507,46 +4655,56 @@ export function Accounts() {
           <p className="text-xs font-medium text-muted">
             {t("accounts.heading")}
           </p>
+          {seedAccounts && link.problem && (
+            <ErrorBanner message={link.problem} />
+          )}
+          {seedAccounts && <ClearSortButton link={link} />}
           <ListFilters
+            problem={seedAccounts ? link.problem : ""}
             entity="accounts"
             code={accountCode}
             codeMatch={accountCodeMatch}
+            codeMatchRefused={seedAccounts && link.invalid("codeMatch")}
             codeSuggestions={visibleAccountCodeSuggestions}
-            codeLoading={
-              accountsLoad.state === "loading" && accountCode.trim() !== ""
-            }
+            codeLoading={accountsLoad.state === "loading" && accountCode !== ""}
             groupSearch={
-              selectedGroupCode !== null
-                ? selectedGroupCode
-                : accountGroupSearch
+              !tabAllowed.groups
+                ? undefined
+                : selectedGroupCode !== null
+                  ? selectedGroupCode
+                  : accountGroupSearch
             }
             groupSuggestions={visibleAccountGroupSuggestions}
             groupLoading={
-              groupsLoad.state === "loading" && accountGroupSearch.trim() !== ""
+              groupsLoad.state === "loading" && accountGroupSearch !== ""
             }
             groupActive={selectedGroupCode !== null}
-            status={accountStatus}
+            status={
+              seedAccounts && link.invalid("status") ? undefined : accountStatus
+            }
             advancedSummary={accountAdvancedSummary}
-            shareHref={accountShareHref}
+            shareHref={
+              seedAccounts && link.problem ? undefined : accountShareHref
+            }
             onClearAll={clearAccountFilters}
             onCode={(value) => {
-              if (accountGlobalLocked && value.trim() === "") {
+              if (accountGlobalLocked && value === "") {
                 globalAccountFilter.clear();
               }
               setAccountCode(value);
               setAccountPage(0);
             }}
             onCodeMatch={(value) => {
+              if (seedAccounts) link.fix("codeMatch");
               setAccountCodeMatch(value);
               setAccountPage(0);
             }}
             onGroupSearch={(value) => {
-              const trimmed = value.trim();
               setSelectedGroupCode(
-                trimmed !== "" &&
-                  trimmed !== DEFAULT_GROUP_CODE &&
-                  accountGroupSuggestions.includes(trimmed)
-                  ? trimmed
+                value !== "" &&
+                  value !== DEFAULT_GROUP_CODE &&
+                  accountGroupSuggestions.includes(value)
+                  ? value
                   : null,
               );
               accountGroupSearchRef.current = value;
@@ -4554,10 +4712,13 @@ export function Accounts() {
               setAccountPage(0);
             }}
             onStatus={(value) => {
+              if (seedAccounts) link.fix("status");
               setAccountStatus(value);
               setAccountPage(0);
             }}
             onClearAdvanced={(field) => {
+              if (seedAccounts && field !== "venue")
+                link.fix(advancedParams[field]);
               setAccountAdvanced((prev) => clearAdvancedField(prev, field));
               setAccountAdvancedDraft((prev) =>
                 clearAdvancedField(prev, field),
@@ -4591,7 +4752,7 @@ export function Accounts() {
                     : t("accounts.empty.noMatchingHint")
               }
               action={
-                accountsUnfiltered ? (
+                can("accounts.create.post") && accountsUnfiltered ? (
                   <CreateAccountDialog
                     groupSuggestions={groupSuggestions}
                     onCreated={() => {
@@ -4614,6 +4775,7 @@ export function Accounts() {
                 selectedGroupCode={selectedGroupCode}
                 groupsByCode={groupsByCode}
                 onSortChange={(sort, order) => {
+                  if (seedAccounts) link.fix("sort", "order");
                   setAccountSort({ sort, order });
                   setAccountPage(0);
                 }}
@@ -4666,10 +4828,16 @@ export function Accounts() {
         entity="accounts"
         open={accountAdvancedOpen}
         draft={accountAdvancedDraft}
+        invalid={(name) => seedAccounts && link.invalid(name)}
         venueConnections={showVenueAccess ? venueConnections : undefined}
         onDraftChange={setAccountAdvancedDraft}
         onCancel={() => setAccountAdvancedOpen(false)}
         onApply={() => {
+          if (seedAccounts) {
+            // The Accounts dialog has no group-only controls to edit.
+            link.fix(advancedParams.notes, advancedParams.account);
+            fixAdvanced(accountAdvanced, accountAdvancedDraft);
+          }
           setAccountAdvanced(accountAdvancedDraft);
           setAccountPage(0);
           setAccountAdvancedOpen(false);
@@ -4679,10 +4847,12 @@ export function Accounts() {
         entity="groups"
         open={groupAdvancedOpen}
         draft={groupAdvancedDraft}
+        invalid={(name) => seedGroups && link.invalid(name)}
         venueConnections={showVenueAccess ? venueConnections : undefined}
         onDraftChange={setGroupAdvancedDraft}
         onCancel={() => setGroupAdvancedOpen(false)}
         onApply={() => {
+          if (seedGroups) fixAdvanced(groupAdvanced, groupAdvancedDraft);
           setGroupAdvanced(groupAdvancedDraft);
           setGroupPage(0);
           setGroupAdvancedOpen(false);
@@ -4795,6 +4965,11 @@ export function Accounts() {
       />
       <BlockedDetailsDialog
         target={blockedDetailsTarget}
+        current={accounts?.find(
+          (account) =>
+            blockedDetailsTarget?.kind === "account" &&
+            account.code === blockedDetailsTarget.account.code,
+        )}
         open={blockedDetailsTarget !== null}
         onOpenChange={(next) => {
           if (!next) setBlockedDetailsTarget(null);

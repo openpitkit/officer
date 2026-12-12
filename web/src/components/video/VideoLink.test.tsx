@@ -39,22 +39,17 @@ describe("VideoLink", () => {
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
   });
 
-  it("renders the official coloured YouTube glyph before the label", () => {
+  it("renders the YouTube glyph in the link's colour, play triangle cut out, before the label", () => {
     render(<VideoLink video="intro" />);
 
     const link = screen.getByRole("link");
     const glyph = link.querySelector("svg[viewBox='0 0 28.57 20']");
     expect(glyph).not.toBeNull();
     expect(glyph).toHaveAttribute("aria-hidden", "true");
-    expect(glyph?.querySelectorAll("path")).toHaveLength(2);
-    expect(glyph?.querySelector("path:nth-child(1)")).toHaveAttribute(
-      "fill",
-      "#FF0000",
-    );
-    expect(glyph?.querySelector("path:nth-child(2)")).toHaveAttribute(
-      "fill",
-      "white",
-    );
+    const paths = glyph?.querySelectorAll("path");
+    expect(paths).toHaveLength(1);
+    expect(paths?.[0]).toHaveAttribute("fill", "currentColor");
+    expect(paths?.[0]).toHaveAttribute("fill-rule", "evenodd");
     expect(glyph?.nextSibling?.textContent).toBe("Video: what Pit Officer is");
   });
 });

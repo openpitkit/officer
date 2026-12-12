@@ -25,8 +25,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.openpit.dev/officer/accountmode"
 	"go.openpit.dev/officer/internal/access"
-	"go.openpit.dev/officer/internal/accountmode"
 	"go.openpit.dev/officer/internal/apitest"
 )
 

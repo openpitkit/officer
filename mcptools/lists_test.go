@@ -27,6 +27,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
+	"go.openpit.dev/openpit/param"
+
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
@@ -42,10 +45,12 @@ type listSource struct {
 	calls         int
 	orderFilter   store.OrderListFilter
 	tradeFilter   store.TradeListFilter
+	balanceFilter store.BalanceListFilter
 	accountFilter store.AccountListFilter
 	groupFilter   store.GroupListFilter
 	orders        backend.OrderListPage
 	trades        store.TradeListPage
+	balances      store.BalanceListPage
 	accounts      store.AccountListPage
 	groups        []domain.AccountGroup
 	groupRows     store.GroupListPage
@@ -66,6 +71,108 @@ func (s *listSource) ListTradeRows(
 	s.calls++
 	s.tradeFilter = filter
 	return s.trades, s.err
+}
+
+func (s *listSource) ListBalanceRows(_ context.Context, filter store.BalanceListFilter) (store.BalanceListPage, error) {
+	s.calls++
+	s.balanceFilter = filter
+	return s.balances, s.err
+}
+
+func TestListBalancesHandler(t *testing.T) {
+	src := &listSource{balances: store.BalanceListPage{Rows: []store.BalanceListRow{{
+		Balance: domain.Balance{Account: "acc-1", Asset: "AAPL", AverageEntryPrice: "10"}, UnrealizedPnl: "6",
+	}}, Total: 3}}
+	text, out, err := listBalancesHandler(src)(t.Context(), nil, listBalancesInput{
+		Account: &textMatchInput{Fragments: []string{"acc"}, AnchorStart: true},
+		Asset:   &textMatchInput{Fragments: []string{"AAPL"}, AnchorStart: true, AnchorEnd: true},
+	})
+	if err != nil || text != "1 of 3 balance(s)" || out.Total != 3 || out.Balances[0].UnrealizedPnl != "6" {
+		t.Fatalf("balance output = %q %+v %v", text, out, err)
+	}
+	if src.balanceFilter.Page.Limit != listDefaultLimit || src.balanceFilter.Page.Offset != 0 ||
+		!reflect.DeepEqual(src.balanceFilter.Account.Fragments, []string{"acc"}) ||
+		!src.balanceFilter.Account.AnchorStart || !src.balanceFilter.Asset.AnchorEnd {
+		t.Fatalf("balance filter = %+v", src.balanceFilter)
+	}
+	for _, in := range []listBalancesInput{{Limit: -1}, {Page: -1}, {Account: &textMatchInput{Fragments: []string{strings.Repeat("a", store.TextMatcherMaxRunes+1)}}}} {
+		before := src.calls
+		if _, _, err := listBalancesHandler(src)(t.Context(), nil, in); err == nil || src.calls != before {
+			t.Fatalf("invalid balance input reached source or passed: %+v, %v", in, err)
+		}
+	}
+	if _, _, err := listBalancesHandler(src)(t.Context(), nil, listBalancesInput{Limit: listMaxLimit + 1, Page: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if src.balanceFilter.Page.Limit != listMaxLimit || src.balanceFilter.Page.Offset != listMaxLimit {
+		t.Fatalf("capped balance page = %+v", src.balanceFilter.Page)
+	}
+	src.err = domain.ErrNotFound
+	if _, _, err := listBalancesHandler(src)(t.Context(), nil, listBalancesInput{}); err == nil {
+		t.Fatal("balance source error was swallowed")
+	}
+}
+
+func TestListBalancesPassesPositionFilters(t *testing.T) {
+	src := &listSource{}
+	from := "2026-01-03T00:00:00Z"
+	in := listBalancesInput{
+		Group:             ref("desk"),
+		Available:         &decimalRangeInput{Min: ref("1"), Max: ref("2")},
+		Held:              &decimalRangeInput{Min: ref("3"), Max: ref("4")},
+		Incoming:          &decimalRangeInput{Min: ref("5"), Max: ref("6")},
+		AverageEntryPrice: &denominatedRangeInput{Currency: "USD", Range: &decimalRangeInput{Min: ref("7"), Max: ref("8")}},
+		RealizedPnl:       &denominatedRangeInput{Currency: "EUR", Range: &decimalRangeInput{Min: ref("-2"), Max: ref("-1")}},
+		UpdatedAt:         &timeRangeInput{Min: &from},
+		Sort:              &sortInput{Column: "held", Descending: true},
+	}
+	for _, tc := range []struct {
+		name          string
+		unset, halted bool
+	}{
+		{name: "include unset", unset: true},
+		{name: "include halted", halted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := in
+			input.IncludeUnsetRealizedPnl = tc.unset
+			input.IncludeHaltedRealizedPnl = tc.halted
+			if _, _, err := listBalancesHandler(src)(t.Context(), nil, input); err != nil {
+				t.Fatal(err)
+			}
+			want := store.BalanceListFilter{
+				ScopeExactAccount:        true,
+				GroupCode:                in.Group,
+				Available:                in.Available.filter(),
+				Held:                     in.Held.filter(),
+				Incoming:                 in.Incoming.filter(),
+				AverageEntryPrice:        in.AverageEntryPrice.filter(),
+				RealizedPnl:              in.RealizedPnl.filter(),
+				IncludeUnsetRealizedPnl:  tc.unset,
+				IncludeHaltedRealizedPnl: tc.halted,
+				UpdatedAt:                store.TimeRangeFilter{Min: ref(time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC))},
+				Sort:                     store.SortSpec{Column: "held", Descending: true},
+				Page:                     store.PageSpec{Limit: listDefaultLimit},
+			}
+			if !reflect.DeepEqual(src.balanceFilter, want) {
+				t.Fatalf("balance filter = %+v, want %+v", src.balanceFilter, want)
+			}
+		})
+	}
+	for _, invalid := range []listBalancesInput{
+		{Sort: &sortInput{Column: "unrealizedPnl"}},
+		{Held: &decimalRangeInput{Min: ref("1e29")}},
+		{AverageEntryPrice: &denominatedRangeInput{Currency: "USD", Range: &decimalRangeInput{Equal: ref("1e29")}}},
+		{UpdatedAt: &timeRangeInput{Min: &from, Max: ref("2026-01-02T00:00:00Z")}},
+		{UpdatedAt: &timeRangeInput{Min: ref("unknown")}},
+		{AverageEntryPrice: &denominatedRangeInput{Range: in.AverageEntryPrice.Range}},
+		{IncludeHaltedRealizedPnl: true}, {Held: &decimalRangeInput{Equal: ref("invalid")}},
+	} {
+		before := src.calls
+		if _, _, err := listBalancesHandler(src)(t.Context(), nil, invalid); err == nil || before != src.calls {
+			t.Fatalf("invalid input reached source: %+v", invalid)
+		}
+	}
 }
 
 func (s *listSource) ListAccountRows(
@@ -254,6 +361,8 @@ func TestListToolsSourceError(t *testing.T) {
 }
 
 func TestListToolsRejectOwnValues(t *testing.T) {
+	const excessScale = "0.00000000000000000000000000001"
+	_, scaleError := param.NewPnlFromString(excessScale)
 	seventeenFragments := strings.Split(strings.Repeat("a", 17), "")
 	tooManyRunes := strings.Repeat("x", store.TextMatcherMaxRunes+1)
 	tooManyRunesErr := func(field string) string {
@@ -299,15 +408,17 @@ func TestListToolsRejectOwnValues(t *testing.T) {
 		{"list_trades/inverted-lock-price", trades(listTradesInput{LockPrice: &decimalRangeInput{Min: ref("5"), Max: ref("4")}}), "lockPrice: min 5 is greater than max 4"},
 		{"list_trades/malformed-at", trades(listTradesInput{At: &timeRangeInput{Max: ref("2026-13-01T00:00:00Z")}}), "at.max: "},
 		{"list_trades/bad-side", trades(listTradesInput{Side: "short"}), `side: unknown value "short"`},
-		{"list_accounts/pnl-without-currency", accounts(listAccountsInput{Pnl: &pnlInput{Range: &decimalRangeInput{Min: ref("1")}}}), "pnl: currency is required"},
+		{"list_accounts/pnl-without-currency", accounts(listAccountsInput{Pnl: &denominatedRangeInput{Range: &decimalRangeInput{Min: ref("1")}}}), "pnl: currency is required"},
 		{"list_accounts/include-unset-without-currency", accounts(listAccountsInput{IncludeUnsetPnl: true}), "pnl: currency is required"},
 		{"list_accounts/unknown-status", accounts(listAccountsInput{Status: "frozen"}), `status: unknown value "frozen"`},
 		{"list_groups/negative-account-count", groups(listGroupsInput{Account: &countRangeInput{Min: ref(-1)}}), "account.min: -1 is negative"},
 		{"list_groups/inverted-position-count", groups(listGroupsInput{Position: &countRangeInput{Min: ref(3), Max: ref(2)}}), "position: min 3 is greater than max 2"},
 		// The core list-filter bounds reach the tools through the same Validate.
-		{"list_orders/amount-outside-engine-range", orders(listOrdersInput{Amount: &decimalRangeInput{Min: ref("1e2147483647")}}), `amount.min: "1e2147483647" is outside the engine decimal range`},
-		{"list_trades/lock-price-outside-engine-range", trades(listTradesInput{LockPrice: &decimalRangeInput{Max: ref("1e2147483647")}}), `lockPrice.max: "1e2147483647" is outside the engine decimal range`},
-		{"list_accounts/pnl-outside-engine-range", accounts(listAccountsInput{Pnl: &pnlInput{Currency: "USD", Range: &decimalRangeInput{Equal: ref("1e2147483647")}}}), `pnl.equal: "1e2147483647" is outside the engine decimal range`},
+		{"list_orders/amount-exponent", orders(listOrdersInput{Amount: &decimalRangeInput{Min: ref("1e3")}}), listDecimalRefusal("amount.min", "1e3", param.ErrInvalidFormat)},
+		{"list_orders/amount-excess-scale", orders(listOrdersInput{Amount: &decimalRangeInput{Min: ref(excessScale)}}), listDecimalRefusal("amount.min", excessScale, scaleError)},
+		{"list_orders/amount-outside-engine-range", orders(listOrdersInput{Amount: &decimalRangeInput{Min: ref("1e2147483647")}}), listDecimalRefusal("amount.min", "1e2147483647", param.ErrInvalidFormat)},
+		{"list_trades/lock-price-outside-engine-range", trades(listTradesInput{LockPrice: &decimalRangeInput{Max: ref("1e2147483647")}}), listDecimalRefusal("lockPrice.max", "1e2147483647", param.ErrInvalidFormat)},
+		{"list_accounts/pnl-outside-engine-range", accounts(listAccountsInput{Pnl: &denominatedRangeInput{Currency: "USD", Range: &decimalRangeInput{Equal: ref("1e2147483647")}}}), listDecimalRefusal("pnl.equal", "1e2147483647", param.ErrInvalidFormat)},
 		{"list_orders/base-asset-fragments", orders(listOrdersInput{BaseAsset: &textMatchInput{Fragments: seventeenFragments}}), "baseAsset: 17 fragments, at most 16"},
 		{"list_accounts/code-fragments", accounts(listAccountsInput{Code: &textMatchInput{Fragments: seventeenFragments}}), "code: 17 fragments, at most 16"},
 		{"list_trades/account-runes", trades(listTradesInput{Account: &textMatchInput{Fragments: []string{tooManyRunes}}}), tooManyRunesErr("account")},
@@ -418,7 +529,7 @@ func TestListAccountsFilter(t *testing.T) {
 		BlockReason:      &textMatchInput{Fragments: []string{"halt"}, AnchorEnd: true},
 		Status:           "blocked",
 		Position:         &countRangeInput{Min: ref(1), Max: ref(9), Equal: ref(3), NotEqual: ref(4), MinExclusive: true, MaxExclusive: true},
-		Pnl:              &pnlInput{Currency: "USD", Range: &decimalRangeInput{Min: ref("-5"), Max: ref("5")}},
+		Pnl:              &denominatedRangeInput{Currency: "USD", Range: &decimalRangeInput{Min: ref("-5"), Max: ref("5")}},
 		IncludeUnsetPnl:  true,
 		IncludeHaltedPnl: true,
 		Venue:            &venueInput{Mode: "connection", Connection: "conn-3"},
@@ -718,4 +829,37 @@ func TestListGroupsSummary(t *testing.T) {
 			}
 		})
 	}
+}
+
+func listDecimalRefusal(field, value string, reason error) string {
+	return fmt.Sprintf("%s: %q is not a valid decimal: %v", field, value, reason)
+}
+
+func TestPublishedDecimalRange(t *testing.T) {
+	reg := frameworkmcp.NewToolRegistry()
+	RegisterTools(reg, nil)
+	session := testPolicySession(t, reg, testPolicySchemaSource{})
+	list, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		if tool.Name != "list_orders" {
+			continue
+		}
+		var schema jsonschema.Schema
+		if err := json.Unmarshal(policyTestSchemaJSON(t, tool.InputSchema), &schema); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []string{"min", "max", "equal", "notEqual"} {
+			description := schema.Properties["amount"].Properties[field].Description
+			for _, term := range []string{"plain notation", "no exponent", "64 characters", "28 fractional digits", "trailing zeros", "79228162514264337593543950335"} {
+				if !strings.Contains(description, term) {
+					t.Errorf("amount.%s omits %q", field, term)
+				}
+			}
+		}
+		return
+	}
+	t.Fatal("list_orders not published")
 }

@@ -17,7 +17,10 @@
 
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithApi as render } from "@/test/apiClient";
+import {
+  renderWithApi as render,
+  type RenderWithApiOptions,
+} from "@/test/apiClient";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -79,6 +82,7 @@ const setESignEnabledMock = vi.fn();
 function makeKey(overrides: Partial<SigningKey> = {}): SigningKey {
   return {
     keyId: "test-key-id-1234",
+    alg: "ed25519",
     fingerprint: "ab:cd:ef:01",
     createdAt: "2026-01-01T00:00:00Z",
     active: true,
@@ -107,7 +111,7 @@ function mockStorage(load: LoadState<CredentialStorage>) {
   useCredentialStorageMock.mockReturnValue({ load, reload: vi.fn() });
 }
 
-function renderPage() {
+function renderPage(auth?: RenderWithApiOptions["auth"]) {
   render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
@@ -130,6 +134,7 @@ function renderPage() {
         importSigningKey: importSigningKeyMock,
         setESignEnabled: setESignEnabledMock,
       },
+      auth,
     },
   );
 }
@@ -139,11 +144,9 @@ beforeEach(() => {
   mockStorage(storage(true));
   generateSigningKeyMock.mockResolvedValue({
     key: makeKey(),
-    publicKey: "-----BEGIN...",
   });
   importSigningKeyMock.mockResolvedValue({
     key: makeKey(),
-    publicKey: "-----BEGIN...",
   });
   exportPublicKeyMock.mockResolvedValue(
     "-----BEGIN PUBLIC KEY-----\ntest\n-----END PUBLIC KEY-----",
@@ -340,6 +343,25 @@ describe("SigningKeys page - loading state", () => {
     mockLoading();
     renderPage();
     // Cards are still rendered (page skeleton shows)
-    expect(screen.getByText(/Signing Keys/i)).toBeDefined();
+    expect(screen.getByText("Signing keys")).toBeDefined();
   });
+});
+
+describe("SigningKeys page - split rights", () => {
+  it("offers Refresh when both key reads are allowed", () => {
+    mockReady(makeStatus());
+    renderPage();
+
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+  });
+
+  it.each(["signing.keys.list.get", "signing.config.get"])(
+    "offers no Refresh when %s is denied",
+    (denied) => {
+      mockReady(makeStatus());
+      renderPage({ can: (id) => id !== denied });
+
+      expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    },
+  );
 });

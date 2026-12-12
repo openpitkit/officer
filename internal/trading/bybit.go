@@ -53,7 +53,7 @@ type bybitConnector struct {
 	credentials        bybit.Credentials
 	site               string
 	restURL, streamURL string
-	redact             *strings.Replacer
+	redact             *secret.Redactor
 	lifecycle          streamLifecycle
 	assetsMu           sync.Mutex
 	symbols            map[string]bybit.Instrument
@@ -338,7 +338,7 @@ func (c *bybitConnector) CheckAccount(ctx context.Context) (fwtrading.AccountInf
 		return fwtrading.AccountInfo{}, err
 	}
 	id := string(account.UserID)
-	if !bybitDigits(id) || strings.Trim(id, "0") == "" {
+	if !isDecimalID(id) || strings.Trim(id, "0") == "" {
 		return fwtrading.AccountInfo{}, fmt.Errorf("bybit: account has no usable user id: %w", domain.ErrUpstream)
 	}
 	if account.UTA == nil || (*account.UTA != 0 && *account.UTA != 1) ||

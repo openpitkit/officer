@@ -18,6 +18,7 @@
 import type { TFunction } from "i18next";
 
 import { isSpotFundsPnlPolicy } from "../../api/spotFundsPnlPolicies";
+import { articleLink, type Article } from "../../lib/siteLinks";
 
 export type Policy = string;
 export type Scope = string;
@@ -37,6 +38,9 @@ export interface PolicyCatalogEntry {
   id: string;
   group: PolicyGroup | null;
   wikiUrl: string;
+  /** The article of the Officer site on the policy, linked instead of
+   *  `wikiUrl`. */
+  article?: Article;
   fields: PolicyField[];
 }
 
@@ -47,6 +51,9 @@ export interface PolicyRegistration {
   catalog: {
     group: PolicyGroup | null;
     wikiUrl: string;
+    /** The article of the Officer site on the policy, linked instead of
+     *  `wikiUrl`. */
+    article?: Article;
     fields: PolicyField[];
   };
 }
@@ -111,6 +118,7 @@ export function getPolicyCatalogEntry(
     id,
     group: entry.group,
     wikiUrl: entry.wikiUrl,
+    article: entry.article,
     fields: [...entry.fields],
   };
 }
@@ -178,7 +186,10 @@ export const SPOT_FUNDS_LIMIT_MODES = [
 /** The value of the Officer-level spot_funds_limit_mode policy (mirrors
  *  domain.SpotFundsLimitMode): enforce refuses an order the funds cannot
  *  cover, review modes defer the order to an operator, and track_only
- *  accounts without refusing on funds. */
+ *  accounts without refusing on funds. No mode checks the holdings of a sale
+ *  under a position barrier's maxShort, or the funds for the part of a buy
+ *  within the open short that the asset's positive incoming, usually from open
+ *  buys, does not cover yet. */
 export type SpotFundsLimitMode = (typeof SPOT_FUNDS_LIMIT_MODES)[number];
 
 /** True when value is one of SPOT_FUNDS_LIMIT_MODES. */
@@ -246,6 +257,14 @@ export function policyCatalogLabel(t: TFunction, id: string): string {
 
 export function policyCatalogDescription(t: TFunction, id: string): string {
   return t(`domain:policy.${id}.description`);
+}
+
+/** The page that explains a policy, in `language` where it is an article. */
+export function policyDetailsHref(
+  { article, wikiUrl }: PolicyCatalogEntry,
+  language: string,
+): string {
+  return article === undefined ? wikiUrl : articleLink(language, article);
 }
 
 export function policyFieldHint(

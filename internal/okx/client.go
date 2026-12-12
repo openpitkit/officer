@@ -20,19 +20,16 @@ package okx
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/secret"
 	"go.openpit.dev/officer/internal/apikey"
 	"go.openpit.dev/officer/internal/vendorhttp"
 )
@@ -140,7 +137,7 @@ func (e *APIError) Error() string {
 type Client struct {
 	baseURL     string
 	credentials Credentials
-	redact      *strings.Replacer
+	redact      *secret.Redactor
 	httpClient  *http.Client
 	now         func() time.Time
 }
@@ -149,19 +146,13 @@ type Client struct {
 // client or connection redactor is reported when a request is attempted.
 // For demo trading, wrap the HTTP client with DemoHTTPClient before calling.
 func NewClient(baseURL string, credentials Credentials,
-	redact *strings.Replacer, httpClient *http.Client,
+	redact *secret.Redactor, httpClient *http.Client,
 ) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"), credentials: credentials,
 		redact: redact, httpClient: vendorhttp.CopyClient(httpClient),
 		now: time.Now,
 	}
-}
-
-func sign(payload, secret string) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(payload))
-	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
 func (c *Client) redactSigned(value, signature string) string {
@@ -200,7 +191,7 @@ func (c *Client) Signed(ctx context.Context, method, path string, body, result a
 		return 0, errors.New("okx: request method is required")
 	}
 	timestamp := c.now().UTC().Format("2006-01-02T15:04:05.000Z")
-	signature := sign(timestamp+method+path+string(encoded), c.credentials.APISecret)
+	signature := vendorhttp.SignBase64(timestamp+method+path+string(encoded), c.credentials.APISecret)
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(encoded))
 	if err != nil {
 		return 0, vendorhttp.Wrap(c.redact, "okx", "create request", err)
@@ -223,7 +214,10 @@ func (c *Client) Signed(ctx context.Context, method, path string, body, result a
 				vendorhttp.Wrap(c.redact, "okx", "close response", err))
 		}
 	}()
-	payload, err := io.ReadAll(resp.Body)
+	payload, err := vendorhttp.ReadResponse(resp.StatusCode, resp.Body)
+	if errors.Is(err, vendorhttp.ErrTruncated) {
+		return resp.StatusCode, &APIError{Status: resp.StatusCode, Message: vendorhttp.ErrTruncated.Error()}
+	}
 	if err != nil {
 		return resp.StatusCode, vendorhttp.Wrap(c.redact, "okx", "read response", err)
 	}
@@ -238,7 +232,7 @@ func (c *Client) Signed(ctx context.Context, method, path string, body, result a
 		apiErr := &APIError{Status: resp.StatusCode}
 		if decodeErr == nil {
 			apiErr.Code = c.redactSigned(envelope.Code, signature)
-			apiErr.Message = c.redactSigned(envelope.Message, signature)
+			apiErr.Message = vendorhttp.ErrorMessage(c.redactSigned(envelope.Message, signature))
 			var rows []json.RawMessage
 			if json.Unmarshal(envelope.Data, &rows) == nil {
 				for _, row := range rows {
@@ -246,7 +240,7 @@ func (c *Client) Signed(ctx context.Context, method, path string, body, result a
 					if json.Unmarshal(row, &item) == nil &&
 						(item.Code != "" || item.Message != "") {
 						item.Code = c.redactSigned(item.Code, signature)
-						item.Message = c.redactSigned(item.Message, signature)
+						item.Message = vendorhttp.ErrorMessage(c.redactSigned(item.Message, signature))
 						apiErr.Items = append(apiErr.Items, item)
 					}
 				}

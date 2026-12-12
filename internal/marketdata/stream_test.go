@@ -89,7 +89,7 @@ func TestCloseStreamRedactsError(t *testing.T) {
 	}), func(err error) error {
 		return redactFinnhubStreamError(err, token)
 	})
-	if strings.Contains(logs.String(), token) || !strings.Contains(logs.String(), "REDACTED") {
+	if strings.Contains(logs.String(), token) || !strings.Contains(logs.String(), "[redacted]") {
 		t.Fatalf("log = %q, want redacted close failure", logs.String())
 	}
 }

@@ -19,16 +19,13 @@ package sqlite
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"math"
-	"strings"
 
 	"go.openpit.dev/officer/framework/domain"
 	httpapi "go.openpit.dev/officer/framework/web/httpapi/dto"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 func (r *realmStore) GetTestExecutionPolicy(ctx context.Context, connection domain.ExternalID) (result domain.TestExecutionPolicyState, resultErr error) {
@@ -44,7 +41,7 @@ func (r *realmStore) GetTestExecutionPolicy(ctx context.Context, connection doma
 	if !class {
 		return domain.TestExecutionPolicyState{}, fmt.Errorf("trading connection %s: %w", connection, domain.ErrExecutionPolicyUnsupported)
 	}
-	state, err := readTestExecutionPolicy(ctx, tx, id, connection)
+	state, err := relational.ReadTestExecutionPolicy(ctx, tx, id, connection)
 	if err != nil {
 		return domain.TestExecutionPolicyState{}, err
 	}
@@ -76,7 +73,7 @@ func (r *realmStore) ReplaceTestExecutionPolicy(
 	if err := domain.ValidateTestExecutionPolicy(policy); err != nil {
 		return oldState, newState, err
 	}
-	oldState, err = readTestExecutionPolicy(ctx, tx, id, connection)
+	oldState, err = relational.ReadTestExecutionPolicy(ctx, tx, id, connection)
 	if err != nil {
 		return oldState, newState, err
 	}
@@ -94,7 +91,7 @@ func (r *realmStore) ReplaceTestExecutionPolicy(
 	); err != nil {
 		return oldState, newState, fmt.Errorf("store: replace test policy: %w", err)
 	}
-	newState, err = readTestExecutionPolicy(ctx, tx, id, connection)
+	newState, err = relational.ReadTestExecutionPolicy(ctx, tx, id, connection)
 	if err != nil {
 		return oldState, newState, err
 	}
@@ -105,65 +102,5 @@ func (r *realmStore) ReplaceTestExecutionPolicy(
 }
 
 func (r *realmStore) executionPolicyConnection(ctx context.Context, q sqlQueryer, connection domain.ExternalID) (int64, bool, error) {
-	classifier, err := r.store.executionPolicyProviders()
-	if err != nil {
-		return 0, false, err
-	}
-	var id int64
-	var provider string
-	if err := q.QueryRowContext(ctx, `SELECT id, provider FROM trading_connection WHERE external_id = ?`, connection.Bytes()).Scan(&id, &provider); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, false, fmt.Errorf("trading connection %s: %w", connection, domain.ErrNotFound)
-		}
-		return 0, false, fmt.Errorf("store: read test policy connection: %w", err)
-	}
-	class, err := domain.ProviderSupportsExecutionPolicy(classifier, provider)
-	return id, class, err
-}
-
-func readTestExecutionPolicy(ctx context.Context, q sqlQueryer, id int64, connection domain.ExternalID) (domain.TestExecutionPolicyState, error) {
-	var state domain.TestExecutionPolicyState
-	var rules string
-	if err := q.QueryRowContext(ctx, `SELECT revision, rules FROM trading_test_policy WHERE connection_id = ?`, id).Scan(&state.Revision, &rules); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return state, fmt.Errorf("store: test policy missing for connection %s", connection)
-		}
-		return state, fmt.Errorf("store: read test policy: %w", err)
-	}
-	decoded, err := decodeStoredTestExecutionPolicy(state.Revision, rules)
-	if err != nil {
-		return domain.TestExecutionPolicyState{}, domain.Internal(err)
-	}
-	return decoded, nil
-}
-
-func decodeStoredTestExecutionPolicy(revision uint64, rules string) (domain.TestExecutionPolicyState, error) {
-	if revision == 0 || revision > math.MaxInt64 {
-		return domain.TestExecutionPolicyState{}, fmt.Errorf("store: invalid test policy revision %d", revision)
-	}
-	policy, err := decodeTestExecutionPolicy(rules)
-	if err != nil {
-		return domain.TestExecutionPolicyState{}, err
-	}
-	return domain.TestExecutionPolicyState{Revision: revision, Policy: policy}, nil
-}
-
-func decodeTestExecutionPolicy(rules string) (domain.TestExecutionPolicy, error) {
-	var raw json.RawMessage
-	decoder := json.NewDecoder(strings.NewReader(rules))
-	if err := decoder.Decode(&raw); err != nil {
-		return domain.TestExecutionPolicy{}, fmt.Errorf("store: decode test policy: %w", err)
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return domain.TestExecutionPolicy{}, fmt.Errorf("store: trailing data in test policy")
-	}
-	var dto httpapi.TestExecutionPolicyDTO
-	if err := json.Unmarshal([]byte(`{"rules":`+string(raw)+`}`), &dto); err != nil {
-		return domain.TestExecutionPolicy{}, fmt.Errorf("store: decode test policy: %w", err)
-	}
-	policy, err := httpapi.FromTestExecutionPolicyDTO(dto)
-	if err != nil {
-		return domain.TestExecutionPolicy{}, fmt.Errorf("store: invalid test policy: %w", err)
-	}
-	return policy, nil
+	return relational.ExecutionPolicyConnection(ctx, q, connection, r.store.executionPolicyProviders)
 }

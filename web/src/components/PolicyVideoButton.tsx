@@ -27,8 +27,8 @@ const POLICY_VIDEOS = new Map<Policy, VideoKey>([
   ["order_size_limit", "size"],
   ["rate_limit", "rate"],
   ["spot_funds_pnl_bounds_kill_switch", "pnl"],
-  ["spot_funds_unrealized_pnl_bounds_kill_switch", "pnl"],
-  ["spot_funds_total_pnl_bounds_kill_switch", "pnl"],
+  ["spot_funds_unrealized_pnl_bounds_kill_switch", "openLossLimit"],
+  ["spot_funds_total_pnl_bounds_kill_switch", "openLossLimit"],
   ["spot_funds_limit_mode", "whyBalances"],
 ]);
 

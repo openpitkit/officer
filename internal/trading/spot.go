@@ -28,17 +28,21 @@ import (
 
 const plainDecimalMaxLength = 40
 
+func parseVenueQuantity(raw string) (decimal.Decimal, error) {
+	if len(raw) > plainDecimalMaxLength {
+		return decimal.Decimal{}, errors.New("decimal exceeds length limit")
+	}
+	return domain.ParseOpenQuantity(raw)
+}
+
 // parsePlainDecimal reads a non-negative plain decimal. It refuses a negative
 // value, a leading "+", an exponent, whitespace, NaN and values longer than
 // plainDecimalMaxLength, and zero when positive is set.
 func parsePlainDecimal(raw string, positive bool) (decimal.Decimal, error) {
-	if len(raw) > plainDecimalMaxLength {
-		return decimal.Decimal{}, errors.New("decimal exceeds length limit")
-	}
 	if strings.HasPrefix(raw, "+") {
 		return decimal.Decimal{}, errors.New("invalid plain decimal")
 	}
-	value, err := domain.ParseOpenQuantity(raw)
+	value, err := parseVenueQuantity(raw)
 	if err != nil || (positive && !value.IsPositive()) {
 		return decimal.Decimal{}, errors.New("invalid plain decimal")
 	}

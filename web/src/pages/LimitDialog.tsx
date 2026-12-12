@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useAssetConfirmation } from "@/components/useAssetConfirmation";
+import type { MissingAssetPolicy } from "@/framework";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ShieldX, ClipboardCheck, LockKeyhole } from "lucide-react";
@@ -25,14 +27,20 @@ import {
 } from "@/api/spotFundsPnlPolicies";
 import type { Account, Limit, RuleMode } from "@/api/types";
 import { barrierCount } from "@/api/useLimits";
-import { validateLimit } from "@/api/validate";
+import {
+  validateKindValue,
+  validateLimit,
+  type FieldError,
+} from "@/api/validate";
 import {
   getAllowedScopes,
+  getPolicies,
   getPolicyCatalogEntry,
   getPolicyKinds,
   kindHint,
   policyCatalogDescription,
   policyCatalogLabel,
+  policyDetailsHref,
   policyFieldHint,
   policyFieldLabel,
   scopeHasAccount,
@@ -44,6 +52,7 @@ import {
 import {
   ApiError,
   AUTOCOMPLETE_SUGGESTION_LIMIT,
+  useCan,
   useOfficerApi,
   type MissingAccountPolicy,
 } from "@/framework";
@@ -53,21 +62,27 @@ import {
   limitPolicyHasMode,
   ruleModeLabel,
 } from "@/framework/registries/vocabulary";
+import { limitRouteId } from "@/framework/api/officerApi";
+import { milliseconds, parseDuration } from "@/framework/api/windowDuration";
+import { DurationPicker } from "@/components/DurationPicker";
 import { ChoiceCards } from "@/components/ChoiceCards";
 import { Autocomplete } from "@/components/Autocomplete";
 import { CodeSuggestionFailure } from "@/components/CodeSuggestionFailure";
+import { HeldQuoteWarning } from "@/components/HeldQuoteWarning";
 import { ErrorBanner } from "@/components/PageStates";
 import { SpotFundsModeCards } from "@/components/SpotFundsModeCards";
 import { PolicyPicker } from "@/components/PolicyPicker";
-import { PolicyWikiLink } from "@/components/PolicyWikiLink";
+import { DetailsLink } from "@/components/DetailsLink";
 import { PolicyVideoButton } from "@/components/PolicyVideoButton";
 import { VideoGuideButton } from "@/components/video/VideoGuideButton";
+import type { VideoKey } from "@/components/video/videos";
 import { accountScope } from "@/lib/accountScope";
 import {
   DEFAULT_SEARCH_DEBOUNCE_MS,
   useDebouncedValue,
 } from "@/lib/useDebounce";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
+import { articleLink } from "@/lib/siteLinks";
 import { cn } from "@/lib/utils";
 import {
   AlertDialog,
@@ -98,42 +113,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-// ---------------------------------------------------------------------------
-// Duration picker helpers (for the rate_limit `window` field)
-// ---------------------------------------------------------------------------
-
-type DurationUnit = "ms" | "s" | "m" | "h";
-
-interface DurationParts {
-  amount: string; // numeric string as typed
-  unit: DurationUnit;
-}
-
-const DURATION_UNITS: DurationUnit[] = ["ms", "s", "m", "h"];
+/** The guide at the end of a value field's label row; the other fields have
+ *  none. */
+const KIND_VIDEOS = new Map<string, VideoKey>([
+  ["max_position", "positionLimit"],
+  ["max_short", "shortSelling"],
+  ["mode", "orderReviewWaits"],
+]);
 
 function mergeSuggestions(...groups: string[][]): string[] {
   return Array.from(new Set(groups.flat()));
-}
-
-/** Parse a Go-duration string (e.g. "500ms", "12s", "2m", "1h") into parts.
- *  Returns null when the string is not a recognised single-unit duration. */
-function parseDuration(s: string): DurationParts | null {
-  const trimmed = s.trim();
-  const m = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/.exec(trimmed);
-  if (!m) {
-    return null;
-  }
-  return { amount: m[1], unit: m[2] as DurationUnit };
-}
-
-/** Assemble a Go-duration string from {amount, unit}. Returns empty string
- *  when amount is blank or zero. */
-function assembleDuration(parts: DurationParts): string {
-  const n = Number(parts.amount);
-  if (!parts.amount || !Number.isFinite(n) || n <= 0) {
-    return "";
-  }
-  return `${parts.amount}${parts.unit}`;
 }
 
 /** Validate a fully assembled Go-duration string for the window field: must be
@@ -145,99 +134,10 @@ function validateDurationString(s: string): string | null {
   if (!parts) return "duration.invalid";
   const n = Number(parts.amount);
   if (!Number.isFinite(n) || n <= 0) return "duration.mustBePositive";
-  // Convert to ms for the 24h ceiling check.
-  const toMs: Record<DurationUnit, number> = {
-    ms: 1,
-    s: 1000,
-    m: 60_000,
-    h: 3_600_000,
-  };
-  if (n * toMs[parts.unit] > 86_400_000) return "duration.mustNotExceed24h";
+  if (n * milliseconds[parts.unit] > 86_400_000)
+    return "duration.mustNotExceed24h";
   return null;
 }
-
-// ---------------------------------------------------------------------------
-// Duration picker component
-// ---------------------------------------------------------------------------
-
-function DurationPicker({
-  id,
-  value,
-  onChange,
-}: {
-  id: string;
-  value: string; // Go-duration string (may be empty)
-  onChange: (goStr: string) => void;
-}) {
-  const { t } = useTranslation("policies");
-  const { t: tc } = useTranslation();
-  const initial = parseDuration(value) ?? {
-    amount: "",
-    unit: "s" as DurationUnit,
-  };
-  const [parts, setParts] = useState<DurationParts>(initial);
-
-  // Sync inward when the value changes externally (dialog reopen).
-  useEffect(() => {
-    const parsed = parseDuration(value);
-    if (parsed) {
-      // Intentional inward sync from the external Go-duration string.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setParts(parsed);
-    } else if (!value) {
-      setParts({ amount: "", unit: "s" });
-    }
-  }, [value]);
-
-  const update = (next: DurationParts) => {
-    setParts(next);
-    onChange(assembleDuration(next));
-  };
-
-  const durationError = parts.amount
-    ? validateDurationString(assembleDuration(parts))
-    : null;
-
-  return (
-    <div className="flex flex-col gap-y-1.5">
-      <div className="flex gap-2">
-        <NumberStepper
-          id={id}
-          min="1"
-          value={parts.amount}
-          spellCheck={false}
-          className="w-28"
-          placeholder={t("duration.amountPlaceholder")}
-          onChange={(amount) => update({ ...parts, amount })}
-          onClear={() => update({ ...parts, amount: "" })}
-          clearLabel={tc("filters.clearField")}
-        />
-        <Select
-          value={parts.unit}
-          onValueChange={(v) => update({ ...parts, unit: v as DurationUnit })}
-        >
-          <SelectTrigger className="flex-1">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {DURATION_UNITS.map((v) => (
-              <SelectItem key={v} value={v}>
-                {t(`duration.unit.${v}`)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-      {durationError && (
-        <p className="text-[0.6875rem] text-[var(--danger)]">
-          {t(durationError)}
-        </p>
-      )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
 
 interface FormState {
   mode: RuleMode | null;
@@ -306,6 +206,25 @@ function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Whether the host allows the route a policy is written through; a policy no
+ *  route serves is not writable. */
+// eslint-disable-next-line react-refresh/only-export-components -- Shared helper.
+export function canWriteLimit(
+  can: ReturnType<typeof useCan>,
+  policy: string,
+  method: "post" | "put",
+): boolean {
+  const routeId = limitRouteId(policy, method);
+  return routeId !== undefined && can(routeId);
+}
+
+/** Whether the host allows at least one policy to be added; the add opener and
+ *  the policy picker offer the same set. */
+// eslint-disable-next-line react-refresh/only-export-components -- Shared helper.
+export function canAddAnyPolicy(can: ReturnType<typeof useCan>): boolean {
+  return getPolicies().some((policy) => canWriteLimit(can, policy, "post"));
+}
+
 /**
  * Create/edit dialog for one policy barrier. When `editing` is set the policy,
  * scope, account, and asset are locked (they form the barrier's identity) and
@@ -337,13 +256,16 @@ export function LimitDialog({
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
 }) {
-  const { t } = useTranslation("policies");
+  const { t, i18n } = useTranslation("policies");
   const { t: tv } = useTranslation("validation");
   const { t: tc } = useTranslation();
   const officerApi = useOfficerApi();
   const { fetchAccounts, addLimit, putLimit } = officerApi;
   const fetchGroups =
     "fetchGroups" in officerApi ? officerApi.fetchGroups : undefined;
+  const can = useCan();
+  const canListAccounts = can("accounts.list.get");
+  const canListGroups = can("groups.list.get");
   const { showsAccounts } = accountScope();
   // While accounts are hidden the field is not rendered, so the default
   // account seeded here is what every account-axis barrier carries.
@@ -353,8 +275,6 @@ export function LimitDialog({
   const [busy, setBusy] = useState(false);
   const [choosingPolicy, setChoosingPolicy] = useState(editing === null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [missingAccountConfirmOpen, setMissingAccountConfirmOpen] =
-    useState(false);
   const [dialogAccountSuggestions, setDialogAccountSuggestions] = useState<
     Account[]
   >([]);
@@ -365,9 +285,7 @@ export function LimitDialog({
   const isSpotFundsPnl = isSpotFundsPnlPolicy(form.policy);
   const isAccountPnl = isSpotFundsPnl && form.scope === "account";
   const pnlAccount = isAccountPnl
-    ? dialogAccountSuggestions.find(
-        (account) => account.code === form.account.trim(),
-      )
+    ? dialogAccountSuggestions.find((account) => account.code === form.account)
     : undefined;
   const isSpotFundsMode = form.policy === "spot_funds_limit_mode";
   const currencySuggestionResult = useAssetCodeSuggestions(
@@ -380,13 +298,28 @@ export function LimitDialog({
   );
   const hasAccountGroupAxis = isSpotFundsPnl && form.scope === "account_group";
   const accountSearch = useDebouncedValue(
-    form.account.trim(),
+    form.account,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
   const accountGroupSearch = useDebouncedValue(
-    form.accountGroup.trim(),
+    form.accountGroup,
     DEFAULT_SEARCH_DEBOUNCE_MS,
   );
+
+  const pnlCurrency = pnlAccount
+    ? pnlAccount.effectiveCurrency
+    : form.values.currency;
+  // A bound names no accounts to check until its scope is chosen in full, and
+  // a check of the previous choice must not stand for the current one.
+  const checksHeldQuotes =
+    open &&
+    isSpotFundsPnl &&
+    can("balances.list.get") &&
+    can("market-data.list.get") &&
+    (!isAccountPnl ||
+      (form.account !== "" && accountSearch === form.account)) &&
+    (!hasAccountGroupAxis ||
+      (form.accountGroup !== "" && accountGroupSearch === form.accountGroup));
 
   // Reset the form whenever the dialog opens, seeding from the edited barrier.
   useEffect(() => {
@@ -396,9 +329,7 @@ export function LimitDialog({
       setForm(editing ? fromLimit(editing) : emptyForm(seededAccount));
       setChoosingPolicy(editing === null);
       setError(null);
-      setBusy(false);
       setConfirmOpen(false);
-      setMissingAccountConfirmOpen(false);
       setDialogAccountSuggestions([]);
     }
   }, [open, editing, seededAccount]);
@@ -406,6 +337,7 @@ export function LimitDialog({
   useEffect(() => {
     if (
       !open ||
+      !canListAccounts ||
       (!isAccountPnl && (isEdit || !showsAccounts)) ||
       !scopeHasAccount(form.scope) ||
       accountSearch === ""
@@ -435,6 +367,7 @@ export function LimitDialog({
     return () => controller.abort();
   }, [
     accountSearch,
+    canListAccounts,
     fetchAccounts,
     form.scope,
     isAccountPnl,
@@ -447,6 +380,7 @@ export function LimitDialog({
     if (
       !open ||
       isEdit ||
+      !canListGroups ||
       !hasAccountGroupAxis ||
       accountGroupSearch === "" ||
       typeof fetchGroups !== "function"
@@ -474,7 +408,14 @@ export function LimitDialog({
         }
       });
     return () => controller.abort();
-  }, [accountGroupSearch, fetchGroups, hasAccountGroupAxis, isEdit, open]);
+  }, [
+    accountGroupSearch,
+    canListGroups,
+    fetchGroups,
+    hasAccountGroupAxis,
+    isEdit,
+    open,
+  ]);
 
   const allowedScopes = offeredScopes(form.policy);
   const showsAccountField = showsAccounts && scopeHasAccount(form.scope);
@@ -503,10 +444,18 @@ export function LimitDialog({
 
   const candidate = useMemo<Limit>(() => {
     const values: Record<string, string> = {};
+    // The write replaces the whole barrier, so a stored value whose field the
+    // registration hides goes back exactly as stored.
+    for (const [kind, value] of Object.entries(editing?.values ?? {})) {
+      if (value !== "" && !kinds.some((spec) => spec.kind === kind)) {
+        values[kind] = value;
+      }
+    }
     for (const { kind } of visibleKinds) {
       const v = form.values[kind];
-      if (v !== undefined && v.trim().length > 0) {
-        values[kind] = v.trim();
+      // Whitespace is refused text, not an emptied ceiling.
+      if (v !== undefined && v !== "") {
+        values[kind] = v;
       }
     }
     if (pnlAccount) {
@@ -520,15 +469,29 @@ export function LimitDialog({
       policy: form.policy,
       mode: form.mode,
       scope: form.scope,
-      account: scopeHasAccount(form.scope) ? form.account.trim() : "",
-      accountGroup: hasAccountGroupAxis ? form.accountGroup.trim() : "",
-      asset:
-        !isSpotFundsPnl && scopeHasAsset(form.scope) ? form.asset.trim() : "",
+      account: scopeHasAccount(form.scope) ? form.account : "",
+      accountGroup: hasAccountGroupAxis ? form.accountGroup : "",
+      asset: !isSpotFundsPnl && scopeHasAsset(form.scope) ? form.asset : "",
       values,
     };
-  }, [form, hasAccountGroupAxis, isSpotFundsPnl, pnlAccount, visibleKinds]);
+  }, [
+    editing,
+    form,
+    hasAccountGroupAxis,
+    isSpotFundsPnl,
+    kinds,
+    pnlAccount,
+    visibleKinds,
+  ]);
 
-  const validation = validateLimit(candidate);
+  const validation = validateLimit(candidate, editing);
+  // Validation names a policy and a field by code; the form names them by label.
+  const validationText = ({ key, values }: FieldError) =>
+    tv(key, {
+      ...values,
+      policy: policyCatalogLabel(t, form.policy),
+      kind: values?.kind && policyFieldLabel(t, form.policy, `${values.kind}`),
+    });
   const policyCount = barrierCount(form, policyCounts, orderSizeCounts);
   const requiresEngineRebuild =
     !isEdit &&
@@ -561,7 +524,7 @@ export function LimitDialog({
 
   const requestSubmit = () => {
     if (validation) {
-      setError(tv(validation.key, validation.values));
+      setError(validationText(validation));
       return;
     }
     if (requiresEngineRebuild) {
@@ -571,33 +534,47 @@ export function LimitDialog({
     void submit();
   };
 
-  const submit = async (missingAccount: MissingAccountPolicy = "reject") => {
+  // An account lookup can change the candidate currency during a write.
+  const snapshot = JSON.stringify([open, form, choosingPolicy, isEdit]);
+  const registration = useAssetConfirmation(snapshot);
+  const submit = async (
+    missingAccount: MissingAccountPolicy = "reject",
+    missingAsset: MissingAssetPolicy = "reject",
+  ) => {
     if (validation) {
-      setError(tv(validation.key, validation.values));
+      setError(validationText(validation));
       setConfirmOpen(false);
       return;
     }
+    const current = registration.begin();
     setBusy(true);
     setError(null);
     try {
       const saveLimit = isEdit ? putLimit : addLimit;
-      await saveLimit(candidate, missingAccount);
-      setConfirmOpen(false);
-      setMissingAccountConfirmOpen(false);
-      onOpenChange(false);
+      await saveLimit(candidate, missingAccount, missingAsset);
+      if (current()) {
+        setConfirmOpen(false);
+        onOpenChange(false);
+      }
       onSaved();
     } catch (err) {
+      if (!current()) return;
       if (
-        missingAccount === "reject" &&
-        err instanceof ApiError &&
-        err.code === "account_missing"
+        registration.askWrite(
+          err,
+          candidate.account,
+          candidate.asset,
+          missingAccount,
+          missingAsset,
+          submit,
+          "policies",
+        )
       ) {
         setConfirmOpen(false);
-        setMissingAccountConfirmOpen(true);
-        setBusy(false);
         return;
       }
       setError(errMessage(err));
+    } finally {
       setBusy(false);
     }
   };
@@ -628,6 +605,7 @@ export function LimitDialog({
 
           {choosingPolicy ? (
             <PolicyPicker
+              allowed={(policy) => canWriteLimit(can, policy, "post")}
               onSelect={(policy) => {
                 setPolicy(policy);
                 setChoosingPolicy(false);
@@ -635,13 +613,44 @@ export function LimitDialog({
             />
           ) : (
             <>
-              <div className="flex flex-col gap-y-4">
+              <fieldset disabled={busy} className="flex flex-col gap-y-4">
                 {isSpotFundsPnl && (
-                  <p className="text-xs text-muted-lt">
-                    {form.policy === "spot_funds_pnl_bounds_kill_switch"
-                      ? t("dialog.fxFailSafeNote")
-                      : t("dialog.positionFailSafeNote")}
-                  </p>
+                  <div className="flex flex-col gap-1">
+                    <p className="text-xs text-muted-lt">
+                      <span id="limit-fail-safe-title">
+                        {form.policy === "spot_funds_pnl_bounds_kill_switch"
+                          ? t("dialog.fxFailSafeTitle")
+                          : t("dialog.positionFailSafeTitle")}
+                      </span>{" "}
+                      <span>
+                        {form.policy === "spot_funds_pnl_bounds_kill_switch"
+                          ? t("dialog.fxFailSafeNote")
+                          : t("dialog.positionFailSafeNote")}
+                      </span>
+                    </p>
+                    <DetailsLink
+                      href={articleLink(i18n.language, {
+                        slug: "loss-limit",
+                        section: "missing-price",
+                      })}
+                      titleId="limit-fail-safe-title"
+                    />
+                  </div>
+                )}
+                {checksHeldQuotes && pnlCurrency && (
+                  <HeldQuoteWarning
+                    key={`${form.scope} ${accountSearch} ${accountGroupSearch}`}
+                    currency={pnlCurrency}
+                    account={isAccountPnl ? accountSearch : undefined}
+                    groupCode={
+                      hasAccountGroupAxis ? accountGroupSearch : undefined
+                    }
+                    describe={(pairs) =>
+                      form.policy === "spot_funds_pnl_bounds_kill_switch"
+                        ? t("dialog.heldWithoutQuoteRealized", { pairs })
+                        : t("dialog.heldWithoutQuoteOpen", { pairs })
+                    }
+                  />
                 )}
 
                 <div className="grid grid-cols-2 gap-3">
@@ -653,7 +662,12 @@ export function LimitDialog({
                           {policyCatalogLabel(t, form.policy)}
                         </p>
                         {catalogEntry && (
-                          <PolicyWikiLink entry={catalogEntry} />
+                          <DetailsLink
+                            href={policyDetailsHref(
+                              catalogEntry,
+                              i18n.language,
+                            )}
+                          />
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
@@ -676,7 +690,7 @@ export function LimitDialog({
                     <Select
                       value={form.scope}
                       onValueChange={setScope}
-                      disabled={isEdit}
+                      disabled={isEdit || busy}
                     >
                       <SelectTrigger>
                         <SelectValue />
@@ -704,17 +718,15 @@ export function LimitDialog({
                           {t("dialog.account")}
                         </Label>
                         <Autocomplete
+                          trim={true}
                           id="limit-account"
                           value={form.account}
                           spellCheck={false}
-                          placeholder={t("dialog.accountPlaceholder")}
+                          placeholder={t("accounts:createAccount.codeLabel")}
                           disabled={isEdit}
                           suggestions={searchableAccountSuggestions}
                           onChange={(v) =>
                             setForm((prev) => ({ ...prev, account: v }))
-                          }
-                          onSuggestionSelect={(account) =>
-                            setForm((prev) => ({ ...prev, account }))
                           }
                           onClear={() =>
                             setForm((prev) => ({ ...prev, account: "" }))
@@ -729,10 +741,11 @@ export function LimitDialog({
                           {t("dialog.accountGroup")}
                         </Label>
                         <Autocomplete
+                          trim={true}
                           id="limit-account-group"
                           value={form.accountGroup}
                           spellCheck={false}
-                          placeholder={t("dialog.accountGroupPlaceholder")}
+                          placeholder={t("accounts:createGroup.codeLabel")}
                           disabled={isEdit}
                           suggestions={searchableAccountGroupSuggestions}
                           onChange={(v) =>
@@ -749,10 +762,11 @@ export function LimitDialog({
                       <div className="flex flex-col gap-y-1.5">
                         <Label htmlFor="limit-asset">{t("dialog.asset")}</Label>
                         <Autocomplete
+                          trim={true}
                           id="limit-asset"
                           value={form.asset}
                           spellCheck={false}
-                          placeholder={t("dialog.assetPlaceholder")}
+                          placeholder={t("assets:createAsset.codeLabel")}
                           disabled={isEdit}
                           suggestions={searchableAssetSuggestions}
                           onChange={(v) =>
@@ -775,8 +789,17 @@ export function LimitDialog({
                 {limitPolicyHasMode(form.policy) && (
                   <div className="flex flex-col gap-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <Label>{t("ruleMode.label")}</Label>
-                      <VideoGuideButton video="orderReview" />
+                      <Label id="limit-rule-mode">{t("ruleMode.label")}</Label>
+                      <div className="flex items-center gap-1">
+                        <DetailsLink
+                          href={articleLink(i18n.language, {
+                            slug: "order-review",
+                            section: "ask-or-reject",
+                          })}
+                          titleId="limit-rule-mode"
+                        />
+                        <VideoGuideButton video="orderReview" />
+                      </div>
                     </div>
                     <ChoiceCards
                       label={t("ruleMode.label")}
@@ -816,16 +839,36 @@ export function LimitDialog({
                     const isDuration = kind === "window";
                     const isCurrency = kind === "currency";
                     const isMode = kind === "mode";
+                    const kindVideo = KIND_VIDEOS.get(kind);
+                    const label = (
+                      <Label
+                        id={`kind-${kind}-label`}
+                        htmlFor={isMode ? undefined : `kind-${kind}`}
+                      >
+                        {fieldLabel}
+                      </Label>
+                    );
                     const chosenMode = form.values[kind];
+                    const value = form.values[kind] ?? "";
+                    // An empty optional ceiling is unset, not refused.
+                    const refusal =
+                      kind !== "max_orders" && value !== ""
+                        ? validateKindValue(form.policy, kind, value)
+                        : null;
                     const currencyValidationError =
                       isCurrency &&
                       (validation?.key === "limit.pnlCurrencyRequired" ||
                         validation?.key.startsWith("asset."));
                     return (
                       <div key={kind} className="flex flex-col gap-y-1.5">
-                        <Label htmlFor={isMode ? undefined : `kind-${kind}`}>
-                          {fieldLabel}
-                        </Label>
+                        {kindVideo === undefined ? (
+                          label
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            {label}
+                            <VideoGuideButton video={kindVideo} />
+                          </div>
+                        )}
                         {isMode ? (
                           <>
                             <SpotFundsModeCards
@@ -833,6 +876,12 @@ export function LimitDialog({
                               value={
                                 isSpotFundsLimitMode(chosenMode)
                                   ? chosenMode
+                                  : null
+                              }
+                              stored={
+                                isEdit &&
+                                isSpotFundsLimitMode(editing.values[kind])
+                                  ? editing.values[kind]
                                   : null
                               }
                               onChange={(mode) => setValue(kind, mode)}
@@ -844,13 +893,16 @@ export function LimitDialog({
                           </>
                         ) : isDuration ? (
                           <DurationPicker
+                            validate={validateDurationString}
                             id={`kind-${kind}`}
                             value={form.values[kind] ?? ""}
                             onChange={(v) => setValue(kind, v)}
+                            disabled={busy}
                           />
                         ) : isCurrency ? (
                           <>
                             <Autocomplete
+                              trim={true}
                               id={`kind-${kind}`}
                               value={
                                 pnlAccount
@@ -866,7 +918,7 @@ export function LimitDialog({
                               placeholder={
                                 pnlAccount
                                   ? undefined
-                                  : t("dialog.currencyPlaceholder")
+                                  : t("assets:createAsset.codeLabel")
                               }
                               spellCheck={false}
                               aria-invalid={
@@ -905,14 +957,19 @@ export function LimitDialog({
                           <>
                             <NumberStepper
                               id={`kind-${kind}`}
-                              value={form.values[kind] ?? ""}
+                              value={value}
                               spellCheck={false}
                               min={
-                                kind === "max_orders" || kind === "max_position"
+                                kind === "max_orders" ||
+                                kind === "max_position" ||
+                                kind === "max_short"
                                   ? "0"
                                   : null
                               }
                               integerOnly={kind === "max_orders"}
+                              customValidity={
+                                refusal ? validationText(refusal) : undefined
+                              }
                               valueType={
                                 kind === "max_quantity" ? "quantity" : undefined
                               }
@@ -923,6 +980,15 @@ export function LimitDialog({
                             <p className="text-[0.6875rem] text-muted">
                               {fieldHint}
                             </p>
+                            {kind === "max_short" && (
+                              <DetailsLink
+                                href={articleLink(i18n.language, {
+                                  slug: "positions-and-short-sales",
+                                  section: "buy-back",
+                                })}
+                                titleId={`kind-${kind}-label`}
+                              />
+                            )}
                           </>
                         )}
                       </div>
@@ -952,7 +1018,7 @@ export function LimitDialog({
                     {pnlAccount &&
                     validation.key === "limit.pnlCurrencyRequired"
                       ? t("dialog.accountCurrencyMissingHint")
-                      : tv(validation.key, validation.values)}
+                      : validationText(validation)}
                   </p>
                 )}
                 {error && !confirmOpen && (
@@ -961,7 +1027,7 @@ export function LimitDialog({
                     onDismiss={() => setError(null)}
                   />
                 )}
-              </div>
+              </fieldset>
 
               <DialogFooter>
                 <Button
@@ -984,6 +1050,7 @@ export function LimitDialog({
           )}
         </DialogContent>
       </Dialog>
+      {registration.dialog}
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1007,40 +1074,6 @@ export function LimitDialog({
               disabled={busy}
             >
               {t("restartConfirm.confirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog
-        open={missingAccountConfirmOpen}
-        onOpenChange={setMissingAccountConfirmOpen}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("missingAccountConfirm.title")}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("missingAccountConfirm.description", {
-                account: candidate.account,
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {error && (
-            <ErrorBanner message={error} onDismiss={() => setError(null)} />
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>
-              {tc("actions.cancel")}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault();
-                void submit("create");
-              }}
-              disabled={busy}
-            >
-              {t("missingAccountConfirm.confirm")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

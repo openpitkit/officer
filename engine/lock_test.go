@@ -90,50 +90,46 @@ func TestLockSeam_RoundTripExact(t *testing.T) {
 	}
 }
 
-// TestLockDisplayPrices_FromStoredBlob checks the display-price helper
-// deserializes a stored lock blob and returns its prices in iteration order, the
-// seam the presentation layer calls to render an order's locked prices.
-func TestLockDisplayPrices_FromStoredBlob(t *testing.T) {
+func TestLockSettlementPrice(t *testing.T) {
 	t.Parallel()
-	blob, err := marshalLock(lockFromPrices(t, "100.25", "99.5"))
+	order := testOrder()
+	if price, err := LockSettlementPrice(nil, order); err != nil || price != "" {
+		t.Fatalf("no reservation: price = %q, err = %v", price, err)
+	}
+	foreign, err := param.NewPriceFromString("900")
 	if err != nil {
-		t.Fatalf("marshalLock: %v", err)
+		t.Fatal(err)
 	}
-
-	prices, err := lockDisplayPrices(blob)
-	if err != nil {
-		t.Fatalf("lockDisplayPrices: %v", err)
-	}
-	// Compare numerically to tolerate the binding's decimal scale formatting.
-	want := []string{"100.25", "99.5"}
-	if len(prices) != len(want) {
-		t.Fatalf("display prices = %v, want %d entries", prices, len(want))
-	}
-	for i := range prices {
-		got, err := param.NewPriceFromString(prices[i])
-		if err != nil {
-			t.Fatalf("parse display price %q: %v", prices[i], err)
-		}
-		wantPrice, _ := param.NewPriceFromString(want[i])
-		if got.Compare(wantPrice) != 0 {
-			t.Fatalf("display price[%d] = %s, want %s", i, prices[i], want[i])
-		}
-	}
-}
-
-// TestLockDisplayPrices_EmptyMeansNoCapturedLock checks a nil/empty stored BLOB
-// means no lock was captured: the helper returns an empty slice with no error
-// rather than failing to decode.
-func TestLockDisplayPrices_EmptyMeansNoCapturedLock(t *testing.T) {
-	t.Parallel()
-	for _, blob := range [][]byte{nil, {}} {
-		prices, err := lockDisplayPrices(blob)
-		if err != nil {
-			t.Fatalf("lockDisplayPrices(empty): %v", err)
-		}
-		if len(prices) != 0 {
-			t.Fatalf("empty lock must yield no prices, got %v", prices)
-		}
+	for _, tc := range []struct {
+		name   string
+		prices []string
+		want   string
+	}{
+		{"missing", nil, ""},
+		{"single", []string{"100.25"}, "100.25"},
+		{"zero", []string{"0"}, "0"},
+		{"negative", []string{"-17.5"}, "-17.5"},
+		{"duplicate", []string{"10", "10"}, ""},
+		{"ambiguous", []string{"10", "11"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lock := lockFromPrices(t, tc.prices...)
+			for _, otherGroup := range []bool{false, true} {
+				if otherGroup {
+					if err := lock.PushMany([]pretrade.Entry{{PolicyGroupID: 1, Price: foreign}}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				blob, err := lock.MarshalMsgpack()
+				if err != nil {
+					t.Fatal(err)
+				}
+				price, err := LockSettlementPrice(blob, order)
+				if (err != nil) != (tc.want == "") || price != tc.want {
+					t.Fatalf("other group %t: price = %q, err = %v, want %q", otherGroup, price, err, tc.want)
+				}
+			}
+		})
 	}
 }
 

@@ -16,26 +16,37 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import type { ShieldCheck } from "lucide-react";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
+
+import { DetailsLink } from "@/components/DetailsLink";
 
 /**
  * One section of the welcome, set off by a rule above it: an icon and a
- * heading, then its content.
+ * heading with the link to the page that explains it, then its content.
  */
 export function Section({
   children,
+  detailsHref,
   icon: Icon,
   label,
 }: {
   children: ReactNode;
+  /** The page that explains the section. */
+  detailsHref?: string;
   icon: typeof ShieldCheck;
   label: string;
 }) {
+  const titleId = useId();
   return (
     <section className="border-t border-border pt-4">
       <div className="mb-2 flex items-center gap-2">
         <Icon className="h-4 w-4 text-accent" />
-        <h3 className="text-sm font-bold text-text">{label}</h3>
+        <h3 id={titleId} className="mr-auto text-sm font-bold text-text">
+          {label}
+        </h3>
+        {detailsHref !== undefined && (
+          <DetailsLink href={detailsHref} titleId={titleId} />
+        )}
       </div>
       {children}
     </section>

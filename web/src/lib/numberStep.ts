@@ -31,14 +31,14 @@ export function isUnsignedIntegerEdit(value: string): boolean {
   return /^[0-9]*$/.test(value);
 }
 
+/** Whether an optional decimal field is empty or holds a plain decimal. */
 export function isDecimalString(value: string): boolean {
-  const trimmed = value.trim();
-  return trimmed === "" || DECIMAL_PATTERN.test(trimmed);
+  return value === "" || isUnpaddedDecimalString(value);
 }
 
 /** Whether a required decimal field is syntactically valid and non-negative. */
 export function isNonNegativeDecimalString(value: string): boolean {
-  const decimal = parseDecimal(value);
+  const decimal = isUnpaddedDecimalString(value) ? parseDecimal(value) : null;
   return decimal !== null && decimal.units >= 0n;
 }
 
@@ -48,10 +48,11 @@ export function isPositiveDecimalString(value: string): boolean {
   return decimal !== null && decimal.units > 0n;
 }
 
-/** Whether a leaves field contains a required plain decimal. Values travel
- *  verbatim; the API owns the sign and value constraints. */
-export function isOpenQuantityString(value: string): boolean {
-  return value !== "" && value === value.trim() && isDecimalString(value);
+/** Whether a required field holds a plain decimal with no surrounding
+ *  whitespace, so the value can travel verbatim. The caller owns the sign and
+ *  range rules. */
+export function isUnpaddedDecimalString(value: string): boolean {
+  return DECIMAL_PATTERN.test(value);
 }
 
 /** Whether an optional decimal field is empty or strictly positive. */
@@ -59,21 +60,56 @@ export function isOptionalPositiveDecimalString(value: string): boolean {
   return value.trim() === "" || isPositiveDecimalString(value);
 }
 
-/** Whether an optional integer field is empty or a non-negative integer. */
-export function isOptionalNonNegativeIntegerString(value: string): boolean {
-  const trimmed = value.trim();
-  return trimmed === "" || /^\d+$/.test(trimmed);
+/** Why a number field refuses a text, as a key of `common:filters`. */
+export type NumberTextRefusal =
+  "invalidNumber" | "invalidWholeNumber" | "signNotAllowed";
+
+/** The refusal of a number field's text, or null for a text it accepts. Only
+ *  an empty text is an empty value. An unsigned field refuses a minus and
+ *  leaves a plus, which changes no number, to its parent. */
+export function numberTextRefusal(
+  value: string,
+  { integerOnly, signed }: { integerOnly: boolean; signed: boolean },
+): NumberTextRefusal | null {
+  if (integerOnly) {
+    return isUnsignedIntegerEdit(value) ? null : "invalidWholeNumber";
+  }
+  if (!isDecimalString(value)) {
+    return "invalidNumber";
+  }
+  return !signed && value.startsWith("-") ? "signNotAllowed" : null;
 }
 
-function parseDecimal(value: string): DecimalValue | null {
-  const match = DECIMAL_PATTERN.exec(value.trim());
+/** Drop the group separators of a number printed by `formatDecimal`. Any other
+ *  text is returned as it is. */
+export function ungroupDecimalString(value: string): string {
+  if (!/^[+-]?\d{1,3}(?:\u202f\d{3})+(?:\.\d+)?$/.test(value)) {
+    return value;
+  }
+  return value.replace(/\u202f/g, "");
+}
+
+/** The sign and the digits on both sides of the point of a plain decimal, or
+ *  null for any other text. */
+export function decimalParts(
+  value: string,
+): { sign: string; integer: string; fraction: string } | null {
+  const match = DECIMAL_PATTERN.exec(value);
   if (match === null) {
     return null;
   }
+  const [, sign, integer = "", fraction = "", leadingFraction = ""] = match;
+  return { sign, integer, fraction: fraction || leadingFraction };
+}
 
-  const [, sign, intPart = "", fracPart = "", leadingFracPart = ""] = match;
-  const fraction = fracPart === "" ? leadingFracPart : fracPart;
-  const digits = `${intPart || "0"}${fraction}`.replace(/^0+(?=\d)/, "");
+function parseDecimal(value: string): DecimalValue | null {
+  const parts = decimalParts(value.trim());
+  if (parts === null) {
+    return null;
+  }
+
+  const { sign, integer, fraction } = parts;
+  const digits = `${integer || "0"}${fraction}`.replace(/^0+(?=\d)/, "");
   const magnitude = BigInt(digits === "" ? "0" : digits);
   return {
     scale: fraction.length,
@@ -130,8 +166,8 @@ export function isDecimalRangeValid(
   if (!isDecimalString(max)) {
     return false;
   }
-  const minEmpty = min.trim() === "";
-  const maxEmpty = max.trim() === "";
+  const minEmpty = min === "";
+  const maxEmpty = max === "";
   if (minEmpty || maxEmpty) {
     return minEmpty && maxEmpty;
   }
@@ -144,21 +180,21 @@ export function isNonNegativeIntegerRangeValid(
   min: string,
   max: string,
 ): boolean {
-  if (!isOptionalNonNegativeIntegerString(min)) {
+  if (!isUnsignedIntegerEdit(min)) {
     return false;
   }
   if (operator !== "between") {
     return true;
   }
-  if (!isOptionalNonNegativeIntegerString(max)) {
+  if (!isUnsignedIntegerEdit(max)) {
     return false;
   }
-  const minEmpty = min.trim() === "";
-  const maxEmpty = max.trim() === "";
+  const minEmpty = min === "";
+  const maxEmpty = max === "";
   if (minEmpty || maxEmpty) {
     return minEmpty && maxEmpty;
   }
-  return BigInt(min.trim()) <= BigInt(max.trim());
+  return BigInt(min) <= BigInt(max);
 }
 
 function absDecimal(value: DecimalValue): DecimalValue {

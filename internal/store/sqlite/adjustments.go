@@ -35,6 +35,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // adjustmentSelect is the shared projection for adjustment reads. The JOINs
@@ -76,7 +77,7 @@ func appendAdjustment(
 	q sqlQueryer,
 	rec domain.AccountAdjustmentRecord,
 ) (domain.AccountAdjustmentRecord, error) {
-	if err := requireSource("adjustment", rec.Source); err != nil {
+	if err := relational.RequireSource("adjustment", rec.Source); err != nil {
 		return rec, err
 	}
 	typeID, err := adjustmentTypeID(dictionaries, rec.Request.Type)
@@ -87,15 +88,15 @@ func appendAdjustment(
 	if !ok {
 		return rec, fmt.Errorf("store: append adjustment: queryer cannot execute")
 	}
-	accountID, err := resolveAccountID(ctx, q, rec.Account)
+	accountID, err := relational.ResolveAccountID(ctx, q, rec.Account)
 	if err != nil {
 		return rec, err
 	}
-	assetID, err := resolveAssetID(ctx, q, rec.Asset)
+	assetID, err := relational.ResolveAssetID(ctx, q, rec.Asset)
 	if err != nil {
 		return rec, err
 	}
-	principalID, err := resolveOptionalPrincipalID(ctx, q, rec.Principal)
+	principalID, err := relational.ResolveOptionalPrincipalID(ctx, q, rec.Principal)
 	if err != nil {
 		return rec, domain.Internal(err)
 	}
@@ -104,12 +105,12 @@ func appendAdjustment(
 	if err != nil {
 		return rec, fmt.Errorf("store: marshal adjustment request: %w", err)
 	}
-	outcomeJSON, err := marshalAdjustmentOutcome(rec)
+	outcomeJSON, err := relational.MarshalAdjustmentOutcome(rec)
 	if err != nil {
 		return rec, err
 	}
 
-	status := adjustmentStatus(rec)
+	status := relational.AdjustmentStatus(rec)
 	sourceID, err := dictionaries.id(sourceKindTable, "source", string(rec.Source))
 	if err != nil {
 		return rec, domain.Internal(err)
@@ -150,8 +151,8 @@ func appendAdjustment(
 	return rec, nil
 }
 
-// RecordAccountAdjustment writes the balance snapshot command, adjustment
-// record, and audit row in one SQLite transaction.
+// RecordAccountAdjustment applies an acceptance through settleBalanceTx in
+// the transaction that records the decision and its audit.
 func (r *realmStore) RecordAccountAdjustment(
 	ctx context.Context, in fwstore.AccountAdjustmentPersistence,
 ) (domain.AccountAdjustmentRecord, error) {
@@ -176,21 +177,17 @@ func (r *realmStore) recordAccountAdjustment(
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	if in.UpsertBalance != nil {
-		if err := upsertBalancesTx(ctx, tx, []domain.Balance{*in.UpsertBalance}); err != nil {
-			return domain.AccountAdjustmentRecord{}, err
-		}
+	changes, err := in.Adjustment.BalanceChanges()
+	if err != nil {
+		return domain.AccountAdjustmentRecord{}, err
 	}
-	if in.DeleteBalance != nil {
-		if _, err := tx.ExecContext(
-			ctx,
-			`DELETE FROM balance
-			 WHERE account_id = (SELECT id FROM account WHERE code = ?)
-			   AND asset_id   = (SELECT id FROM asset   WHERE code = ?)`,
-			in.DeleteBalance.Account.String(), in.DeleteBalance.Asset,
-		); err != nil {
-			return domain.AccountAdjustmentRecord{},
-				fmt.Errorf("store: delete adjustment balance: %w", err)
+	if len(changes) != 0 {
+		accountID, err := relational.ResolveAccountID(ctx, tx, in.Adjustment.Account)
+		if err != nil {
+			return domain.AccountAdjustmentRecord{}, domain.Internal(err)
+		}
+		if err := settleBalancesTx(ctx, tx, accountID, changes, false); err != nil {
+			return domain.AccountAdjustmentRecord{}, err
 		}
 	}
 	stored, err := appendAdjustment(ctx, dictionaries, tx, in.Adjustment)
@@ -205,76 +202,6 @@ func (r *realmStore) recordAccountAdjustment(
 			fmt.Errorf("store: commit account adjustment tx: %w", err)
 	}
 	return stored, nil
-}
-
-func upsertBalancesTx(
-	ctx context.Context, tx *sql.Tx, balances []domain.Balance,
-) error {
-	for _, b := range balances {
-		accountID, err := resolveAccountID(ctx, tx, b.Account)
-		if err != nil {
-			return fmt.Errorf("store: balance account %q: %w", b.Account, domain.Internal(err))
-		}
-		assetID, err := resolveAssetID(ctx, tx, b.Asset)
-		if err != nil {
-			return fmt.Errorf(
-				"store: balance asset %q for account %q: %w",
-				b.Asset, b.Account, domain.Internal(err),
-			)
-		}
-		available := settleOrZero(b.Available)
-		held := settleOrZero(b.Held)
-		incoming := settleOrZero(b.Incoming)
-		if balanceAmountsEmpty(
-			available,
-			held,
-			incoming,
-			b.RealizedPnl,
-			string(b.RealizedPnlHaltReason),
-			b.AverageEntryPrice,
-		) {
-			if _, err := tx.ExecContext(
-				ctx,
-				`DELETE FROM balance WHERE account_id = ? AND asset_id = ?`,
-				accountID,
-				assetID,
-			); err != nil {
-				return fmt.Errorf(
-					"store: prune empty adjustment balance %s/%s: %w",
-					b.Account,
-					b.Asset,
-					err,
-				)
-			}
-			continue
-		}
-		updatedAt := nowStr()
-		if !b.UpdatedAt.IsZero() {
-			updatedAt = timeStr(b.UpdatedAt)
-		}
-		if _, err := tx.ExecContext(
-			ctx,
-			`INSERT INTO balance
-			 (account_id, asset_id, available, held,
-			  incoming, realized_pnl, realized_pnl_halt_reason, average_entry_price, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT(account_id, asset_id) DO UPDATE SET
-			  available = excluded.available,
-			  held = excluded.held,
-			  incoming = excluded.incoming,
-			  realized_pnl = excluded.realized_pnl,
-			  realized_pnl_halt_reason = excluded.realized_pnl_halt_reason,
-			  average_entry_price = excluded.average_entry_price,
-			  updated_at = excluded.updated_at`,
-			accountID, assetID,
-			available, held, incoming,
-			nullablePnl(b.RealizedPnl, b.RealizedPnlHaltReason), b.RealizedPnlHaltReason,
-			b.AverageEntryPrice, updatedAt,
-		); err != nil {
-			return fmt.Errorf("store: balance %s/%s: %w", b.Account, b.Asset, err)
-		}
-	}
-	return nil
 }
 
 // ListAdjustments returns the most recent n adjustment, newest first. A
@@ -344,6 +271,10 @@ func (r *realmStore) ListAdjustments(
 func (r *realmStore) ListAdjustmentRows(
 	ctx context.Context, filter fwstore.AdjustmentListFilter,
 ) (value fwstore.AdjustmentListPage, resultErr error) {
+	sortColumn, sortErr := adjustmentListSortColumn(filter.Sort)
+	if sortErr != nil {
+		return fwstore.AdjustmentListPage{}, sortErr
+	}
 	dictionaries, err := r.dictionaries()
 	if err != nil {
 		return fwstore.AdjustmentListPage{}, err
@@ -368,7 +299,6 @@ LEFT JOIN principal p ON p.id = adj.principal_id` + whereFromClauses(clauses)
 	}
 
 	queryArgs := append([]any{}, args...)
-	sortColumn := adjustmentListSortColumn(filter.Sort)
 	query := adjustmentSelect +
 		whereFromClauses(clauses) +
 		adjustmentListOrderBy(sortColumn, filter.Sort)
@@ -449,7 +379,7 @@ func adjustmentListClauses(
 	return clauses, args, nil
 }
 
-func adjustmentListSortColumn(sort fwstore.SortSpec) string {
+func adjustmentListSortColumn(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		"account":   "a.code",
 		"asset":     "ast.code",
@@ -459,19 +389,17 @@ func adjustmentListSortColumn(sort fwstore.SortSpec) string {
 		"status":    "adj.status_id",
 		"type":      "adj.type_id",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "adj.at"
+	column, err := sortColumnFor(sort, fwstore.AdjustmentSortKeys(), columns, "adj.at")
+	if err != nil {
+		return "", err
 	}
-	return column
+	return column, nil
 }
 
 func adjustmentListOrderBy(sortColumn string, sort fwstore.SortSpec) string {
 	direction := "ASC"
 	tieDirection := "ASC"
-	if sort.Column == "" ||
-		(sortColumn == "adj.at" && sort.Column != "at") ||
-		sort.Descending {
+	if sort.Empty() || sort.Descending {
 		direction = "DESC"
 		tieDirection = "DESC"
 	}
@@ -510,47 +438,12 @@ func scanAdjustmentListRow(
 
 // --- Adjustment helpers ------------------------------------------------------
 
-// adjustmentStatus returns the status string for a record whose outcome is
-// determined by whether Accepted or Rejected is set.
-func adjustmentStatus(rec domain.AccountAdjustmentRecord) domain.AdjustmentStatus {
-	if rec.Rejected != nil {
-		return domain.AdjustmentStatusRejected
-	}
-	return domain.AdjustmentStatusAccepted
-}
-
 // adjustmentTypeID validates the producer-stated type of an adjustment record
 // and resolves its dictionary id. A record without a known type is refused.
 func adjustmentTypeID(
 	dictionaries *enumDictionaries, t domain.AdjustmentType,
 ) (int64, error) {
-	if err := domain.ValidateAdjustmentType(t); err != nil {
-		return 0, err
-	}
-	id, err := dictionaries.id(adjustmentTypeTable, "adjustment type", string(t))
-	return id, domain.Internal(err)
-}
-
-// adjustmentOutcomeEnvelope is the JSON envelope written to the outcome column.
-// Exactly one of Accepted and Rejected is non-nil; this shape is the opaque
-// contract between AppendAdjustment and the ListAdjustments read-back path.
-type adjustmentOutcomeEnvelope struct {
-	Accepted *domain.AdjustmentOutcomeAccepted `json:"accepted,omitempty"`
-	Rejected *domain.AdjustmentOutcomeRejected `json:"rejected,omitempty"`
-}
-
-// marshalAdjustmentOutcome marshals the outcome fields into the opaque JSON
-// envelope that is stored in the outcome column.
-func marshalAdjustmentOutcome(rec domain.AccountAdjustmentRecord) ([]byte, error) {
-	env := adjustmentOutcomeEnvelope{
-		Accepted: rec.Accepted,
-		Rejected: rec.Rejected,
-	}
-	b, err := json.Marshal(env)
-	if err != nil {
-		return nil, fmt.Errorf("store: marshal adjustment outcome: %w", err)
-	}
-	return b, nil
+	return relational.AdjustmentTypeID(dictionaries.id, t)
 }
 
 // scanAdjustment scans one adjustment projection, decoding the external-id
@@ -632,7 +525,7 @@ func adjustmentFromScanned(
 		)
 	}
 
-	var env adjustmentOutcomeEnvelope
+	var env relational.AdjustmentOutcomeEnvelope
 	if err := json.Unmarshal([]byte(outcomeStr), &env); err != nil {
 		// A malformed outcome column is a corrupt row; surface it as an error
 		// rather than masking it.

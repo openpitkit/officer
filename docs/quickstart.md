@@ -2,6 +2,7 @@
 
 This page starts Pit Officer on your own computer with Docker. You need Docker
 and one command. You do not need programming tools, a build, or any settings.
+For a video introduction, watch [What is Pit Officer?](https://youtu.be/AILRFZbGxJs).
 
 A few words used below:
 
@@ -120,8 +121,32 @@ the available balance goes negative. The hold stays in place after confirmation.
 confirmation, Officer deducts the amount needed for the order from the
 available balance, which can go negative.
 **Accounting without blocking** lets the order pass the funds check and keeps
-track of the balance, which can go negative. The setup does not finish until
-you choose a mode. You can change it later on the Policies page.
+track of the balance, which can go negative.
+
+A sale of more of an asset than the account holds counts as lacking funds too.
+To allow such sales, add a position limit for the asset on the Policies page
+and set its **Max short position**: how far below zero sales may take the
+position, open orders included. In any barrier mode this value replaces only
+the check of the asset's holdings. The money side of the sale still follows the
+funds check mode: a sale at a negative price needs money. Barriers in different
+modes act on their own. Within one mode the smaller of **Max position** and
+**Max short position** bounds the sale. A deeper sale is refused or waits for
+review, depending on the barrier mode.
+
+The money from a sale below zero is kept apart as short proceeds and does not
+pay for other buys. Buying back the part of the short that the asset's positive
+incoming amount, usually from open buys, does not cover yet is not refused for
+lack of funds; only the rest needs money, under the funds check mode. An open
+buy-back holds its whole cost, and releases no proceeds until it fills,
+so free money can go negative meanwhile, even for a profitable one, and stay
+negative after a losing one. While free money in a currency is negative, the
+funds check mode also decides a sale that opens or extends a short in that
+currency.
+
+The setup does not finish until you choose a mode. You can change it later on
+the Policies page.
+[Watch a 36-second example of an operator confirming a BTC order](https://www.youtube.com/shorts/Up16qA4Ytn8)
+or [follow the full order review walkthrough](https://youtu.be/qE-WXp3Sz78).
 
 The access step decides how software on this computer gets in. With an access
 token - a secret that software must show - the REST API and MCP, described
@@ -230,25 +255,39 @@ docker rm pit-officer
 docker run -d --name pit-officer --restart unless-stopped -p 127.0.0.1:8787:8787 -v pit-officer-data:/data ghcr.io/openpitkit/officer
 ```
 
-To stay on one version, or to go back to an earlier one, put the version after
-a colon. The versions are listed on the
+To stay on one version, put the version after a colon in `docker pull` and
+`docker run`, for example `ghcr.io/openpitkit/officer:0.4.0`. The versions are
+listed on the
 [releases page](https://github.com/openpitkit/officer/releases); write them
-without the leading `v`. For example, for version 0.1.0:
-
-```sh
-docker pull ghcr.io/openpitkit/officer:0.1.0
-docker stop pit-officer
-docker rm pit-officer
-docker run -d --name pit-officer --restart unless-stopped -p 127.0.0.1:8787:8787 -v pit-officer-data:/data ghcr.io/openpitkit/officer:0.1.0
-```
-
-To go back, then restore the backup you made before the upgrade. In the panel,
-open Service, select the Database tab, find the Database backup card, and
-select Restore. Keep All data checked, choose "Delete selected data, then
-restore", choose the backup file, select Restore, and confirm.
+without the leading `v`.
 
 If the panel then shows a red NON-RELEASE banner and asks which data to use, see
 [The panel asks which data to use](#the-panel-asks-which-data-to-use).
+
+To go back to an earlier version, start it on a new volume and restore there the
+backup you made before the upgrade. Never start it on the volume a newer version
+has used: it does not refuse, but it may not start, or it ignores what only the
+newer version stores, and an archived account can trade again. For example, for
+version 0.4.0:
+
+```sh
+docker pull ghcr.io/openpitkit/officer:0.4.0
+docker stop pit-officer
+docker rm pit-officer
+docker run -d --name pit-officer --restart unless-stopped -p 127.0.0.1:8787:8787 -v pit-officer-data-0.4.0:/data ghcr.io/openpitkit/officer:0.4.0
+```
+
+The new volume is empty, so finish the [first-run setup](#open-the-panel) again:
+a backup carries no panel password, access tokens or private signing key. Then
+open Service, select the Database tab, find the Database backup card, and select
+Restore. Keep All data checked, choose "Delete selected data, then restore",
+choose the backup file, select Restore, and confirm. If the panel reports a
+network error, Officer is restarting: wait until it is ready, then check that
+your accounts are back.
+
+While you stay on that version, use the new volume in every command on this
+page. The volume `pit-officer-data` keeps the newer version's data: to return to
+it, run the newer version on that volume again.
 
 <details>
 <summary>What these commands do</summary>
@@ -257,17 +296,17 @@ If the panel then shows a red NON-RELEASE banner and asks which data to use, see
   Without a version after the colon, the image is the newest release.
 - `docker stop` and `docker rm` remove only the old container. Without them,
   `docker run` fails, because the name `pit-officer` is taken.
-- `docker run` creates a new container from the new image, with the same name,
-  port and volume. Pass the same extra settings you gave before, for example a
-  master key.
+- `docker run` creates a new container from the new image, with the same name
+  and port. An upgrade keeps the volume; going back takes a new one. Pass the
+  same extra settings you gave before, for example a master key.
 - Your data lives in the volume `pit-officer-data`, not in the container, so it
   survives the upgrade, and the new version opens it.
 - A version after the colon keeps Officer on that version: `docker pull` never
   brings a newer one. To move on, run the commands with the new version, or
   without a version for the newest.
 - Docker cannot take an upgrade back. The backup file is your way back: going
-  back restores your data as it was when you made the backup, and loses what
-  changed after that.
+  back restores your data as it was when you made the backup. What changed after
+  that stays only in the volume of the newer version.
 - When a new version changes how it stores data, Officer itself first keeps a
   copy of the database in the volume. After the upgrade, the Service page offers
   the copy for download. Download and keep it; Officer never deletes it
@@ -332,6 +371,12 @@ without starting the release. Download the new image with
 with the release still stopped. A build from another commit
 asks again and deletes the previous build's data at startup, even if that
 build is still running. Never run both on the volume at once.
+
+## Local address when running from source
+
+The `just run-serve*` recipes, including `just run-serve-debug-dev`, listen on
+<http://127.0.0.1:61207> by default. If the port is occupied, startup fails.
+Set `PIT_OFFICER_HTTP_ADDR` to use a different address.
 
 ## Choose a database when running the binary
 
@@ -525,7 +570,17 @@ In the panel, set up an account, an instrument, its market data, and the
 policies. Starting Officer does not do that for you. Nothing trades until you
 add a trading connection.
 
-For paper trading without a venue, follow the [test trading guide](test_trading.md).
+For a broker's paper account, follow the
+[Alpaca Paper walkthrough for 0.5.0](alpaca_paper.md).
+For paper trading without a venue, follow the [Execution guide](test_trading.md).
+
+Before giving a bot access, try two controls on a paper account.
+[Limit orders to one per minute](https://www.youtube.com/shorts/6E_YQlsxV3Q)
+and repeat a buy to see which request reaches the broker. Then
+[block the account](https://www.youtube.com/shorts/Vp_p7Exm4kI)
+and preview another buy. The block refuses new orders, a sale of your shares
+included, and leaves the shares in place. Orders already at the broker stay
+there and can still fill: cancel them at the broker.
 
 Approval signing is off on a fresh Officer. The first-run setup offers to turn
 it on. To turn it on later:

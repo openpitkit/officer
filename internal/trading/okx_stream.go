@@ -294,7 +294,7 @@ func (c *okxConnector) parseOKXOrder(
 	if json.Unmarshal(fields["clOrdId"], &clOrdID) != nil {
 		return nil, venueStreamUnparsable(health.DiagError, okxRefUnreadable, venueStreamDropped)
 	}
-	clientID, own := okxOfficerID(clOrdID)
+	clientID, own := spotOfficerID(clOrdID)
 	if !own {
 		return nil, nil
 	}

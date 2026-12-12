@@ -51,22 +51,34 @@ const healthToolDescription = "Report Pit Officer deployment health: per-node " 
 	"and no order-flow control."
 
 const getAccountStateToolName = "get_account_state"
-const getAccountStateToolDescription = "Return account row and its " +
-	"account-scoped risk barriers, each with the fields add_limit and update_limit " +
-	"take, the rate window as windowMs in milliseconds. " +
-	limitRuleModeDescription + "Read-only - no secrets, no " +
+const getAccountStateToolDescription = "Return the account row and its account-scoped " +
+	"risk barriers alongside the realm-wide duplicate order limit. " +
+	"list_accounts carries the account P&L and its pnlHaltReason; missing_fx " +
+	"means a trade, commission or proceeds release needed a quote to the account currency that " +
+	"was missing. See list_balances and its unrealizedPnlMissingQuotes for " +
+	"currently missing quotes. For balances with neither an average entry price nor " +
+	"halted P&L, ask an operator to inspect Market data. An operator adds the pair " +
+	"under Market data, restarts the feeds, waits for its quote, then uses adjustments " +
+	"to restore all lost average entry prices and short proceeds costs, then halted position realized P&L, " +
+	"then resets account realized P&L and unblocks the account last if this stop blocked it. " +
+	"Each barrier has the fields add_limit and update_limit take, " +
+	"the rate window as windowMs in milliseconds. " +
+	limitRuleModeDescription + positionCeilingsDescription + agentShortCeilingDescription + "Read-only - no secrets, no " +
 	"order-flow control."
 
 const getLimitsToolName = "get_limits"
-const getLimitsToolDescription = "Return risk barriers and P&L-bound currencies, " +
-	"optionally filtered by account; each barrier has the fields add_limit and " +
+const getLimitsToolDescription = "Return the realm-wide duplicate order limit even with an account filter. " +
+	"Return risk barriers and P&L-bound currencies for the selected accounts. " +
+	"Each barrier has the fields add_limit and " +
 	"update_limit take, the rate window as windowMs in milliseconds. " +
-	limitRuleModeDescription + "Read-only - no " +
+	limitRuleModeDescription + positionCeilingsDescription + agentShortCeilingDescription + "Read-only - no " +
 	"secrets, no order-flow control."
 
 const limitRuleModeDescription = "Rate, order-size, position and P&L-bound barriers " +
 	"carry read-only mode: reject, review_without_hold or review_with_hold. " +
 	"add_limit and update_limit address only their reject barriers. MCP deletes no barrier. "
+
+const agentShortCeilingDescription = "An agent can only keep or lower a stored maxShort, through update_limit. "
 
 const getOrderToolName = "get_order"
 const getOrderToolDescription = "Return one order addressed by its id: " +
@@ -80,12 +92,9 @@ const getAuditToolDescription = "Return recent control-plane audit entries " +
 	"(default 50, max 500). Read-only - no secrets, no order-flow control."
 
 const checkOrderToolName = "check_order"
-const checkOrderToolDescription = "Run a non-mutating pre-trade dry-run for an " +
-	"order: report whether it would pass the engine's risk checks plus the " +
-	"reasons (would-be lock prices on pass, structured rejects and any " +
-	"would-be account block on reject). Submits nothing and changes no state - " +
-	"no order is placed, no funds are reserved. Results can carry review marks, " +
-	"which mean do not send."
+const checkOrderToolDescription = "Preview the current pre-trade verdict (accept, review or reject) without creating an order or reserving funds. " +
+	"The result includes the would-be lock price, any review marks or rejects, and any would-be account block. " +
+	"On review, held indicates whether a permitted submission with the same risk result would reserve funds. A disabled or unauthorized submit_order creates no order."
 
 const setMarketDataInstrumentToolName = "set_market_data_instrument"
 const setMarketDataInstrumentToolDescription = "Enable or disable one " +
@@ -95,10 +104,9 @@ const setMarketDataInstrumentToolDescription = "Enable or disable one " +
 	"by default."
 
 const submitOrderToolName = "submit_order"
-const submitOrderToolDescription = "Submit an order intent through pre-trade " +
-	"and obtain an approval envelope. Mutates engine state and records the " +
-	"pre-trade lock; protected and disabled by default. Returns optional " +
-	"alertFailure (step and message) when the order succeeded but its alert failed."
+const submitOrderToolDescription = "Submit an order locally for a pre-trade decision without sending it to a venue. " +
+	"Returns the approval envelope. A permitted submission that returns review records awaiting_review pending operator approval. " +
+	"Protected and disabled by default. Returns optional alertFailure (step and message) when the order succeeded but its alert failed."
 
 const submitDropCopyOrderToolName = "submit_drop_copy_order"
 const submitDropCopyOrderToolDescription = "Submit a drop-copy order through " +
@@ -115,10 +123,15 @@ const confirmExecutionToolDescription = "Record confirmation history for a " +
 
 const cancelToolName = "cancel"
 const cancelToolDescription = "Cancel an untouched workflow order from the " +
-	"signed hold approval Officer recorded at submit. Optional caller-reported " +
-	"leavesQuantity is recorded verbatim when supplied; the SDK receives the " +
-	"order's own recorded reservation remainder. After execution-report activity, " +
-	"submit an explicit report. " +
+	"signed hold approval Officer recorded at submit. Call only after the venue " +
+	"has confirmed the cancellation: Officer sends nothing to the venue and " +
+	"releases the reserve at once, so while the order still trades there the same " +
+	"money can pay for another one. Optional caller-reported " +
+	"leavesQuantity is recorded verbatim when supplied. For quantity " +
+	"orders, the SDK receives the stored base reserve. For volume orders, " +
+	"it receives the quote budget left after recorded trades, capped by " +
+	"the stored base reserve at the lock price. After execution-report " +
+	"activity, the shortcut is unavailable. " +
 	"Protected and disabled by default."
 
 // RegisterTools registers the Pit Officer MCP tools and catalog entries.
@@ -141,7 +154,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		getAccountStateToolName,
 		"Get account state",
 		getAccountStateToolDescription,
-		"Read an account row and its account-scoped risk barriers.",
+		"Read an account, its risk barriers and the realm-wide duplicate order limit.",
 		false,
 		false,
 		true,
@@ -151,7 +164,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		getLimitsToolName,
 		"Get limits",
 		getLimitsToolDescription,
-		"List configured risk barriers, optionally filtered by account.",
+		"List risk barriers by account or for all accounts. Always include the realm-wide duplicate order limit.",
 		false,
 		false,
 		true,
@@ -208,6 +221,16 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		true,
 	), listTradesHandler)
 	registerTool(reg, descriptor(
+		listBalancesToolName,
+		"List balances",
+		listBalancesToolDescription,
+		"Filter Positions by account, group, asset, amounts or update time. Sort and page through matching rows, including those with only held funds or only realized P&L. Positions show unrealized P&L when available.",
+		false,
+		false,
+		true,
+		true,
+	), listBalancesHandler)
+	registerTool(reg, descriptor(
 		listAccountsToolName,
 		"List accounts",
 		listAccountsToolDescription,
@@ -231,7 +254,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		checkOrderToolName,
 		"Check order",
 		checkOrderToolDescription,
-		"Run a non-mutating pre-trade dry-run for an order (pass/reject + reasons; review marks mean do not send); changes no state.",
+		"Preview the current pre-trade verdict (accept, review or reject) without creating an order or reserving funds.",
 		false,
 		false,
 		true,
@@ -241,7 +264,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		addLimitToolName,
 		"Add limit",
 		addLimitToolDescription,
-		"Add a risk barrier at a new address. A duplicate returns limit_exists. Use update_limit to change it.",
+		"Add a risk barrier at a new address. A duplicate returns limit_exists. update_limit changes an existing barrier.",
 		true,
 		true,
 		true,
@@ -251,7 +274,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		updateLimitToolName,
 		"Update limit",
 		updateLimitToolDescription,
-		"Tighten an existing risk barrier or switch Spot Funds back to Check funds. For keyed policies, a missing barrier returns not_found. Use add_limit to create it.",
+		"Tighten an existing risk barrier or switch Spot Funds back to Check funds. For keyed policies, a missing barrier returns not_found. add_limit creates a new barrier.",
 		true,
 		true,
 		true,
@@ -271,22 +294,39 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		updateAccountToolName,
 		"Update account",
 		updateAccountToolDescription,
-		"Change an account's code and title; a code change is refused while it or its group is blocked, its group carries a group-scoped P&L bound, or it carries its own barrier.",
+		"Archived accounts refuse edits. Change an account's code and title; a code change is refused while it or its group is blocked, its group carries a group-scoped P&L bound, or it carries its own barrier.",
 		true,
 		true,
 		true,
 		false,
 	), updateAccountHandler)
 	registerTool(reg, descriptor(
+		setAccountStatusToolName,
+		"Set account status",
+		setAccountStatusToolDescription,
+		"Archive without changing the block. Refused for unfinished orders, reservations, fee duties, single-account defaults or any rate limit. Agents cannot request active, even as a no-op.",
+		true, true, true, false,
+	), setAccountStatusHandler)
+	registerTool(reg, descriptor(
 		deleteAccountToolName,
 		"Delete account",
 		deleteAccountToolDescription,
-		"Delete an account; refused while it or its group is blocked, its group carries a group-scoped P&L bound, it carries its own barrier, or a rate barrier is configured.",
+		"Delete an account; refused if archived, while it or its group is blocked, its group carries a group-scoped P&L bound, it carries its own barrier, or a rate barrier is configured.",
 		true,
 		true,
 		true,
 		false,
 	), deleteAccountHandler)
+	registerTool(reg, descriptor(
+		armKillswitchToolName,
+		"Block an account",
+		armKillswitchToolDescription,
+		"Block an existing account immediately. MCP cannot unblock it.",
+		true,
+		true,
+		true,
+		false,
+	), armKillswitchHandler)
 	registerTool(reg, descriptor(
 		setAccountCurrencyToolName,
 		"Set account currency",
@@ -301,7 +341,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		applyAdjustmentToolName,
 		"Apply adjustment",
 		applyAdjustmentToolDescription,
-		"Apply a withdrawal, venue fee or correction that lowers the balances of an account's own currency; any other asset, a raise, or a change of the average entry price or realized P&L is refused for an agent.",
+		"Apply a withdrawal, venue fee or correction that lowers the balances of an account's own currency; any other asset, a raise, any shortProceeds object, or a change of the average entry price or realized P&L is refused for an agent.",
 		true,
 		true,
 		true,
@@ -381,7 +421,7 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		submitOrderToolName,
 		"Submit order",
 		submitOrderToolDescription,
-		"Submit an order intent through pre-trade and obtain an approval envelope.",
+		"Submit an order locally for a pre-trade decision without sending it to a venue.",
 		true,
 		true,
 		true,
@@ -433,19 +473,19 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 		false,
 	), reportFillHandler)
 	registerTool(reg, descriptor("send_paper_order", "Send paper order",
-		"Check, hold and send an order to a paper venue. Returns the approval and "+
-			"acknowledged, refused or unknown send outcome. Mutating, protected and "+
-			"disabled by default. send_live_order is the live counterpart. Returns "+
-			"optional alertFailure (step and message) when the order succeeded "+
-			"but its alert failed.",
-		"Check, hold and send an order to a paper venue.",
-		true, true, true, false), sendVenueOrderHandler(frameworkmcp.Source.SendPaperOrder))
+		"Run pre-trade risk checks and send an accepted order to a paper venue. Review defers venue delivery until operator approval. Returns the approval and "+
+			"acknowledged, refused or unknown send outcome. Mutating and enabled by "+
+			"default; the operator can disable it. send_live_order is the live "+
+			"counterpart. Returns optional alertFailure (step and message) when "+
+			"the order succeeded but its alert failed.",
+		"Run pre-trade risk checks and send an accepted order to a paper venue.",
+		true, false, true, true), sendVenueOrderHandler(frameworkmcp.Source.SendPaperOrder))
 	registerTool(reg, descriptor("send_live_order", "Send live order",
-		"Check, hold and send an order to a live venue, with real money. Returns "+
+		"Run pre-trade risk checks and send an accepted order to a live venue with real money. An Execution connection handles the order inside Officer and nothing reaches a venue. Review defers venue delivery until operator approval. Returns "+
 			"the approval and acknowledged, refused or unknown send outcome. "+
 			"Mutating, protected and disabled by default. Returns optional "+
 			"alertFailure (step and message) when the order succeeded but its alert failed.",
-		"Check, hold and send an order to a live venue, with real money.",
+		"Run pre-trade risk checks and send an accepted order to a live venue with real money. An Execution connection handles the order inside Officer and nothing reaches a venue.",
 		true, true, true, false), sendVenueOrderHandler(frameworkmcp.Source.SendLiveOrder))
 	registerTool(reg, descriptor("get_trading", "Get trading",
 		"Read trading providers and connections. Read-only - credentials are never exposed.",
@@ -492,11 +532,11 @@ func RegisterTools(reg *frameworkmcp.ToolRegistry, src frameworkmcp.Source) {
 	registerTool(reg, descriptor("list_trading_destinations", "List trading destinations",
 		"List the trading destinations available to an Officer account. Read-only - credentials are never exposed.",
 		"List the trading destinations available to an Officer account.", false, false, true, true), listTradingDestinationsHandler)
-	registerToolWithSchemas(reg, descriptor("get_test_execution_policy", "Get test execution policy",
-		getTestExecutionPolicyDescription, "Read a test connection's execution policy.",
+	registerToolWithSchemas(reg, descriptor("get_test_execution_policy", "Get execution policy",
+		getTestExecutionPolicyDescription, "Read an Execution connection's execution policy.",
 		false, false, true, true), getTestExecutionPolicyHandler, nil, testExecutionPolicyOutputSchema)
-	registerToolWithSchemas(reg, descriptor("set_test_execution_policy", "Set test execution policy",
-		setTestExecutionPolicyDescription, "Replace only a test connection's execution policy.",
+	registerToolWithSchemas(reg, descriptor("set_test_execution_policy", "Set execution policy",
+		setTestExecutionPolicyDescription, "Replace only an Execution connection's execution policy.",
 		true, true, true, false), setTestExecutionPolicyHandler, nil, testExecutionPolicyOutputSchema)
 }
 
@@ -570,10 +610,12 @@ func registerToolWithSchemas[In, Out any](
 }
 
 func restrictAddLimitInputSchema(schema *jsonschema.Schema) {
-	if schema.Properties["mode"] == nil {
-		panic("add_limit input schema is missing the mode property")
+	for _, name := range []string{"mode", "maxShort"} {
+		if schema.Properties[name] == nil {
+			panic(fmt.Errorf("add_limit input schema is missing the %s property", name))
+		}
+		delete(schema.Properties, name)
 	}
-	delete(schema.Properties, "mode")
 
 	policy := schema.Properties["policy"]
 	if policy == nil {
@@ -658,11 +700,18 @@ func inputSchemaFor[In any]() *jsonschema.Schema {
 	return schema
 }
 
-// outputSchemaFor advertises times as RFC 3339 strings throughout nested outputs.
+// outputSchemaFor preserves the duplicate threshold minimum and RFC 3339
+// timestamps throughout nested outputs.
 func outputSchemaFor[Out any]() (*jsonschema.Schema, error) {
+	guard, err := jsonschema.For[domain.DuplicateOrderLimit](nil)
+	if err != nil {
+		return nil, err
+	}
+	guard.Properties["threshold"].Minimum = jsonschema.Ptr(2.0)
 	return jsonschema.For[Out](&jsonschema.ForOptions{
 		TypeSchemas: map[reflect.Type]*jsonschema.Schema{
-			reflect.TypeFor[time.Time](): {Type: "string", Format: "date-time"},
+			reflect.TypeFor[time.Time]():                  {Type: "string", Format: "date-time"},
+			reflect.TypeFor[domain.DuplicateOrderLimit](): guard,
 		},
 	})
 }
@@ -701,7 +750,7 @@ type getAccountStateOutput struct {
 }
 
 type getLimitsInput struct {
-	Account string `json:"account,omitempty" jsonschema:"Optional account-code filter; omit to return all barriers"`
+	Account string `json:"account,omitempty" jsonschema:"Optional account-code filter for barriers. The realm-wide duplicate order limit is always included."`
 }
 
 type getLimitsOutput struct {
@@ -737,15 +786,17 @@ type checkOrderInput struct {
 	Side        string `json:"side" jsonschema:"buy or sell"`
 	AmountKind  string `json:"amountKind" jsonschema:"quantity or volume"`
 	AmountValue string `json:"amountValue" jsonschema:"Order size as an exact decimal string"`
-	Price       string `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; omit for market/unpriced"`
+	Price       string `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; omitted for an unpriced market order; a market buy given as a quantity is checked at the mark price plus 15%, or at the ask if the ask is higher"`
 }
 
 type checkOrderOutput struct {
+	Verdict           domain.Verdict         `json:"verdict" jsonschema:"Current pre-trade decision: accept, review or reject"`
+	Held              bool                   `json:"held" jsonschema:"True if a permitted submission with the same risk result would hold funds while awaiting review. False for accept and reject. The check reserves nothing."`
 	WouldBlock        *checkOrderBlockDTO    `json:"wouldBlock"`
 	Rejects           []httpx.OrderRejectDTO `json:"rejects"`
 	Reviews           []httpx.ReviewMarkDTO  `json:"reviews,omitempty"`
 	WouldDisplayPrice string                 `json:"wouldDisplayPrice"`
-	Passed            bool                   `json:"passed"`
+	Passed            bool                   `json:"passed" jsonschema:"True for accept and review, false for reject"`
 }
 
 type setMarketDataInstrumentInput struct {
@@ -767,9 +818,9 @@ type submitOrderInput struct {
 	Side        string `json:"side" jsonschema:"buy or sell"`
 	AmountKind  string `json:"amountKind" jsonschema:"quantity or volume"`
 	AmountValue string `json:"amountValue" jsonschema:"Order size as an exact decimal string"`
-	Price       string `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; required for immediate, omit for a market order in hold"`
+	Price       string `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; required in immediate mode and omitted for a market order in hold mode; a market buy given as a quantity is checked and reserved at the mark price plus 15%, or at the ask if the ask is higher"`
 	Mode        string `json:"mode" jsonschema:"Required: immediate commits and settles at the order price and requires price, hold waits for execution reports"`
-	ExternalID  string `json:"id,omitempty" jsonschema:"Optional caller-supplied unique order id; omit to have the server generate one"`
+	ExternalID  string `json:"id,omitempty" jsonschema:"Optional caller-supplied unique order id; the server generates one if omitted"`
 
 	MissingAccount string `json:"missingAccount" jsonschema:"Required: create or reject; for an account that does not exist yet, create is refused for an agent with loosening_refused, and reject fails the submit instead"`
 }
@@ -782,7 +833,7 @@ type submitDropCopyOrderInput struct {
 	AmountKind  string `json:"amountKind" jsonschema:"quantity or volume"`
 	AmountValue string `json:"amountValue" jsonschema:"Order size as an exact decimal string"`
 	Price       string `json:"price,omitempty" jsonschema:"Required limit price as an exact decimal string; market orders are rejected for drop-copy"`
-	ExternalID  string `json:"id,omitempty" jsonschema:"Optional caller-supplied unique order id; omit to have the store assign one"`
+	ExternalID  string `json:"id,omitempty" jsonschema:"Optional caller-supplied unique order id; the store assigns one if omitted"`
 
 	MissingAccount string `json:"missingAccount" jsonschema:"Required: must be create, as a drop-copy reports an execution that already happened and cannot reject an account that does not exist yet; for such an account, create is refused for an agent with loosening_refused"`
 }
@@ -815,7 +866,7 @@ type confirmExecutionOutput struct {
 
 type cancelInput struct {
 	OrderExternalID string `json:"id" jsonschema:"Order id returned by submit_order"`
-	LeavesQuantity  string `json:"leavesQuantity,omitempty" jsonschema:"Optional caller-reported open base quantity recorded verbatim when supplied; the SDK receives the order's own recorded reservation remainder; whitespace is supplied data and is validated by the report contract"`
+	LeavesQuantity  string `json:"leavesQuantity,omitempty" jsonschema:"Optional caller-reported open base quantity recorded verbatim when supplied. For quantity orders, the SDK receives the stored base reserve. For volume orders, it receives the quote budget left after recorded trades, capped by the stored base reserve at the lock price. Whitespace is supplied data and is validated by the report contract"`
 	Reason          string `json:"reason,omitempty" jsonschema:"Human-readable cancellation reason"`
 }
 
@@ -828,20 +879,21 @@ type cancelOutput struct {
 
 // accountDTO mirrors the HTTP account shape for the block state: blocked,
 // blockReason and blockSource are EFFECTIVE (the account's own block joined
-// with its group's), so an agent reading only blocked learns whether the
-// account can trade right now; the per-tier fields carry the two independent
+// with its group's). Trading also requires active administrative status.
+// The per-tier fields carry the two independent
 // underlying blocks.
 type accountDTO struct {
-	Code               string `json:"code"`
-	Title              string `json:"title"`
-	Group              string `json:"group"`
-	BlockReason        string `json:"blockReason"`
-	BlockSource        string `json:"blockSource"`
-	AccountBlockReason string `json:"accountBlockReason"`
-	GroupBlockReason   string `json:"groupBlockReason"`
-	Blocked            bool   `json:"blocked"`
-	AccountBlocked     bool   `json:"accountBlocked"`
-	GroupBlocked       bool   `json:"groupBlocked"`
+	Status             domain.AccountStatus `json:"status"`
+	Code               string               `json:"code"`
+	Title              string               `json:"title"`
+	Group              string               `json:"group"`
+	BlockReason        string               `json:"blockReason"`
+	BlockSource        string               `json:"blockSource"`
+	AccountBlockReason string               `json:"accountBlockReason"`
+	GroupBlockReason   string               `json:"groupBlockReason"`
+	Blocked            bool                 `json:"blocked"`
+	AccountBlocked     bool                 `json:"accountBlocked"`
+	GroupBlocked       bool                 `json:"groupBlocked"`
 }
 
 type auditDTO struct {
@@ -917,6 +969,7 @@ type checkOrderBlockDTO struct {
 
 func toAccountDTO(a domain.Account, block domain.AccountBlockState) accountDTO {
 	return accountDTO{
+		Status:             a.Status(),
 		Code:               string(a.Code),
 		Title:              a.Title,
 		Group:              a.GroupCode,
@@ -1103,6 +1156,8 @@ func toCheckOrderOutput(r domain.CheckResult) checkOrderOutput {
 		}
 	}
 	return checkOrderOutput{
+		Verdict:           r.Verdict,
+		Held:              r.Held,
 		WouldBlock:        block,
 		Rejects:           rejects,
 		Reviews:           httpx.ToReviewMarkDTOs(r.Reviews),
@@ -1297,13 +1352,21 @@ func checkOrderHandler(
 		// The Source checked the composition's one account when none was named.
 		account = features.AccountFor(account)
 		out := toCheckOrderOutput(result)
-		summary := fmt.Sprintf("check %s: pass", account)
-		if !result.Passed {
-			summary = fmt.Sprintf("check %s: reject - %d reason(s)", account, len(result.Rejects))
-		} else if len(result.Reviews) > 0 {
-			summary = fmt.Sprintf("check %s: review - %d reason(s); do not send", account, len(result.Reviews))
+		switch result.Verdict {
+		case domain.VerdictAccept:
+			return fmt.Sprintf("check %s: accept", account), out, nil
+		case domain.VerdictReject:
+			return fmt.Sprintf("check %s: reject - %d reason(s)", account, len(result.Rejects)), out, nil
+		case domain.VerdictReview:
+			hold := "without funds held"
+			if result.Held {
+				hold = "with funds held"
+			}
+			return fmt.Sprintf("check %s: review - %d reason(s); if submit_order is permitted and the risk result is unchanged, it records awaiting_review %s",
+				account, len(result.Reviews), hold), out, nil
+		default:
+			return "", checkOrderOutput{}, fmt.Errorf("unknown check verdict %q", result.Verdict)
 		}
-		return summary, out, nil
 	}
 }
 
@@ -1425,15 +1488,12 @@ func submitOrderHandler(
 				len(res.Reasons),
 			), out, nil
 		case domain.VerdictReview:
-			return orderReviewText(res.OrderExternalID, len(res.Reviews)), out, nil
+			return fmt.Sprintf("order %s: awaiting_review - %d reason(s); external routing requires operator approval; get_order reports the order status and approval",
+				res.OrderExternalID, len(res.Reviews)), out, nil
 		default:
 			return "", submitOrderOutput{}, fmt.Errorf("unknown order verdict %q", res.Verdict)
 		}
 	}
-}
-
-func orderReviewText(orderID string, reasons int) string {
-	return fmt.Sprintf("order %s waits for operator review - %d reason(s); do not send", orderID, reasons)
 }
 
 func submitDropCopyOrderHandler(
@@ -1604,16 +1664,16 @@ type tradingConnectionInput struct {
 }
 type createTradingConnectionInput struct {
 	ID          string             `json:"id,omitempty" jsonschema:"Optional connection id; omitted lets the store assign one"`
-	Provider    string             `json:"provider" jsonschema:"Trading provider type; e.g. alpaca, binance, bybit, coinbase, ib, etoro, okx or openalgo"`
+	Provider    string             `json:"provider" jsonschema:"Trading provider type; e.g. alpaca, binance, bybit, coinbase, ib, etoro, okx, kraken, bitget or openalgo"`
 	Label       string             `json:"label" jsonschema:"Display label for the trading connection"`
 	Mode        domain.TradingMode `json:"mode" jsonschema:"paper or live"`
-	Credentials map[string]any     `json:"credentials" jsonschema:"Write-only provider credential object; Alpaca, Binance and Bybit use {apiKey, apiSecret} (Binance and Bybit: an HMAC key pair); Coinbase uses {apiKeyId, apiKeySecret} (apiKeyId: the CDP API key ID organizations/{org}/apiKeys/{id}; apiKeySecret: the Secret, an EC P-256 private key as an unencrypted SEC1 PEM ('-----BEGIN EC PRIVATE KEY-----'), with line breaks or with the escaped newline sequences the Coinbase key dialog shows; Ed25519 keys are refused); IB uses {host, port, clientId?}; eToro uses {apiKey, userKey}; OKX uses {apiKey, apiSecret, passphrase, site} (all required); site is the OKX site the account is registered on: www.okx.com (global accounts), my.okx.com (EEA accounts) or app.okx.com (US and Australian accounts); OKX paper mode uses demo trading with demo API keys and live mode uses live trading; OKX supports spot cash trading only, with no venue account binding; OpenAlgo uses {url, wsUrl, apiKey}, with non-secret url and wsUrl returned under settings and a write-only key"`
+	Credentials map[string]any     `json:"credentials" jsonschema:"Write-only provider credential object; Alpaca, Binance and Bybit use {apiKey, apiSecret} (Binance and Bybit: an HMAC key pair); Coinbase uses {apiKeyId, apiKeySecret} (apiKeyId: the CDP API key ID organizations/{org}/apiKeys/{id}; apiKeySecret: the Secret, an EC P-256 private key as an unencrypted SEC1 PEM ('-----BEGIN EC PRIVATE KEY-----'), with line breaks or with the escaped newline sequences the Coinbase key dialog shows; Ed25519 keys are refused); IB uses {host, port, clientId?}; eToro uses {apiKey, userKey}; Kraken spot uses {apiKey, apiSecret} in live mode only; Bitget spot uses {apiKey, apiSecret, passphrase} with demo keys in paper mode or live keys in live mode; OKX uses {apiKey, apiSecret, passphrase, site} (all required); site is the OKX site the account is registered on: www.okx.com (global accounts), my.okx.com (EEA accounts) or app.okx.com (US and Australian accounts); OKX paper mode uses demo trading with demo API keys and live mode uses live trading; OKX supports spot cash trading only, with no venue account binding; OpenAlgo uses {url, wsUrl, apiKey}, with non-secret url and wsUrl returned under settings and a write-only key"`
 	Enabled     *bool              `json:"enabled" jsonschema:"Required: whether the trading connection is enabled"`
 }
 type updateTradingConnectionInput struct {
 	Connection  string         `json:"connection" jsonschema:"Trading connection id"`
 	Label       *string        `json:"label,omitempty" jsonschema:"Optional display label; omitted keeps the stored value"`
-	Credentials map[string]any `json:"credentials,omitempty" jsonschema:"Optional write-only provider credential object; Alpaca, Binance and Bybit use {apiKey, apiSecret} (Binance and Bybit: an HMAC key pair); Coinbase uses {apiKeyId, apiKeySecret} (apiKeyId: the CDP API key ID organizations/{org}/apiKeys/{id}; apiKeySecret: the Secret, an EC P-256 private key as an unencrypted SEC1 PEM ('-----BEGIN EC PRIVATE KEY-----'), with line breaks or with the escaped newline sequences the Coinbase key dialog shows; Ed25519 keys are refused); IB uses {host, port, clientId?}; eToro uses {apiKey, userKey}; OKX uses {apiKey, apiSecret, passphrase, site} (all required); site is the OKX site the account is registered on: www.okx.com (global accounts), my.okx.com (EEA accounts) or app.okx.com (US and Australian accounts); OKX paper mode uses demo trading with demo API keys and live mode uses live trading; OKX supports spot cash trading only, with no venue account binding; OpenAlgo uses {url, wsUrl, apiKey}, with non-secret url and wsUrl returned under settings and a write-only key; omitted keeps the stored value; an OpenAlgo update that changes url is refused; a changed wsUrl must carry apiKey"`
+	Credentials map[string]any `json:"credentials,omitempty" jsonschema:"Optional write-only provider credential object; Alpaca, Binance and Bybit use {apiKey, apiSecret} (Binance and Bybit: an HMAC key pair); Coinbase uses {apiKeyId, apiKeySecret} (apiKeyId: the CDP API key ID organizations/{org}/apiKeys/{id}; apiKeySecret: the Secret, an EC P-256 private key as an unencrypted SEC1 PEM ('-----BEGIN EC PRIVATE KEY-----'), with line breaks or with the escaped newline sequences the Coinbase key dialog shows; Ed25519 keys are refused); IB uses {host, port, clientId?}; eToro uses {apiKey, userKey}; Kraken spot uses {apiKey, apiSecret} in live mode only; Bitget spot uses {apiKey, apiSecret, passphrase} with demo keys in paper mode or live keys in live mode; OKX uses {apiKey, apiSecret, passphrase, site} (all required); site is the OKX site the account is registered on: www.okx.com (global accounts), my.okx.com (EEA accounts) or app.okx.com (US and Australian accounts); OKX paper mode uses demo trading with demo API keys and live mode uses live trading; OKX supports spot cash trading only, with no venue account binding; OpenAlgo uses {url, wsUrl, apiKey}, with non-secret url and wsUrl returned under settings and a write-only key; omitted keeps the stored value; an OpenAlgo update that changes url is refused; a changed wsUrl must carry apiKey"`
 }
 
 func (in *updateTradingConnectionInput) UnmarshalJSON(data []byte) error {
@@ -1652,6 +1712,11 @@ type checkTradingConnectionOutput struct {
 	VenueStatus   string `json:"venueStatus"`
 }
 type setTradingInstrumentInput struct {
+	MissingAsset string `json:"missingAsset" jsonschema:"Required: reject an unknown base or quote asset (asset_missing) or create each missing asset. An agent cannot change mappings."`
+	tradingInstrumentMapping
+}
+
+type tradingInstrumentMapping struct {
 	Connection     string `json:"connection" jsonschema:"Trading connection id"`
 	ExternalSymbol string `json:"externalSymbol" jsonschema:"Provider's venue symbol"`
 	BaseAsset      string `json:"baseAsset" jsonschema:"Officer asset being bought or sold"`
@@ -1708,28 +1773,7 @@ type listTradingDestinationsOutput struct {
 	Destinations []httpx.TradingDestinationDTO `json:"destinations"`
 }
 
-// toolError reports err, an error from the Source, as "<code>: <message>" with
-// the code and message REST answers for it. REST returns the candidates of an
-// ambiguous destination and the dependents blocking a delete as members; the
-// text lists them instead, each candidate as "<connection> (<label>)" and each
-// dependent as "<kind> (<count>)".
-func toolError(err error) error {
-	public := httpx.DescribeErr(err)
-	message := public.Message
-	var ambiguous *backend.DestinationAmbiguousError
-	if public.Code == "destination_ambiguous" && errors.As(err, &ambiguous) {
-		for _, c := range ambiguous.Candidates {
-			message += fmt.Sprintf("; %s (%s)", c.Connection.String(), c.Label)
-		}
-	}
-	var dependents domain.HasDependentsError
-	if public.Code == "has_dependents" && errors.As(err, &dependents) {
-		for _, d := range dependents.Dependents {
-			message += fmt.Sprintf("; %s (%d)", d.Kind, d.Count)
-		}
-	}
-	return fmt.Errorf("%s: %s", public.Code, message)
-}
+func toolError(err error) error { return frameworkmcp.ToolError(err) }
 
 func tradingConnectionSnapshot(ctx context.Context, src frameworkmcp.Source, id string) (httpx.TradingConnectionDTO, error) {
 	status, err := src.GetTrading(ctx)
@@ -1859,27 +1903,27 @@ func setTradingConnectionEnabledHandler(src frameworkmcp.Source) frameworkmcp.To
 		return "set trading connection enabled", in, nil
 	}
 }
-func setTradingInstrumentHandler(src frameworkmcp.Source) frameworkmcp.ToolBody[setTradingInstrumentInput, setTradingInstrumentInput] {
-	return func(ctx context.Context, _ *sdkmcp.ServerSession, in setTradingInstrumentInput) (string, setTradingInstrumentInput, error) {
+func setTradingInstrumentHandler(src frameworkmcp.Source) frameworkmcp.ToolBody[setTradingInstrumentInput, tradingInstrumentMapping] {
+	return func(ctx context.Context, _ *sdkmcp.ServerSession, in setTradingInstrumentInput) (string, tradingInstrumentMapping, error) {
 		if strings.TrimSpace(in.Connection) == "" {
-			return "", setTradingInstrumentInput{}, fmt.Errorf("connection is required")
+			return "", tradingInstrumentMapping{}, fmt.Errorf("connection is required")
 		}
 		if strings.TrimSpace(in.ExternalSymbol) == "" {
-			return "", setTradingInstrumentInput{}, fmt.Errorf("externalSymbol is required")
+			return "", tradingInstrumentMapping{}, fmt.Errorf("externalSymbol is required")
 		}
 		if strings.TrimSpace(in.BaseAsset) == "" {
-			return "", setTradingInstrumentInput{}, fmt.Errorf("baseAsset is required")
+			return "", tradingInstrumentMapping{}, fmt.Errorf("baseAsset is required")
 		}
 		if strings.TrimSpace(in.QuoteAsset) == "" {
-			return "", setTradingInstrumentInput{}, fmt.Errorf("quoteAsset is required")
+			return "", tradingInstrumentMapping{}, fmt.Errorf("quoteAsset is required")
 		}
 		if in.Enabled == nil {
-			return "", setTradingInstrumentInput{}, fmt.Errorf("enabled is required")
+			return "", tradingInstrumentMapping{}, fmt.Errorf("enabled is required")
 		}
-		if err := src.UpsertTradingInstrument(ctx, domain.TradingInstrument{Connection: domain.ExternalID(in.Connection), ExternalSymbol: in.ExternalSymbol, BaseAsset: in.BaseAsset, QuoteAsset: in.QuoteAsset, Enabled: *in.Enabled}); err != nil {
-			return "", setTradingInstrumentInput{}, toolError(err)
+		if err := src.UpsertTradingInstrument(ctx, domain.TradingInstrument{Connection: domain.ExternalID(in.Connection), ExternalSymbol: in.ExternalSymbol, BaseAsset: in.BaseAsset, QuoteAsset: in.QuoteAsset, Enabled: *in.Enabled}, domain.MissingAssetPolicy(in.MissingAsset)); err != nil {
+			return "", tradingInstrumentMapping{}, toolError(err)
 		}
-		return "set trading instrument", in, nil
+		return "set trading instrument", in.tradingInstrumentMapping, nil
 	}
 }
 func deleteTradingInstrumentHandler(src frameworkmcp.Source) frameworkmcp.ToolBody[tradingSymbolInput, tradingSymbolInput] {
@@ -2027,16 +2071,16 @@ type sendVenueOrderInput struct {
 	BaseAsset   string               `json:"baseAsset" jsonschema:"Asset being bought or sold"`
 	QuoteAsset  string               `json:"quoteAsset" jsonschema:"Asset used for pricing"`
 	Side        string               `json:"side" jsonschema:"buy or sell"`
-	AmountKind  string               `json:"amountKind" jsonschema:"quantity or volume; built-in Alpaca, Binance, Bybit, Coinbase, IB, eToro, OKX and OpenAlgo require quantity; OpenAlgo requires whole numbers in multiples of the lot size"`
+	AmountKind  string               `json:"amountKind" jsonschema:"quantity or volume; Execution accepts volume in the quote asset and fills the quantity it covers at the execution price, rounded down; consult the destination volumeOrders capability; built-in Alpaca, Binance, Bybit, Coinbase, IB, eToro, OKX, Kraken, Bitget and OpenAlgo require quantity; OpenAlgo requires whole numbers in multiples of the lot size"`
 	AmountValue string               `json:"amountValue" jsonschema:"Order size as an exact decimal string"`
-	Price       string               `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; omit for market; IB crypto buys require a limit price"`
+	Price       string               `json:"price,omitempty" jsonschema:"Limit price as an exact decimal string; omitted for market orders; a market buy given as a quantity is checked and reserved at the mark price plus 15%, or at the ask if the ask is higher; IB crypto buys require a limit price"`
 	Destination sendDestinationInput `json:"destination" jsonschema:"Venue destination of the tool's mode (paper or live) with an explicit route"`
 }
 
 type sendDestinationInput struct {
 	Connection   string         `json:"connection,omitempty" jsonschema:"Connection id; omit only when one enabled destination of the tool's mode exists"`
 	VenueAccount string         `json:"venueAccount,omitempty" jsonschema:"Venue account; omitted uses the binding, supplied must match it"`
-	Route        map[string]any `json:"route" jsonschema:"Required venue route JSON object; timeInForce is case-sensitive and is the only supported field for built-in Alpaca, Binance, Bybit, Coinbase, IB, eToro and OKX; Alpaca requires day, gtc, opg, cls, ioc or fok (good till cancelled is gtc); Alpaca crypto allows only gtc or ioc and fractional equity requires day; IB requires day, gtc or ioc; Binance requires GTC, IOC or FOK for a limit order and {} for a market order; Bybit requires GTC, IOC or FOK for a limit order and {} for a market order; Coinbase requires GTC, IOC or FOK for a limit order and {} for a market order; eToro uses {} for market or {\"timeInForce\":\"ioc\"} for an IOC limit buy; OKX requires GTC, IOC or FOK for a limit order and {} for a market order; OpenAlgo requires {\"product\":\"CNC\"} or {\"product\":\"MIS\"}, with no default or timeInForce field"`
+	Route        map[string]any `json:"route" jsonschema:"Required venue route JSON object; timeInForce is case-sensitive and is the only supported field for built-in Alpaca, Binance, Bybit, Coinbase, IB, eToro, Kraken, Bitget and OKX; Alpaca requires day, gtc, opg, cls, ioc or fok (good till cancelled is gtc); Alpaca crypto allows only gtc or ioc and fractional equity requires day; IB requires day, gtc or ioc; Binance requires GTC, IOC or FOK for a limit order and {} for a market order; Bybit requires GTC, IOC or FOK for a limit order and {} for a market order; Coinbase requires GTC, IOC or FOK for a limit order and {} for a market order; eToro uses {} for market or {\"timeInForce\":\"ioc\"} for an IOC limit buy; Kraken requires GTC or IOC for a limit order and {} for a market order; Bitget requires GTC, IOC or FOK for a limit order and {} for a market sell, buys require a limit price; OKX requires GTC, IOC or FOK for a limit order and {} for a market order; OpenAlgo requires {\"product\":\"CNC\"} or {\"product\":\"MIS\"}, with no default or timeInForce field"`
 }
 
 type sendVenueOrderOutput struct {
@@ -2128,7 +2172,8 @@ func sendVenueOrder(ctx context.Context, src frameworkmcp.Source, send venueSend
 	case domain.VerdictReject:
 		return fmt.Sprintf("order %s: reject", approval.OrderExternalID), out, nil
 	case domain.VerdictReview:
-		return orderReviewText(approval.OrderExternalID, len(approval.Reviews)), out, nil
+		return fmt.Sprintf("order %s: awaiting_review - %d reason(s); Officer attempts venue delivery after operator approval",
+			approval.OrderExternalID, len(approval.Reviews)), out, nil
 	default:
 		return "", sendVenueOrderOutput{}, fmt.Errorf("unknown order verdict %q", approval.Verdict)
 	}

@@ -34,6 +34,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // --- Assets -----------------------------------------------------------------
@@ -55,7 +56,7 @@ func (r *realmStore) CreateAsset(
 	if err != nil {
 		return domain.Asset{}, err
 	}
-	classID, err := optionalClassID(ctx, db, asset.AssetClass)
+	classID, err := relational.OptionalClassID(ctx, db, asset.AssetClass)
 	if err != nil {
 		return domain.Asset{}, err
 	}
@@ -111,6 +112,10 @@ func (r *realmStore) ListAssets(ctx context.Context) ([]domain.Asset, error) {
 func (r *realmStore) ListAssetRows(
 	ctx context.Context, filter fwstore.AssetListFilter,
 ) (result fwstore.AssetListPage, resultErr error) {
+	orderBy, sortErr := assetListOrderBy(filter.Sort)
+	if sortErr != nil {
+		return fwstore.AssetListPage{}, sortErr
+	}
 	clauses, args := assetListWhere(filter)
 	query := assetSelect
 	if len(clauses) > 0 {
@@ -133,7 +138,7 @@ LEFT JOIN asset_class c ON c.id = a.class_id`
 	}
 
 	queryArgs := append([]any{}, args...)
-	query += assetListOrderBy(filter.Sort)
+	query += orderBy
 	if filter.Page.Limit > 0 {
 		query += "\nLIMIT ? OFFSET ?"
 		queryArgs = append(queryArgs, filter.Page.Limit, max(filter.Page.Offset, 0))
@@ -169,15 +174,15 @@ func assetListWhere(filter fwstore.AssetListFilter) ([]string, []any) {
 	return clauses, args
 }
 
-func assetListOrderBy(sort fwstore.SortSpec) string {
+func assetListOrderBy(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		"assetClass": "c.code",
 		"code":       "a.code",
 		"title":      "a.title",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "a.code"
+	column, err := sortColumnFor(sort, fwstore.AssetSortKeys(), columns, "a.code")
+	if err != nil {
+		return "", err
 	}
 	direction := "ASC"
 	tieDirection := "ASC"
@@ -185,7 +190,7 @@ func assetListOrderBy(sort fwstore.SortSpec) string {
 		direction = "DESC"
 		tieDirection = "DESC"
 	}
-	return "\nORDER BY " + column + " " + direction + ", a.code " + tieDirection
+	return "\nORDER BY " + column + " " + direction + ", a.code " + tieDirection, nil
 }
 
 // UpdateAsset replaces the public code and mutable fields of the identified
@@ -205,14 +210,14 @@ func (r *realmStore) UpdateAsset(
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	assetID, err := resolveAssetID(ctx, tx, oldCode)
+	assetID, err := relational.ResolveAssetID(ctx, tx, oldCode)
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalid) {
 			return domain.Asset{}, fmt.Errorf("asset %q: %w", oldCode, domain.ErrNotFound)
 		}
 		return domain.Asset{}, err
 	}
-	classID, err := optionalClassID(ctx, tx, asset.AssetClass)
+	classID, err := relational.OptionalClassID(ctx, tx, asset.AssetClass)
 	if err != nil {
 		return domain.Asset{}, err
 	}
@@ -257,7 +262,7 @@ func (r *realmStore) DeleteAsset(ctx context.Context, code string, force bool) (
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	assetID, err := resolveAssetID(ctx, tx, code)
+	assetID, err := relational.ResolveAssetID(ctx, tx, code)
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalid) {
 			return fmt.Errorf("asset %q: %w", code, domain.ErrNotFound)
@@ -382,6 +387,10 @@ func (r *realmStore) ListAssetClasses(
 func (r *realmStore) ListAssetClassRows(
 	ctx context.Context, filter fwstore.AssetClassListFilter,
 ) (result fwstore.AssetClassListPage, resultErr error) {
+	orderBy, sortErr := assetClassListOrderBy(filter.Sort)
+	if sortErr != nil {
+		return fwstore.AssetClassListPage{}, sortErr
+	}
 	where, args := assetClassListWhere(filter)
 	from := `
 FROM asset_class c
@@ -403,7 +412,7 @@ GROUP BY c.id`
 	queryArgs := append([]any{}, args...)
 	query := `
 SELECT c.code, c.title, c.notes, COUNT(a.id) AS asset_count` +
-		from + assetClassListOrderBy(filter.Sort)
+		from + orderBy
 	if filter.Page.Limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
 		queryArgs = append(queryArgs, filter.Page.Limit, max(filter.Page.Offset, 0))
@@ -475,7 +484,7 @@ func (r *realmStore) DeleteAssetClass(
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	classID, err := resolveAssetClassID(ctx, tx, code)
+	classID, err := relational.ResolveAssetClassID(ctx, tx, code)
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalid) {
 			return fmt.Errorf("asset class %q: %w", code, domain.ErrNotFound)
@@ -540,15 +549,15 @@ func assetClassListWhere(filter fwstore.AssetClassListFilter) (string, []any) {
 	return "\nWHERE " + strings.Join(clauses, " AND "), args
 }
 
-func assetClassListOrderBy(sort fwstore.SortSpec) string {
+func assetClassListOrderBy(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		"assetCount": "asset_count",
 		"code":       "c.code",
 		"title":      "c.title",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "c.code"
+	column, err := sortColumnFor(sort, fwstore.AssetClassSortKeys(), columns, "c.code")
+	if err != nil {
+		return "", err
 	}
 	direction := "ASC"
 	tieDirection := "ASC"
@@ -556,7 +565,7 @@ func assetClassListOrderBy(sort fwstore.SortSpec) string {
 		direction = "DESC"
 		tieDirection = "DESC"
 	}
-	return "\nORDER BY " + column + " " + direction + ", c.code " + tieDirection
+	return "\nORDER BY " + column + " " + direction + ", c.code " + tieDirection, nil
 }
 
 // --- Principals -------------------------------------------------------------
@@ -691,7 +700,7 @@ func (r *realmStore) CreateGroup(
 	if err != nil {
 		return domain.AccountGroup{}, err
 	}
-	assetID, err := nullableAssetID(ctx, db, group.Currency)
+	assetID, err := relational.NullableAssetID(ctx, db, group.Currency)
 	if err != nil {
 		return domain.AccountGroup{}, err
 	}
@@ -780,6 +789,10 @@ func (r *realmStore) ListGroups(ctx context.Context) ([]domain.AccountGroup, err
 func (r *realmStore) ListGroupRows(
 	ctx context.Context, filter fwstore.GroupListFilter,
 ) (value fwstore.GroupListPage, resultErr error) {
+	orderBy, sortErr := groupListOrderBy(filter.Sort)
+	if sortErr != nil {
+		return fwstore.GroupListPage{}, sortErr
+	}
 	where, args, err := groupListWhere(filter, "g")
 	if err != nil {
 		return fwstore.GroupListPage{}, err
@@ -824,7 +837,7 @@ SELECT g.id, g.code, g.title, ca.code, g.notes, g.blocked, g.block_reason,
        COUNT(DISTINCT a.id) AS account_count,
        COUNT(b.asset_id) AS position_count,
        ` + groupVenueLinks("g").exists() + ` AS venue_access` + from +
-		groupListOrderBy(filter.Sort)
+		orderBy
 	if filter.Page.Limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
 		queryArgs = append(queryArgs, filter.Page.Limit, max(filter.Page.Offset, 0))
@@ -915,40 +928,75 @@ func (r *realmStore) SetGroupNotes(ctx context.Context, code, notes string) erro
 	return notFoundIfNoRows(res, "group", code)
 }
 
-// SetGroupCurrency sets or clears the currency of a group. The empty group code
-// is the reserved default group tier and is materialized as the empty-code row.
+// SetGroupCurrency commits a currency edit of a group. The empty group code is
+// the reserved default group tier and is materialized as the empty-code row.
 func (r *realmStore) SetGroupCurrency(
-	ctx context.Context, code string, currency string,
+	ctx context.Context, code string, change fwstore.CurrencyChange,
 ) error {
+	return r.commitCurrencyChange(ctx, change, func(tx *sql.Tx, assetID any) error {
+		if code == "" {
+			_, err := tx.ExecContext(
+				ctx,
+				`INSERT INTO account_group (code, currency_asset_id)
+				 VALUES ('', ?)
+				 ON CONFLICT(code) DO UPDATE SET currency_asset_id = excluded.currency_asset_id`,
+				assetID,
+			)
+			if err != nil {
+				return fmt.Errorf("store: set default group currency: %w", err)
+			}
+			return nil
+		}
+		res, err := tx.ExecContext(
+			ctx, `UPDATE account_group SET currency_asset_id = ? WHERE code = ?`,
+			assetID, code,
+		)
+		if err != nil {
+			return fmt.Errorf("store: set group currency: %w", err)
+		}
+		return notFoundIfNoRows(res, "group", code)
+	})
+}
+
+// commitCurrencyChange writes the currency with assign, the P&L resets and the
+// audit of one currency edit in one transaction.
+func (r *realmStore) commitCurrencyChange(
+	ctx context.Context, change fwstore.CurrencyChange, assign func(tx *sql.Tx, assetID any) error,
+) (err error) {
 	db, err := r.db()
 	if err != nil {
 		return err
 	}
-	assetID, err := nullableAssetID(ctx, db, currency)
+	dictionaries, err := r.dictionaries()
 	if err != nil {
 		return err
 	}
-	if code == "" {
-		_, err := db.ExecContext(
-			ctx,
-			`INSERT INTO account_group (code, currency_asset_id)
-			 VALUES ('', ?)
-			 ON CONFLICT(code) DO UPDATE SET currency_asset_id = excluded.currency_asset_id`,
-			assetID,
-		)
-		if err != nil {
-			return fmt.Errorf("store: set default group currency: %w", err)
-		}
-		return nil
-	}
-	res, err := db.ExecContext(
-		ctx, `UPDATE account_group SET currency_asset_id = ? WHERE code = ?`,
-		assetID, code,
-	)
+	tx, err := beginTx(ctx, db, nil)
 	if err != nil {
-		return fmt.Errorf("store: set group currency: %w", err)
+		return fmt.Errorf("store: begin currency change: %w", err)
 	}
-	return notFoundIfNoRows(res, "group", code)
+	defer rollbackTransaction(ctx, &err, tx)
+	assetID, err := relational.NullableAssetID(ctx, tx, change.Currency)
+	if err != nil {
+		return err
+	}
+	if err := assign(tx, assetID); err != nil {
+		return err
+	}
+	for _, account := range change.PnlResets {
+		if err := setAccountPnl(ctx, tx, account, "0", ""); err != nil {
+			return err
+		}
+	}
+	for _, entry := range change.Audit {
+		if err := appendAudit(ctx, tx, dictionaries, entry); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit currency change: %w", err)
+	}
+	return nil
 }
 
 // UpdateGroup replaces the public code and title of the identified group.
@@ -1023,7 +1071,7 @@ func (r *realmStore) DeleteGroup(
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	groupID, err := resolveGroupID(ctx, tx, code)
+	groupID, err := relational.ResolveGroupID(ctx, tx, code)
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalid) {
 			return fmt.Errorf("group %q: %w", code, domain.ErrNotFound)
@@ -1120,7 +1168,7 @@ func scanGroupRow(row *sql.Row) (domain.AccountGroup, error) {
 // surrogate group id never leaves the store.
 const accountSelect = `
 SELECT a.id, a.code, a.title, a.pnl, a.pnl_halt_reason, ac.code, g.code, gc.code, dc.code,
-       a.notes, a.blocked, a.block_reason, a.block_policy, a.block_code, a.block_details
+       a.notes, a.blocked, a.block_reason, a.block_policy, a.block_code, a.block_details, a.archived
 FROM account a
 LEFT JOIN asset ac ON ac.id = a.currency_asset_id
 LEFT JOIN account_group g ON g.id = a.group_id
@@ -1134,6 +1182,9 @@ LEFT JOIN asset dc ON dc.id = dg.currency_asset_id`
 func (r *realmStore) CreateAccount(
 	ctx context.Context, account domain.Account,
 ) (created domain.Account, err error) {
+	if account.Archived {
+		return domain.Account{}, fmt.Errorf("new account must be active: %w", domain.ErrInvalid)
+	}
 	if account.Blocked {
 		if account.BlockCode == "" {
 			if err := domain.ValidateBlockReason(account.BlockReason); err != nil {
@@ -1167,11 +1218,11 @@ func (r *realmStore) CreateAccount(
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	groupID, err := optionalGroupID(ctx, tx, account.GroupCode)
+	groupID, err := relational.OptionalGroupID(ctx, tx, account.GroupCode)
 	if err != nil {
 		return domain.Account{}, err
 	}
-	currencyID, err := nullableAssetID(ctx, tx, account.Currency)
+	currencyID, err := relational.NullableAssetID(ctx, tx, account.Currency)
 	if err != nil {
 		return domain.Account{}, err
 	}
@@ -1266,6 +1317,10 @@ func (r *realmStore) ListAccounts(ctx context.Context) ([]domain.Account, error)
 func (r *realmStore) ListAccountRows(
 	ctx context.Context, filter fwstore.AccountListFilter,
 ) (value fwstore.AccountListPage, resultErr error) {
+	orderBy, sortErr := accountListOrderBy(filter.Sort)
+	if sortErr != nil {
+		return fwstore.AccountListPage{}, sortErr
+	}
 	if err := filter.Validate(); err != nil {
 		return fwstore.AccountListPage{}, err
 	}
@@ -1300,10 +1355,10 @@ GROUP BY a.id` + having
 	queryArgs := append([]any{}, args...)
 	query := `
 SELECT a.id, a.code, a.title, a.pnl, a.pnl_halt_reason, ac.code, g.code, gc.code, dc.code,
-       a.notes, a.blocked, a.block_reason, a.block_policy, a.block_code, a.block_details,
+       a.notes, a.blocked, a.block_reason, a.block_policy, a.block_code, a.block_details, a.archived,
        COUNT(b.asset_id) AS position_count,
        ` + accountVenueLinks.exists() + ` AS venue_access
-` + from + accountListOrderBy(filter.Sort)
+` + from + orderBy
 	if filter.Page.Limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
 		queryArgs = append(queryArgs, filter.Page.Limit, max(filter.Page.Offset, 0))
@@ -1322,6 +1377,32 @@ SELECT a.id, a.code, a.title, a.pnl, a.pnl_halt_reason, ac.code, g.code, gc.code
 		return fwstore.AccountListPage{}, fmt.Errorf("store: finish account read: %w", err)
 	}
 	return fwstore.AccountListPage{Rows: result, Total: total}, nil
+}
+
+// SetAccountArchived checks outstanding obligations in the same transaction.
+func (r *realmStore) SetAccountArchived(ctx context.Context, code domain.AccountID, archived bool, requiresFees func(string) (bool, error)) (err error) {
+	db, err := r.db()
+	if err != nil {
+		return err
+	}
+	tx, err := beginTx(ctx, db, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin account status change: %w", err)
+	}
+	defer rollbackTransaction(ctx, &err, tx)
+	res, err := tx.ExecContext(ctx, `UPDATE account SET archived = ? WHERE code = ?`, archived, code.String())
+	if err != nil {
+		return fmt.Errorf("store: update account status: %w", err)
+	}
+	if err := notFoundIfNoRows(res, "account", code.String()); err != nil {
+		return err
+	}
+	if archived {
+		if err := relational.CheckArchivedAccounts(ctx, tx, code, requiresFees); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // SetAccountBlocked applies an operator-authored reason-only block or clears an
@@ -1453,7 +1534,7 @@ func (r *realmStore) SetAccountGroup(
 		return err
 	}
 	defer rollbackTransaction(ctx, &err, tx)
-	groupID, err := optionalGroupID(ctx, tx, groupCode)
+	groupID, err := relational.OptionalGroupID(ctx, tx, groupCode)
 	if err != nil {
 		return err
 	}
@@ -1473,26 +1554,20 @@ func (r *realmStore) SetAccountGroup(
 	return tx.Commit()
 }
 
-// SetAccountCurrency sets or clears the account-level currency asset.
+// SetAccountCurrency commits an edit of the account-level currency.
 func (r *realmStore) SetAccountCurrency(
-	ctx context.Context, code domain.AccountID, currency string,
+	ctx context.Context, code domain.AccountID, change fwstore.CurrencyChange,
 ) error {
-	db, err := r.db()
-	if err != nil {
-		return err
-	}
-	assetID, err := nullableAssetID(ctx, db, currency)
-	if err != nil {
-		return err
-	}
-	res, err := db.ExecContext(
-		ctx, `UPDATE account SET currency_asset_id = ? WHERE code = ?`,
-		assetID, code.String(),
-	)
-	if err != nil {
-		return fmt.Errorf("store: set account currency: %w", err)
-	}
-	return notFoundIfNoRows(res, "account", code.String())
+	return r.commitCurrencyChange(ctx, change, func(tx *sql.Tx, assetID any) error {
+		res, err := tx.ExecContext(
+			ctx, `UPDATE account SET currency_asset_id = ? WHERE code = ?`,
+			assetID, code.String(),
+		)
+		if err != nil {
+			return fmt.Errorf("store: set account currency: %w", err)
+		}
+		return notFoundIfNoRows(res, "account", code.String())
+	})
 }
 
 // SetAccountPnl replaces the account P&L snapshot and its halt reason together.
@@ -1603,7 +1678,7 @@ func (r *realmStore) DeleteAccount(
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	accountID, err := resolveAccountID(ctx, tx, code)
+	accountID, err := relational.ResolveAccountID(ctx, tx, code)
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalid) {
 			return fmt.Errorf("account %q: %w", code, domain.ErrNotFound)
@@ -1690,7 +1765,7 @@ func scanAccountListRow(rows *sql.Rows) (fwstore.AccountListRow, error) {
 		&engineID, &account.Code, &account.Title, &pnl, &account.PnlHaltReason, &currency,
 		&groupCode, &groupCurrency, &defaultCurrency,
 		&account.Notes, &account.Blocked, &account.BlockReason,
-		&account.BlockPolicy, &account.BlockCode, &account.BlockDetails,
+		&account.BlockPolicy, &account.BlockCode, &account.BlockDetails, &account.Archived,
 		&positionCount, &venueAccess,
 	); err != nil {
 		return fwstore.AccountListRow{}, fmt.Errorf("store: scan account row: %w", err)
@@ -1718,7 +1793,7 @@ func scanAccount(rows *sql.Rows) (domain.Account, error) {
 		&engineID, &account.Code, &account.Title, &pnl, &account.PnlHaltReason, &currency,
 		&groupCode, &groupCurrency, &defaultCurrency,
 		&account.Notes, &account.Blocked, &account.BlockReason,
-		&account.BlockPolicy, &account.BlockCode, &account.BlockDetails,
+		&account.BlockPolicy, &account.BlockCode, &account.BlockDetails, &account.Archived,
 	); err != nil {
 		return domain.Account{}, fmt.Errorf("store: scan account: %w", err)
 	}
@@ -1792,7 +1867,7 @@ func accountListWhere(filter fwstore.AccountListFilter) (string, []any, error) {
 	return "\nWHERE " + strings.Join(clauses, " AND "), args, nil
 }
 
-func accountListOrderBy(sort fwstore.SortSpec) string {
+func accountListOrderBy(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		// Both block axes order by the same effective state the filters and the
 		// account DTO report, so a sorted page cannot disagree with its badges.
@@ -1804,9 +1879,9 @@ func accountListOrderBy(sort fwstore.SortSpec) string {
 		"title":         "a.title",
 		"venueAccess":   "(SELECT COUNT(DISTINCT venue_link.connection_id) FROM trading_access venue_link WHERE " + accountVenueLinks.match + ")",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "a.code"
+	column, err := sortColumnFor(sort, fwstore.AccountSortKeys(), columns, "a.code")
+	if err != nil {
+		return "", err
 	}
 	direction := "ASC"
 	tieDirection := "ASC"
@@ -1814,10 +1889,10 @@ func accountListOrderBy(sort fwstore.SortSpec) string {
 		direction = "DESC"
 		tieDirection = "DESC"
 	}
-	return "\nORDER BY " + column + " " + direction + ", a.code " + tieDirection
+	return "\nORDER BY " + column + " " + direction + ", a.code " + tieDirection, nil
 }
 
-func groupListOrderBy(sort fwstore.SortSpec) string {
+func groupListOrderBy(sort fwstore.SortSpec) (string, error) {
 	columns := map[string]string{
 		"accountCount":  "account_count",
 		"blockReason":   "g.block_reason",
@@ -1828,9 +1903,9 @@ func groupListOrderBy(sort fwstore.SortSpec) string {
 		"title":         "g.title",
 		"venueAccess":   "venue_access",
 	}
-	column := columns[sort.Column]
-	if column == "" {
-		column = "g.code"
+	column, err := sortColumnFor(sort, fwstore.GroupSortKeys(), columns, "g.code")
+	if err != nil {
+		return "", err
 	}
 	direction := "ASC"
 	tieDirection := "ASC"
@@ -1838,7 +1913,7 @@ func groupListOrderBy(sort fwstore.SortSpec) string {
 		direction = "DESC"
 		tieDirection = "DESC"
 	}
-	return "\nORDER BY " + column + " " + direction + ", g.code " + tieDirection
+	return "\nORDER BY " + column + " " + direction + ", g.code " + tieDirection, nil
 }
 
 // groupListWhere builds the WHERE clause of a group list over tableAlias and
@@ -1982,7 +2057,7 @@ func scanAccountRow(row *sql.Row) (domain.Account, error) {
 		&engineID, &account.Code, &account.Title, &pnl, &account.PnlHaltReason, &currency,
 		&groupCode, &groupCurrency, &defaultCurrency,
 		&account.Notes, &account.Blocked, &account.BlockReason,
-		&account.BlockPolicy, &account.BlockCode, &account.BlockDetails,
+		&account.BlockPolicy, &account.BlockCode, &account.BlockDetails, &account.Archived,
 	); err != nil {
 		return domain.Account{}, err
 	}
@@ -1994,60 +2069,6 @@ func scanAccountRow(row *sql.Row) (domain.Account, error) {
 }
 
 // --- Group-1 shared small helpers -------------------------------------------
-
-// optionalGroupID resolves an optional group code to a nullable surrogate id: an
-// empty code yields a NULL group link; a non-empty unknown code wraps
-// domain.ErrInvalid.
-func optionalGroupID(
-	ctx context.Context, q sqlQueryer, code string,
-) (sql.NullInt64, error) {
-	if code == "" {
-		return sql.NullInt64{}, nil
-	}
-	id, err := resolveGroupID(ctx, q, code)
-	if err != nil {
-		return sql.NullInt64{}, err
-	}
-	return sql.NullInt64{Int64: id, Valid: true}, nil
-}
-
-// nullableString maps an empty string to a NULL column value and a non-empty
-// string to itself. It backs optional text columns.
-func nullableString(s string) sql.NullString {
-	if s == "" {
-		return sql.NullString{}
-	}
-	return sql.NullString{String: s, Valid: true}
-}
-
-// optionalClassID resolves an optional asset-class code to a nullable surrogate
-// id: an empty code yields a NULL class link; a non-empty unknown code wraps
-// domain.ErrInvalid. It mirrors optionalGroupID.
-func optionalClassID(
-	ctx context.Context, q sqlQueryer, code string,
-) (sql.NullInt64, error) {
-	if code == "" {
-		return sql.NullInt64{}, nil
-	}
-	id, err := resolveAssetClassID(ctx, q, code)
-	if err != nil {
-		return sql.NullInt64{}, err
-	}
-	return sql.NullInt64{Int64: id, Valid: true}, nil
-}
-
-func nullableAssetID(
-	ctx context.Context, q sqlQueryer, code string,
-) (sql.NullInt64, error) {
-	if code == "" {
-		return sql.NullInt64{}, nil
-	}
-	id, err := resolveAssetID(ctx, q, code)
-	if err != nil {
-		return sql.NullInt64{}, err
-	}
-	return sql.NullInt64{Int64: id, Valid: true}, nil
-}
 
 func setAccountCurrencyFields(
 	account *domain.Account,
@@ -2141,6 +2162,7 @@ func assetCurrencyDependents(
 	checks := []dependentQuery{
 		{"account_currency", `SELECT COUNT(*) FROM account WHERE currency_asset_id = ?`},
 		{"account_group_currency", `SELECT COUNT(*) FROM account_group WHERE currency_asset_id = ?`},
+		{"balance_short_proceeds", `SELECT COUNT(*) FROM balance_short_proceeds WHERE currency_asset_id = ?`},
 	}
 	return collectDependents(ctx, q, checks, assetID)
 }

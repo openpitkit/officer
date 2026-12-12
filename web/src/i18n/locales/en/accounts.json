@@ -1,9 +1,16 @@
 {
-  "mixedTradingAccess": "This account has access to both paper and live venue accounts, including group access and disabled connections. Check the destination mode before sending orders.",
+  "multipleLiveConnections": {
+    "account": "This account has access to more than one live connection. They share one balance and one set of limits in Officer.",
+    "group": "This group's grants give each member account access to more than one live connection. Those connections share that account's balance and limits in Officer."
+  },
+  "mixedTradingAccess": {
+    "account": "This account has access to both paper and live venue accounts, including group access and disabled connections. Check the destination mode before sending orders.",
+    "group": "This group's grants give each member account access to both paper and live venue accounts, including through disabled connections. Check the destination mode before sending orders."
+  },
   "inheritedVenueAccess": "Includes access inherited from the account group.",
   "page": {
     "title": "Accounts",
-    "description": "Operator accounts persisted in the control plane and applied to the engine. Block an account or group to halt orders via the kill switch."
+    "description": "Manage accounts and groups. Blocking an account or group halts new orders for the affected accounts."
   },
   "account": {
     "title": "Account",
@@ -42,7 +49,7 @@
     "status": {
       "ariaLabel": "Status filter",
       "all": "All statuses",
-      "active": "Active",
+      "active": "Not blocked",
       "blocked": "Blocked"
     },
     "positionCount": {
@@ -99,14 +106,14 @@
       "actions": "Actions"
     },
     "columnDescriptions": {
-      "group": "This column shows the account group code and display title.",
-      "accounts": "This column shows how many accounts belong to the group.",
-      "positions": "This column shows how many open position rows belong to the group.",
-      "venueAccess": "This column shows whether the group itself has access to at least one trading connection; its accounts get that access through the group.",
+      "group": "Group code and display title. The default row represents accounts with no assigned group.",
+      "accounts": "Number of member accounts. The default group counts accounts without an assigned group.",
+      "positions": "Number of position records across the group's accounts.",
+      "venueAccess": "Access granted to the group for at least one trading connection. All member accounts inherit it.",
       "currency": "Default currency for group accounts.",
-      "status": "This column shows whether the group is active or blocked.",
-      "notes": "This column shows the operator notes stored on the group.",
-      "actions": "This column contains row actions for filtering, sharing, trading connection access, and deleting the group."
+      "status": "Member accounts inherit the group block.",
+      "notes": "Optional notes about the group entered by an operator.",
+      "actions": "Actions for filtering, sharing, trading connection access, and group deletion."
     },
     "status": {
       "blocked": "blocked",
@@ -140,10 +147,12 @@
     "heading": "Accounts",
     "clearFilter": "(clear filter)",
     "pnlHalt": {
-      "missingFx": "P&L calculation stopped: a required FX quote is unavailable.",
+      "missingFx": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing.",
+      "missingFxNow": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing. Add the pair to a source under Market data, restart the feeds and wait for its quote. With adjustments, set every average entry price and short proceeds cost that was lost, then the realized P&L of every position where it has stopped. Then reset the realized P&L of the account. If this stop blocked the account, unblock it last.",
       "missingAccountCurrency": "P&L calculation stopped: the account currency is unavailable.",
       "missingInitialPnl": "P&L calculation stopped: an authoritative initial P&L value is unavailable.",
-      "missingCostBasis": "P&L calculation stopped: the position cost basis is unavailable.",
+      "missingCostBasis": "P&L calculation stopped: the position cost basis or the cost of its short proceeds is unavailable.",
+      "missingCostBasisNow": "P&L calculation stopped: the position cost basis or the cost of its short proceeds is unavailable. With adjustments, set the average entry price and the short proceeds cost if they are unknown, then the realized P&L of the position. Then reset the realized P&L of the account. If this stop blocked the account, unblock it last.",
       "arithmeticOverflow": "P&L calculation stopped: exact arithmetic exceeded the supported numeric range.",
       "unknown": "P&L calculation stopped by the engine."
     },
@@ -161,18 +170,19 @@
       "actions": "Actions"
     },
     "columnDescriptions": {
-      "account": "This column shows the account code and display title.",
-      "group": "This column shows the group assigned to the account.",
+      "account": "Account code used in orders and policies, with its display title.",
+      "group": "Group code, if the account belongs to a group.",
       "currency": "Account currency.",
-      "pnl": "This column shows the exact account P&L reported by Spot Funds.",
-      "positions": "This column shows how many position rows are stored for the account.",
+      "pnl": "Exact realized P&L from Spot Funds, in the account currency. A warning appears in place of the amount when calculation is halted.",
+      "positions": "Number of position records for this account, counted across assets.",
       "venueAccess": "Number of trading connections this account can access directly or through its group, including disabled connections. Each connection is counted once.",
-      "status": "This column shows whether the account is active or blocked.",
-      "notes": "This column shows the operator notes stored on the account.",
+      "status": "An account can be blocked directly or through its group.",
+      "notes": "Optional notes about the account entered by an operator.",
       "actions": "Actions for trading, policies, audit and deletion. Positions and trading connection access open from their own columns."
     },
     "status": {
       "blocked": "blocked",
+      "archived": "archived",
       "active": "active"
     },
     "filters": {
@@ -243,11 +253,11 @@
     "title": "Create group",
     "codeLabel": "Group code",
     "titleLabel": "Display title (optional)",
-    "titlePlaceholder": "US equity desks",
+    "titlePlaceholder": "A readable name for the group.",
     "currencyLabel": "Currency (optional)",
     "currencyHint": "Without a currency, realized P&L for accounts in this group is not computed unless an account currency is set.",
     "notesLabel": "Notes (optional)",
-    "notesPlaceholder": "Accounts belonging to the US equity trading desks.",
+    "notesPlaceholder": "A note describing the group.",
     "notesHint": "Reference notes - stored in the control plane only, not sent to the engine.",
     "cancel": "Cancel",
     "submit": "Create"
@@ -265,7 +275,8 @@
       "group": "group",
       "default": "default"
     },
-    "blockedHint": "This account holds non-zero positions or P&L. The backend will reject a change that would alter its effective currency.",
+    "blockedHint": "This account holds non-zero positions. The backend will reject a change that would alter its effective currency.",
+    "pnlResetHint": "Changing the effective currency resets this account's realized P&L to 0.",
     "currencyLabel": "Account currency",
     "currencyHint": "Clear the field to inherit from group and default tiers. Without an effective account currency, realized P&L for this account is not computed.",
     "cancel": "Cancel",
@@ -275,7 +286,8 @@
     "title": "Edit group currency",
     "description": "Set the group currency for {{group}}.",
     "defaultDescription": "Set the reserved default group currency.",
-    "blockedHint": "The backend rejects changes that would alter effective currency for member accounts holding non-zero positions or P&L.",
+    "blockedHint": "The backend rejects changes that would alter effective currency for member accounts holding non-zero positions.",
+    "pnlResetHint": "Changing the group currency resets to 0 the realized P&L of every account whose effective currency changes.",
     "currencyLabel": "Group currency",
     "cancel": "Cancel",
     "submit": "Save"
@@ -287,32 +299,32 @@
   "blockAccount": {
     "applied": "Block applied to account {{account}}.",
     "titlePrefix": "Block account",
-    "description": "Blocking halts new orders for this account. A reason is required and is recorded in the audit log.",
+    "description": "Blocking halts new orders for this account, including orders that close a position. Orders already sent stay at the venue and can still fill: cancel them there. A reason is required and is recorded in the audit log.",
     "reasonLabel": "Reason",
-    "reasonPlaceholder": "Kill-switch: risk limit breach during incident #42",
+    "reasonPlaceholder": "Why the account is blocked.",
     "cancel": "Cancel",
     "submit": "Block"
   },
   "unblockAccount": {
     "title": "Unblock account?",
     "descriptionPrefix": "Account",
-    "descriptionSuffix": "will accept new orders again. This is recorded in the audit log.",
+    "descriptionSuffix": "will have its own block removed. Group blocks and archive status remain in effect. This action is recorded in the audit log.",
     "groupStillBlocked": "Group {{group}} is blocked. This account will stay blocked until the group is unblocked.",
     "cancel": "Cancel",
     "submit": "Unblock"
   },
   "blockGroup": {
     "titlePrefix": "Block group",
-    "description": "Blocking halts new orders for all accounts in this group. A reason is required and is recorded in the audit log.",
+    "description": "Blocking halts new orders for all accounts in this group, including orders that close a position. Orders already sent stay at the venue and can still fill: cancel them there. A reason is required and is recorded in the audit log.",
     "reasonLabel": "Reason",
-    "reasonPlaceholder": "Kill-switch: risk limit breach during incident #42",
+    "reasonPlaceholder": "Why the group is blocked.",
     "cancel": "Cancel",
     "submit": "Block"
   },
   "unblockGroup": {
     "title": "Unblock group?",
     "descriptionPrefix": "Group",
-    "descriptionSuffix": "accounts will accept new orders again. This is recorded in the audit log. Accounts blocked individually stay blocked.",
+    "descriptionSuffix": "will be unblocked. Archived accounts still cannot trade. Individual blocks remain in effect. This action is recorded in the audit log.",
     "cancel": "Cancel",
     "submit": "Unblock"
   },
@@ -324,9 +336,10 @@
     "sourceAccount": "Blocked on the account itself.",
     "sourceGroup": "Blocked through group {{group}}, not on the account itself.",
     "alsoGroupBlocked": "Group {{group}} is blocked as well. Unblocking the account leaves the group block in force.",
-    "unblockGroupBlocked": "The block comes from group {{group}}. Unblock the group to let this account trade.",
+    "unblockGroupBlocked": "The block comes from group {{group}}. Unblock the group to remove this block.",
     "reason": "Reason",
     "noReason": "No reason recorded.",
+    "missingQuotes": "Held assets without a quote now: {{pairs}}.",
     "audit": "Audit",
     "auditLoading": "Loading audit records…",
     "noAudit": "No audit records found.",
@@ -413,6 +426,8 @@
     "failed": "Trading connections could not be checked: {{error}}"
   },
   "pnlReset": {
+    "selectedAccounts_one": "{{count}} account selected",
+    "selectedAccounts_other": "{{count}} accounts selected",
     "action": "Reset realized P&L for {{account}}",
     "confirmTitle": "Reset realized P&L for {{account}}?",
     "confirmDescription": "Sets only this account’s realized P&L to 0. Positions, cost basis and history are retained. Accounts already blocked stay blocked.",
@@ -426,7 +441,6 @@
     "next": "Next execution",
     "last": "Last result",
     "missedBoundary": "Missed daily boundary; reset skipped.",
-    "accountSucceeded": "Reset completed",
     "enableDaily": "Enable daily reset",
     "time": "Daily reset time",
     "timezone": "Time zone",

@@ -37,23 +37,30 @@ import (
 // CreateGroup persists a new account group, publishes its stable engine id, and
 // applies its group-owned runtime state without replacing the engine or sink.
 func (n *localNode) CreateGroup(
-	ctx context.Context, group domain.AccountGroup, caller domain.Caller,
+	ctx context.Context, _ MutationKey, group domain.AccountGroup, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountGroup, error) {
 	if err := n.beginLiveIdentityPublication(); err != nil {
 		return domain.AccountGroup{}, err
 	}
 	defer n.endLiveIdentityPublication()
 
-	if group.Currency != "" {
-		if _, err := n.ensureAutoCreatedAsset(
-			ctx, group.Currency, "create group currency", caller,
-		); err != nil {
-			return domain.AccountGroup{}, err
-		}
+	if err := domain.ValidateGroupID(group.Code); err != nil {
+		return domain.AccountGroup{}, err
+	}
+	assets, err := n.requestedAssets(ctx, missingAsset, group.Currency)
+	if err != nil {
+		return domain.AccountGroup{}, err
+	}
+	if err := n.registerRequestedAssets(ctx, assets, "create group currency", caller); err != nil {
+		return domain.AccountGroup{}, err
 	}
 	eng := n.currentEngine()
 	resolver := eng
 
+	if err := ctx.Err(); err != nil {
+		return domain.AccountGroup{}, err
+	}
+	ctx = context.WithoutCancel(ctx)
 	created, err := n.realm.CreateGroup(ctx, group)
 	if err != nil {
 		return domain.AccountGroup{}, fmt.Errorf("create group: %w", err)
@@ -140,7 +147,7 @@ func (n *localNode) CreateGroup(
 			)
 		}
 	}
-	if err := n.audit(context.WithoutCancel(ctx), caller, store.AuditEntry{
+	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action:        domain.AuditActionCreateGroup,
 		GroupIdentity: created.EngineGroupID,
 		Group:         created.Code,
@@ -202,7 +209,7 @@ func (n *localNode) GetGroup(
 // Auto-creating that record also publishes the assigned engine group id into
 // the live resolver under the identity gate.
 func (n *localNode) SetGroupNotes(
-	ctx context.Context, code, notes string, caller domain.Caller,
+	ctx context.Context, _ MutationKey, code, notes string, caller domain.Caller,
 ) error {
 	if err := n.beginLiveIdentityPublication(); err != nil {
 		return err
@@ -214,11 +221,17 @@ func (n *localNode) SetGroupNotes(
 	if err != nil {
 		return fmt.Errorf("ensure group for set notes: %w", err)
 	}
+	if !created {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	ctx = context.WithoutCancel(ctx)
 
 	if err := n.realm.SetGroupNotes(ctx, code, notes); err != nil {
 		return fmt.Errorf("set group notes: %w", err)
 	}
-	if err := n.audit(context.WithoutCancel(ctx), caller, store.AuditEntry{
+	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action:        domain.AuditActionSetGroupNotes,
 		GroupIdentity: target.EngineGroupID,
 		Group:         code,
@@ -240,7 +253,7 @@ func (n *localNode) SetGroupNotes(
 // UpdateGroup replaces a group's public code and title while retaining its
 // stable EngineGroupID and SDK-owned membership and block state.
 func (n *localNode) UpdateGroup(
-	ctx context.Context,
+	ctx context.Context, _ MutationKey,
 	oldCode string,
 	group domain.AccountGroup,
 	caller domain.Caller,
@@ -258,6 +271,10 @@ func (n *localNode) UpdateGroup(
 		return domain.AccountGroup{},
 			fmt.Errorf("group %q: %w", oldCode, domain.ErrNotFound)
 	}
+	if err := ctx.Err(); err != nil {
+		return domain.AccountGroup{}, err
+	}
+	ctx = context.WithoutCancel(ctx)
 	updated, err := n.realm.UpdateGroup(ctx, oldCode, group)
 	if err != nil {
 		return domain.AccountGroup{}, fmt.Errorf("update group: %w", err)
@@ -294,7 +311,7 @@ func (n *localNode) UpdateGroup(
 			Detail:        detail,
 		})
 	}
-	if err := n.auditBatch(context.WithoutCancel(ctx), caller, entries); err != nil {
+	if err := n.auditBatch(ctx, caller, entries); err != nil {
 		return domain.AccountGroup{}, n.fatalPostEngineAuditByCode(
 			"audit update group", "group", updated.Code,
 			fmt.Errorf("audit update group: %w", err),
@@ -321,7 +338,7 @@ func renamedGroupAuditCodes(prevCode, code string) []string {
 // admitted account lanes. The SDK chain itself routes on the group's synthetic
 // administrative key; the gate is not a replacement lane.
 func (n *localNode) SetGroupBlocked(
-	ctx context.Context, code string, blocked bool, reason string, caller domain.Caller,
+	ctx context.Context, _ MutationKey, code string, blocked bool, reason string, caller domain.Caller,
 ) error {
 	if err := n.beginLiveIdentityPublication(); err != nil {
 		return err
@@ -330,9 +347,12 @@ func (n *localNode) SetGroupBlocked(
 
 	eng := n.currentEngine()
 	resolver := eng
-	prev, _, err := n.ensureGroupRegisteredLocked(ctx, code, resolver)
+	prev, created, err := n.ensureGroupRegisteredLocked(ctx, code, resolver)
 	if err != nil {
 		return fmt.Errorf("read group for block: %w", err)
+	}
+	if created {
+		ctx = context.WithoutCancel(ctx)
 	}
 	source, err := administrativeGroupSource(resolver, prev)
 	if err != nil {
@@ -509,6 +529,10 @@ func (n *localNode) ensureGroupRegisteredLocked(
 	if ok {
 		return group, false, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return domain.AccountGroup{}, false, err
+	}
+	ctx = context.WithoutCancel(ctx)
 	group, err = n.realm.CreateGroup(ctx, domain.AccountGroup{Code: code})
 	if err != nil {
 		return domain.AccountGroup{}, false, err
@@ -543,7 +567,7 @@ func (n *localNode) ensureGroupRegisteredLocked(
 // rate-limit barrier is configured, since the engine rebuild would reset every
 // rate-limit window.
 func (n *localNode) DeleteGroup(
-	ctx context.Context, code string, force bool, caller domain.Caller,
+	ctx context.Context, _ MutationKey, code string, force bool, caller domain.Caller,
 ) error {
 	if err := n.beginEngineRestart(); err != nil {
 		return err

@@ -36,7 +36,7 @@ type accountsSource struct {
 	stored domain.Account
 }
 
-func (s *accountsSource) CreateAccount(_ context.Context, account domain.Account) (domain.Account, error) {
+func (s *accountsSource) CreateAccount(_ context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy) (domain.Account, error) {
 	return s.stored, s.record("create", account)
 }
 
@@ -44,11 +44,19 @@ func (s *accountsSource) UpdateAccount(_ context.Context, oldID domain.AccountID
 	return s.stored, s.record("update", oldID, account)
 }
 
+func (s *accountsSource) SetAccountStatus(_ context.Context, id domain.AccountID, status domain.AccountStatus) error {
+	return s.record("status", id, status)
+}
+
 func (s *accountsSource) DeleteAccount(_ context.Context, id domain.AccountID, force bool) error {
 	return s.record("delete", id, force)
 }
 
-func (s *accountsSource) SetAccountCurrency(_ context.Context, id domain.AccountID, currency string) error {
+func (s *accountsSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) error {
+	return s.record("block", id, reason)
+}
+
+func (s *accountsSource) SetAccountCurrency(_ context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
 	return s.record("currency", id, currency)
 }
 
@@ -77,18 +85,19 @@ func accountsFixture() *accountsSource {
 }
 
 // storedAccountBody is the REST account body of accountsFixture's stored row.
-const storedAccountBody = `{"account":{"code":"desk-2","title":"Desk two","pnl":"",` +
+const storedAccountBody = `{"account":{"status":"active","code":"desk-2","title":"Desk two","pnl":"",` +
 	`"pnlHaltReason":"","group":"desks","currency":"USD","effectiveCurrency":"USD",` +
 	`"currencyOrigin":"account","currencyCascade":{"account":"USD","group":"EUR",` +
-	`"default":"USD"},"notes":"","positionCount":0,"blockReason":"desk halt",` +
+	`"default":"USD"},"notes":"","blockReason":"desk halt",` +
 	`"blockSource":"group","accountBlockReason":"","groupBlockReason":"desk halt",` +
 	`"blocked":true,"accountBlocked":false,"groupBlocked":true}}`
 
 // accountToolInputs holds one valid input per account tool.
 var accountToolInputs = map[string]map[string]any{
-	"create_account": {"code": "desk-1"},
-	"update_account": {"account": "desk-1", "code": "desk-2", "title": ""},
-	"delete_account": {"account": "desk-1"},
+	"create_account":     {"code": "desk-1"},
+	"update_account":     {"account": "desk-1", "code": "desk-2", "title": ""},
+	"set_account_status": {"account": "desk-1", "status": "archived"},
+	"delete_account":     {"account": "desk-1"},
 }
 
 // accountCurrencyInputs holds a valid set_account_currency input. It is kept
@@ -122,9 +131,15 @@ func TestAccountToolsSuccess(t *testing.T) {
 		{"delete_account", map[string]any{"account": " desk-1 ", "force": true},
 			[]string{"delete"}, []any{domain.AccountID(" desk-1 "), true},
 			"account  desk-1  deleted", `{"account":" desk-1 ","force":true}`},
+		{"set_account_status", map[string]any{"account": " desk-1 ", "status": " archived "},
+			[]string{"status", `read " desk-1 "`}, []any{domain.AccountID(" desk-1 "), domain.AccountStatus(" archived ")},
+			"account desk-2 status set", storedAccountBody},
 		{"delete_account", map[string]any{"account": "desk-1"},
 			[]string{"delete"}, []any{domain.AccountID("desk-1"), false},
 			"account desk-1 deleted", `{"account":"desk-1"}`},
+		{"arm_killswitch", map[string]any{"account": " desk-1 ", "reason": " stop "},
+			[]string{"block", `read " desk-1 "`}, []any{domain.AccountID(" desk-1 "), " stop "},
+			"account desk-2 blocked", storedAccountBody},
 		{"set_account_currency", map[string]any{"account": " desk-1 ", "currency": " EUR "},
 			[]string{"currency", `read " desk-1 "`}, []any{domain.AccountID(" desk-1 "), " EUR "},
 			"account desk-2 currency set", storedAccountBody},
@@ -203,4 +218,7 @@ func TestAccountToolsDisabled(t *testing.T) {
 	t.Parallel()
 	runToolsDisabled(t, accountsRecorded, accountToolInputs)
 	runToolsDisabled(t, accountsRecorded, accountCurrencyInputs)
+	runToolsDisabled(t, accountsRecorded, map[string]map[string]any{
+		"arm_killswitch": {"account": "desk-1"},
+	})
 }

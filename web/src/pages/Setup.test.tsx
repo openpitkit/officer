@@ -15,6 +15,10 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as SetupModule from "@/api/setup";
+import type * as PanelSessionModule from "@/lib/panelSession";
+import type * as AccountModeModule from "@/api/accountMode";
+import type * as SpotFundsLimitModeModule from "@/api/spotFundsLimitMode";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { useState, type ReactElement } from "react";
@@ -56,7 +60,7 @@ const { admitMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/api/setup", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/api/setup")>()),
+  ...(await importOriginal<typeof SetupModule>()),
   fetchSetup: vi.fn(),
   putSetupProgress: vi.fn(),
   declineEncryption: vi.fn(),
@@ -66,15 +70,15 @@ vi.mock("@/components/StartupGate", () => ({
   useStartupAdmit: () => admitMock,
 }));
 vi.mock("@/lib/panelSession", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/panelSession")>()),
+  ...(await importOriginal<typeof PanelSessionModule>()),
   checkSession: vi.fn(),
 }));
 vi.mock("@/api/accountMode", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/api/accountMode")>()),
+  ...(await importOriginal<typeof AccountModeModule>()),
   useAccountMode: vi.fn(),
 }));
 vi.mock("@/api/spotFundsLimitMode", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/api/spotFundsLimitMode")>()),
+  ...(await importOriginal<typeof SpotFundsLimitModeModule>()),
   useSpotFundsLimitMode: vi.fn(),
 }));
 vi.mock("@/api/useSigningKeys");
@@ -82,8 +86,8 @@ vi.mock("@/api/useCredentialStorage");
 
 const API = "/app/api/v1";
 const AGENT_TOKEN = "pit_agent_0123456789abcdef";
-const PASSWORD = "a-new-panel-password";
-const REFUSAL = "password must be at least 8 characters";
+const PASSWORD = "a-new-panel-password-8";
+const REFUSAL = "password must be at least 12 characters";
 const FINGERPRINT = "ab:cd:ef:01";
 const ACKNOWLEDGE_NONE = "I understand: my keys are stored unencrypted.";
 const ENCRYPTION_ON = "Encryption is on. Officer sealed its database.";
@@ -317,6 +321,7 @@ beforeEach(async () => {
     keys: [
       {
         keyId: "test-key-id-1234",
+        alg: "ed25519",
         fingerprint: FINGERPRINT,
         createdAt: "2026-01-01T00:00:00Z",
         active: true,
@@ -341,7 +346,7 @@ describe("Setup", () => {
       expect(railStep(name)).toBeDisabled();
     }
     expect(railStep("Accounts")).toHaveTextContent("Several accounts");
-    expect(railStep("Funds check")).toHaveTextContent(/On$/);
+    expect(railStep("Funds check")).toHaveTextContent(/Check funds$/);
     expect(railStep("Encryption")).toHaveTextContent("Master key");
 
     await user.click(railStep("Encryption"));
@@ -466,7 +471,7 @@ describe("Setup", () => {
       );
     });
 
-    it("links the intro video and the product pages", async () => {
+    it("links the intro video, the product pages and the articles", async () => {
       renderSetup();
 
       await heading(TITLES.welcome);
@@ -485,15 +490,23 @@ describe("Setup", () => {
           "https://officer.openpit.dev/questions/?officer",
         ],
         ["Video guides", "https://officer.openpit.dev/video-guides/?officer"],
-        [
-          "Issue tracker",
-          "https://github.com/openpitkit/officer/issues?officer",
-        ],
-        [
-          "GitHub discussions",
-          "https://github.com/openpitkit/officer/discussions?officer",
-        ],
         ["OpenPit website", "https://openpit.dev?officer"],
+        [
+          "Details",
+          "https://officer.openpit.dev/how-it-works/drop-copy/?officer",
+        ],
+        [
+          "Details",
+          "https://officer.openpit.dev/how-it-works/pre-trade-checks/?officer",
+        ],
+        [
+          "Details",
+          "https://officer.openpit.dev/how-it-works/rest-and-mcp/?officer",
+        ],
+        [
+          "Details",
+          "https://officer.openpit.dev/how-it-works/operator-journal/?officer",
+        ],
       ]);
     });
 
@@ -670,15 +683,30 @@ describe("Setup", () => {
       await heading(TITLES.funds);
     }
 
-    it("opens the funds check with the why-balances guide card", async () => {
+    it("opens the funds check with the balances guide, then the waiting order guide", async () => {
       const user = userEvent.setup();
       mockFundsMode("enforce", false);
       renderSetup({ step: "accounts" });
 
       await openFunds(user);
       expect(
-        screen.getByRole("link", { name: "Video: why Officer needs balances" }),
-      ).toHaveAttribute("href", "https://www.youtube.com/watch?v=na6qjWOZodc");
+        screen
+          .getAllByRole("link", { name: /^Video:/ })
+          .map((link) => [link.textContent, link.getAttribute("href")]),
+      ).toEqual([
+        [
+          "Video: why Officer needs balances",
+          "https://www.youtube.com/watch?v=na6qjWOZodc",
+        ],
+        [
+          "Video: choosing a funds limit mode",
+          "https://www.youtube.com/watch?v=xiwpyjI75vI",
+        ],
+        [
+          "Video: an order waiting for review",
+          "https://www.youtube.com/watch?v=qE-WXp3Sz78&t=50s",
+        ],
+      ]);
     });
 
     it("preselects no mode and keeps Continue disabled until one is picked", async () => {
@@ -698,7 +726,7 @@ describe("Setup", () => {
       expect(
         screen.getByText("Choose a mode to continue."),
       ).toBeInTheDocument();
-      expect(railStep("Funds check")).not.toHaveTextContent(/(On|Off)$/);
+      expect(railStep("Funds check")).toHaveTextContent(/Funds check$/);
 
       await user.click(
         screen.getByRole("radio", { name: /^Accounting without blocking/ }),
@@ -736,6 +764,7 @@ describe("Setup", () => {
         expect(putLimit).toHaveBeenCalledWith(
           { ...LIMIT, mode: null, values: { mode } },
           "reject",
+          "reject",
         );
         expect(reload).toHaveBeenCalledTimes(1);
         expect(putSetupProgress).toHaveBeenCalledTimes(1);
@@ -768,12 +797,12 @@ describe("Setup", () => {
     });
 
     it.each([
-      ["review_with_hold", "Review with hold", "Review with hold"],
-      ["review_without_hold", "Review without hold", "Review without hold"],
-      ["track_only", "Accounting without blocking", "Off"],
+      ["review_with_hold", "Review with hold"],
+      ["review_without_hold", "Review without hold"],
+      ["track_only", "Accounting without blocking"],
     ] as const)(
-      "shows stored %s in the rails and cards without writing it again",
-      async (mode, name, railLabel) => {
+      "shows stored %s under one name in the rails and cards without writing it again",
+      async (mode, name) => {
         const user = userEvent.setup();
         mockFundsMode(mode, true);
         const { putLimit } = renderSetup({ step: "accounts" });
@@ -781,7 +810,7 @@ describe("Setup", () => {
         await openFunds(user);
         expect(screen.getByRole("radio", { name })).toBeChecked();
         expect(railStep("Funds check")).toHaveTextContent(
-          new RegExp(`${railLabel}$`),
+          new RegExp(`${name}$`),
         );
         await user.click(next());
 
@@ -797,12 +826,16 @@ describe("Setup", () => {
 
       await openFunds(user);
       await user.click(screen.getByRole("radio", { name: /^Check funds/ }));
+      expect(
+        screen.getByText(/^Balances stay as they are, including negative ones/),
+      ).toHaveAttribute("role", "status");
       await user.click(next());
 
       await heading(TITLES.encryption);
       expect(putLimit).toHaveBeenCalledTimes(1);
       expect(putLimit).toHaveBeenCalledWith(
         { ...LIMIT, mode: null, values: { mode: "enforce" } },
+        "reject",
         "reject",
       );
     });
@@ -818,6 +851,11 @@ describe("Setup", () => {
       await openFunds(user);
       expect(screen.getByText("database is locked")).toBeInTheDocument();
       expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+      expect(
+        screen
+          .getAllByRole("link", { name: /^Video:/ })
+          .map((link) => link.textContent),
+      ).toEqual(["Video: why Officer needs balances"]);
       expect(next()).toBeDisabled();
     });
   });
@@ -1093,7 +1131,22 @@ describe("Setup", () => {
       const user = userEvent.setup();
       renderSetup({ step: "access" });
 
-      await finishWithToken(user);
+      await heading(TITLES.access);
+      await enterPassword(user);
+      for (const label of ["New panel password", "Repeat the new password"]) {
+        const field = screen.getByLabelText(label);
+        expect(next("Finish setup")).toBeEnabled();
+        await user.click(field);
+        await user.paste(" bad");
+        expect(next("Finish setup")).toBeDisabled();
+        await user.click(next("Finish setup"));
+        expect(completeSetup).not.toHaveBeenCalled();
+        await user.click(field);
+        await user.paste(PASSWORD);
+        expect(next("Finish setup")).toBeEnabled();
+      }
+      await user.click(next("Finish setup"));
+      await heading(TITLES.agent);
 
       expect(completeSetup).toHaveBeenCalledWith(expect.anything(), {
         access: "token",
@@ -1118,6 +1171,11 @@ describe("Setup", () => {
         "href",
         "https://www.youtube.com/watch?v=zq7a9xc0GD0&t=121s",
       );
+      expect(
+        screen.queryByRole("link", {
+          name: "Video: setting up your own account",
+        }),
+      ).not.toBeInTheDocument();
     });
 
     it("finishes in open access only once acknowledged", async () => {
@@ -1210,6 +1268,9 @@ describe("Setup", () => {
       expect(
         screen.getByRole("heading", { level: 1, name: TITLES.access }),
       ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: "Star on GitHub" }),
+      ).not.toBeInTheDocument();
       expect(
         screen.getByLabelText("New panel password"),
       ).not.toHaveAccessibleDescription("account mode is not chosen");
@@ -1359,6 +1420,9 @@ describe("Setup", () => {
 
     await heading(TITLES.done);
     expect(screen.getByText("Step 8 of 8")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Star on GitHub" }),
+    ).toBeInTheDocument();
     for (const name of [
       "Welcome",
       "Accounts",
@@ -1381,13 +1445,16 @@ describe("Setup", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole("row", {
-        name: `Signing On · key ${FINGERPRINT} Signing Keys`,
+        name: `Signing On · key ${FINGERPRINT} Signing keys`,
       }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("row", {
         name: "Access Token and password Service › Security",
       }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Video: setting up your own account" }),
     ).toBeInTheDocument();
     await user.click(next("Open the panel"));
 
@@ -1402,6 +1469,26 @@ describe("Setup", () => {
     expect(
       screen.getByRole("link", { name: "Видео: что такое Pit Officer" }),
     ).toHaveAttribute("href", "https://www.youtube.com/watch?v=JxCHImpsmc4");
+    for (const [name, href] of [
+      [
+        "Подробнее Регистратор drop-copy",
+        "https://officer.openpit.dev/ru/how-it-works/drop-copy/?officer",
+      ],
+      [
+        "Подробнее Предторговый шлюз",
+        "https://officer.openpit.dev/ru/how-it-works/pre-trade-checks/?officer",
+      ],
+      [
+        "Подробнее REST и MCP",
+        "https://officer.openpit.dev/ru/how-it-works/rest-and-mcp/?officer",
+      ],
+      [
+        "Подробнее Операторский журнал",
+        "https://officer.openpit.dev/ru/how-it-works/operator-journal/?officer",
+      ],
+    ]) {
+      expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+    }
   });
 });
 
@@ -1453,7 +1540,7 @@ describe("SetupReview", () => {
       expect(railStep(name, GUIDE)).toBeEnabled();
     }
     expect(railStep("Accounts", GUIDE)).toHaveTextContent("Several accounts");
-    expect(railStep("Funds check", GUIDE)).toHaveTextContent(/On$/);
+    expect(railStep("Funds check", GUIDE)).toHaveTextContent(/Check funds$/);
     expect(railStep("Encryption", GUIDE)).toHaveTextContent("Master key");
     expect(railStep("Signing", GUIDE)).toHaveTextContent("On");
     expect(railStep("Access", GUIDE)).toHaveTextContent("No token");
@@ -1461,6 +1548,12 @@ describe("SetupReview", () => {
     await user.click(railStep("Done", GUIDE));
 
     await heading(TITLES.done);
+    expect(
+      screen.queryByRole("link", { name: "Star on GitHub" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Video: setting up your own account" }),
+    ).toBeInTheDocument();
     expectNoSetupRequest();
   });
 
@@ -1496,7 +1589,7 @@ describe("SetupReview", () => {
     const { putLimit } = renderReview("open");
 
     await heading(TITLES.welcome);
-    expect(railStep("Funds check", GUIDE)).toHaveTextContent(/On$/);
+    expect(railStep("Funds check", GUIDE)).toHaveTextContent(/Check funds$/);
     await user.click(railStep("Funds check", GUIDE));
 
     await heading(TITLES.funds);
@@ -1506,12 +1599,34 @@ describe("SetupReview", () => {
     expect(
       screen.getByRole("radio", { name: /^Accounting without blocking/ }),
     ).toBeDisabled();
+    for (const name of [
+      "Video: choosing a funds limit mode",
+      "Video: an order waiting for review",
+    ]) {
+      expect(screen.getByRole("link", { name })).toBeInTheDocument();
+    }
     expect(screen.getByText("Change later: Policies")).toBeInTheDocument();
     await user.click(next());
 
     await heading(TITLES.encryption);
     expect(putLimit).not.toHaveBeenCalled();
     expectNoSetupRequest();
+  });
+
+  it("changes the access without the guide of Service", async () => {
+    const user = userEvent.setup();
+    renderReview("open");
+
+    await heading(TITLES.welcome);
+    await user.click(railStep("Access", GUIDE));
+
+    await heading(TITLES.access);
+    expect(
+      screen.getByRole("radiogroup", { name: "Who may use Officer" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /^Video/ }),
+    ).not.toBeInTheDocument();
   });
 
   describe("encryption", () => {

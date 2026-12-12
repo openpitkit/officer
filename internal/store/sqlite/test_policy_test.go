@@ -27,6 +27,7 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/framework/trading"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 func newClassifierStore(t *testing.T) store.Store {
@@ -148,12 +149,15 @@ func TestDecodeTestExecutionPolicy(t *testing.T) {
 		{"trailing garbage", valid + " invalid", "trailing data", 0},
 		{"null", "null", "rules are required", 0},
 		{"empty", "[]", "", 0},
-		{"invalid rule", `[{"mask":{"baseAsset":"*","quoteAsset":"USD"},"mode":"split","priceVariant":"normal","fills":1}]`, "invalid test execution fills", 0},
+		{"invalid rule", `[{"mask":{"baseAsset":"*","quoteAsset":"USD"},"mode":"split","priceVariant":"normal","fills":1}]`, "invalid execution rule fills", 0},
 		{"valid rule", valid, "", 1},
+		{"commission", strings.Replace(valid, `"priceVariant":"normal"`, `"priceVariant":"normal","commissionPercent":"0.1"`, 1), "", 1},
+		{"null commission", strings.Replace(valid, `"priceVariant":"normal"`, `"priceVariant":"normal","commissionPercent":null`, 1), "commissionPercent must not be null", 0},
+		{"empty commission", strings.Replace(valid, `"priceVariant":"normal"`, `"priceVariant":"normal","commissionPercent":""`, 1), "invalid execution rule commissionPercent", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			policy, err := decodeTestExecutionPolicy(tc.rules)
+			policy, err := relational.DecodeTestExecutionPolicy(tc.rules)
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Fatalf("decode error = %v, want %q", err, tc.wantError)

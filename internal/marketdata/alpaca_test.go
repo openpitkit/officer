@@ -190,6 +190,8 @@ func TestParseAlpacaQuoteUpdatesKeepLastPricesAcrossFrames(t *testing.T) {
 
 func TestAlpacaConnector_ReconnectsAndResubscribes(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeAlpacaSubscriptions(t, []fwmarketdata.Subscription{
 		{External: "AAPL", Base: testMarketDataAssetID("AAPL"), Quote: testMarketDataAssetID("USD")},
@@ -217,6 +219,10 @@ func TestAlpacaConnector_ReconnectsAndResubscribes(t *testing.T) {
 	connector.dial = func(context.Context, string) (alpacaConn, error) {
 		mu.Lock()
 		defer mu.Unlock()
+		if dials == 2 {
+			cancel()
+			return nil, ctx.Err()
+		}
 		dials++
 		if dials == 1 {
 			return first, nil
@@ -227,8 +233,6 @@ func TestAlpacaConnector_ReconnectsAndResubscribes(t *testing.T) {
 	connector.reconnectMin = time.Millisecond
 	connector.reconnectMax = time.Millisecond
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	done := make(chan struct{})
 	go func() {
@@ -316,6 +320,8 @@ func TestAlpacaConnector_ReportsErrorFrame(t *testing.T) {
 
 func TestAlpacaConnector_ResetsBackoffAfterRead(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeAlpacaSubscriptions(t, []fwmarketdata.Subscription{
 		{External: "AAPL", Base: testMarketDataAssetID("AAPL"), Quote: testMarketDataAssetID("USD")},
@@ -353,6 +359,10 @@ func TestAlpacaConnector_ResetsBackoffAfterRead(t *testing.T) {
 	connector.dial = func(context.Context, string) (alpacaConn, error) {
 		mu.Lock()
 		defer mu.Unlock()
+		if dials == len(conns) {
+			cancel()
+			return nil, ctx.Err()
+		}
 		conn := conns[dials]
 		dials++
 		return conn, nil
@@ -368,7 +378,7 @@ func TestAlpacaConnector_ResetsBackoffAfterRead(t *testing.T) {
 
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	go func() {
-		connector.run(context.Background(), subs, ch)
+		connector.run(ctx, subs, ch)
 		close(ch)
 	}()
 
@@ -379,8 +389,8 @@ func TestAlpacaConnector_ResetsBackoffAfterRead(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("len(got) = %d, want 3", len(got))
 	}
-	if len(delays) != 2 {
-		t.Fatalf("delays = %v, want two reconnect sleeps", delays)
+	if len(delays) != 3 {
+		t.Fatalf("delays = %v, want three reconnect sleeps", delays)
 	}
 	for i, delay := range delays {
 		if delay != time.Millisecond {
@@ -449,10 +459,7 @@ func TestAlpacaConnector_RedactsCredentialsInStatus(t *testing.T) {
 	}
 }
 
-// TestAlpacaDialRefusesRedirect pins that the connector's dial refuses a
-// redirect, as the trading stream's does, so the auth frame cannot reach a
-// host chosen by a redirect response.
-func TestAlpacaDialRefusesRedirect(t *testing.T) {
+func TestFeedDialsRefuseRedirect(t *testing.T) {
 	t.Parallel()
 
 	var reached atomic.Bool
@@ -472,10 +479,33 @@ func TestAlpacaDialRefusesRedirect(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	conn, err := newTestAlpacaConnector(t).dial(ctx, server.URL)
-	if err == nil {
+	if conn, err := newTestAlpacaConnector(t).dial(ctx, server.URL+"?token=marker"); err == nil {
 		_ = conn.Close(websocket.StatusNormalClosure, "")
-		t.Error("stream dial followed a redirect")
+		t.Error("Alpaca followed a redirect")
+	}
+	if conn, err := dialKraken(ctx, server.URL+"?token=marker"); err == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		t.Error("Kraken followed a redirect")
+	}
+	if conn, err := dialCoinbase(ctx, server.URL+"?token=marker"); err == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		t.Error("Coinbase followed a redirect")
+	}
+	if conn, err := dialOKX(ctx, server.URL+"?token=marker"); err == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		t.Error("OKX followed a redirect")
+	}
+	if conn, err := dialBinance(ctx, server.URL+"?token=marker"); err == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		t.Error("Binance followed a redirect")
+	}
+	if conn, err := dialBybit(ctx, server.URL+"?token=marker"); err == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		t.Error("Bybit followed a redirect")
+	}
+	if conn, err := dialFinnhub(ctx, server.URL+"?token=marker"); err == nil {
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		t.Error("Finnhub followed a redirect")
 	}
 	if reached.Load() {
 		t.Error("redirect target received the stream dial")

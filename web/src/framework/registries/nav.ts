@@ -18,7 +18,7 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
-import type { Permission } from "../auth/auth-context";
+import type { EntryPermissions } from "../auth/auth-context";
 import { createOrderedRegistry } from "./store";
 
 export type NavSection = "primary" | "footer";
@@ -28,7 +28,7 @@ export type NavSection = "primary" | "footer";
  * The optional when predicate only gates per-render visibility; unregistering
  * remains the structural remove API.
  */
-export interface NavEntry {
+export interface NavEntry extends EntryPermissions {
   id: string;
   to: string;
   labelKey: string;
@@ -36,7 +36,6 @@ export interface NavEntry {
   section: NavSection;
   order: number;
   end?: boolean;
-  permission?: Permission;
   when?: () => boolean;
   render?: () => ReactNode;
 }

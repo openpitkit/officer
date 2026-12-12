@@ -1,0 +1,77 @@
+# Copyright The Pit Project Owners. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Please see https://officer.openpit.dev and the OWNERS file for details.
+
+rules:
+  - id: panel-filter-operator
+    message: Pass the refused state so an invalid link leaves the control empty.
+    languages: [typescript]
+    severity: ERROR
+    patterns:
+      - pattern-either:
+          - pattern: <NumberRangeFilter ... operator={$MODE} ... />
+          - pattern: <TimeRangeFilter ... operator={$MODE} ... />
+          - pattern: <TextFilter ... operator={$MODE} ... />
+          - pattern: <FilterOperatorSelect ... value={$MODE} ... />
+          # Handlers also identify controls whose state is seeded in a callback.
+          - patterns:
+              - pattern-either:
+                  - pattern: <Select ... onValueChange={$CHANGE} ...>...</Select>
+                  - pattern: <Segmented ... onChange={$CHANGE} ... />
+                  - patterns:
+                      - pattern-inside: |
+                          const [$VALUE, $SET] = useState(...)
+                          ...
+                      - pattern: <$COMP ... $FIELD={$VALUE} ... $HANDLER={$CHANGE} ... />
+                      - metavariable-pattern:
+                          metavariable: $CHANGE
+                          pattern: ($NEXT) => { ... $SET($NEXT); ... }
+              - metavariable-pattern:
+                  metavariable: $CHANGE
+                  pattern: $LINK.fix(...)
+              - pattern-not: &empty-select '<Select ... value={$LINK.invalid($KEY) ? "" : $DRAFT} ...>...</Select>'
+              - pattern-not: &empty-segment '<Segmented ... value={$LINK.invalid($KEY) ? undefined : $DRAFT} ... />'
+              - pattern-not: &empty-status '<ListFilters ... status={$SEED && $LINK.invalid("status") ? undefined : $DRAFT} ... />'
+      - pattern-not: <$FILTER ... refused={$STATE} ... />
+    paths: &pages
+      include: ["/web/src/pages/**"]
+      exclude: ["/checks/semgrep/testdata/**", "**/*.test.tsx"]
+
+  - id: panel-link-control
+    message: Leave the selection empty when the link value is refused.
+    languages: [typescript]
+    severity: ERROR
+    mode: taint
+    pattern-sources:
+      - pattern: useLinkFilters(...)
+        exact: true
+      - patterns:
+          - pattern-inside: |
+              const $LINK = useLinkFilters(...)
+              ...
+          - pattern: useState(() => <... $LINK.$FIELD ...>)
+        exact: true
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: <Select ... value={$VALUE} ...>...</Select>
+              - pattern: <Segmented ... value={$VALUE} ... />
+              - pattern: <ListFilters ... status={$VALUE} ... />
+          - pattern-not: *empty-select
+          - pattern-not: *empty-segment
+          - pattern-not: *empty-status
+          - focus-metavariable: $VALUE
+    paths: *pages

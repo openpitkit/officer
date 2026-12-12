@@ -24,6 +24,22 @@
   "mcp": {
     "title": "Acceso MCP",
     "none": "No hay comandos habilitados",
+    "enabled_one": "{{count}} habilitado",
+    "enabled_many": "{{count}} habilitados",
+    "enabled_other": "{{count}} habilitados",
+    "changing_one": "{{count}} modifica datos",
+    "changing_many": "{{count}} modifican datos",
+    "changing_other": "{{count}} modifican datos",
+    "paperTradingAllowed": "Negociación simulada: <state>permitida</state>",
+    "paperTradingOff": "Negociación simulada: <state>desactivada</state>",
+    "realTradingAllowed": "Negociación real: <state>permitida</state>",
+    "realTradingOff": "Negociación real: <state>desactivada</state>",
+    "allCommands": "Todos los comandos",
+    "table": {
+      "area": "Área",
+      "canSee": "El agente puede ver",
+      "canChange": "El agente puede modificar"
+    },
     "loading": "Cargando…",
     "error": "Error al cargar"
   },
@@ -105,7 +121,11 @@
       "issueAccessToken": "Emisión de token de acceso",
       "setPanelPassword": "Establecimiento de contraseña del panel",
       "issueRecoveryCode": "Emisión de código de recuperación",
-      "useRecoveryCode": "Uso de código de recuperación"
+      "useRecoveryCode": "Uso de código de recuperación",
+      "saveRole": "Guardado de rol",
+      "setPrincipalAccess": "Establecimiento de acceso del sujeto",
+      "setPrincipalState": "Establecimiento de estado del sujeto",
+      "removePrincipal": "Eliminación de sujeto"
     }
   }
 }

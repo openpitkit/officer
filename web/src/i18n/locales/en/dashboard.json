@@ -13,7 +13,7 @@
   "activity": {
     "noRecent": "No recent activity",
     "bucket": {
-      "trading": "Orders & Trades",
+      "trading": "Orders & trades",
       "accounts": "Accounts",
       "limits": "Limits",
       "groups": "Groups",
@@ -24,6 +24,20 @@
   "mcp": {
     "title": "MCP access",
     "none": "No commands enabled",
+    "enabled_one": "{{count}} enabled",
+    "enabled_other": "{{count}} enabled",
+    "changing_one": "{{count}} changes data",
+    "changing_other": "{{count}} change data",
+    "paperTradingAllowed": "Paper trading: <state>allowed</state>",
+    "paperTradingOff": "Paper trading: <state>off</state>",
+    "realTradingAllowed": "Real trading: <state>allowed</state>",
+    "realTradingOff": "Real trading: <state>off</state>",
+    "allCommands": "All commands",
+    "table": {
+      "area": "Area",
+      "canSee": "Agent can see",
+      "canChange": "Agent can change"
+    },
     "loading": "Loading…",
     "error": "Failed to load"
   },
@@ -105,7 +119,11 @@
       "issueAccessToken": "Issue access token",
       "setPanelPassword": "Set panel password",
       "issueRecoveryCode": "Issue recovery code",
-      "useRecoveryCode": "Use recovery code"
+      "useRecoveryCode": "Use recovery code",
+      "saveRole": "Save role",
+      "setPrincipalAccess": "Set principal access",
+      "setPrincipalState": "Set principal state",
+      "removePrincipal": "Remove principal"
     }
   }
 }

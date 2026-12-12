@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -178,6 +179,7 @@ func TestService_ListMarketDataBuildsStatus(t *testing.T) {
 		domain.MarketDataProviderCoinbase,
 		domain.MarketDataProviderAlpaca,
 		domain.MarketDataProviderOKX,
+		domain.MarketDataProviderBitget,
 		domain.MarketDataProviderBybit,
 		domain.MarketDataProviderOANDA,
 		domain.MarketDataProviderFinnhub,
@@ -867,7 +869,7 @@ func TestService_UpdateMarketDataInstanceSettingsMergesBlankSecret(t *testing.T)
 		systemCtx(),
 		mdID("alpaca-1").String(),
 		"Alpaca live",
-		`{"apiKey":"new-key","apiSecret":""}`,
+		`{"APIKEY":"new-key","APISECRET":""}`,
 	)
 	if err != nil {
 		t.Fatalf("UpdateMarketDataInstanceSettings: %v", err)
@@ -882,6 +884,109 @@ func TestService_UpdateMarketDataInstanceSettingsMergesBlankSecret(t *testing.T)
 	}
 	if credentials["apiKey"] != "new-key" || credentials["apiSecret"] != "old-secret" {
 		t.Fatalf("credentials = %+v, want new key and preserved secret", credentials)
+	}
+	if err := svc.UpdateMarketDataInstanceSettings(systemCtx(), got.ExternalID.String(), "", `{"apiKey":"","APIKEY":"new"}`); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("duplicate names: %v", err)
+	}
+}
+
+func TestManualPriceSpelling(t *testing.T) {
+	n, _ := newLocalNode(t)
+	svc := newOfficerService(t, n, nil, nil)
+	ctx := systemCtx()
+	instance, err := svc.CreateMarketDataInstance(ctx, domain.MarketDataInstance{Provider: domain.MarketDataProviderBYO})
+	if err != nil {
+		t.Fatal(err)
+	}
+	instrument := domain.MarketDataInstrument{
+		Instance: instance.ExternalID, ExternalSymbol: "AAPL", BaseAsset: "AAPL", QuoteAsset: "USD",
+	}
+	for _, price := range []string{"+5", ".5", "5.", "-0.00", "0005", "100.50", "1_000", "1__2", "1_.2", ".5_"} {
+		instrument.ManualPrice = price
+		if err := svc.UpsertMarketDataInstrument(ctx, instrument, domain.MissingAssetCreate); err != nil {
+			t.Fatalf("manual price %q: %v", price, err)
+		}
+		rows, err := n.ListMarketDataInstruments(ctx, instance.ExternalID)
+		if err != nil || len(rows) != 1 || rows[0].ManualPrice != price {
+			t.Fatalf("manual prices = %+v, %v, want spelling %q", rows, err, price)
+		}
+	}
+	instrument.ManualPrice = "1e3"
+	err = svc.UpsertMarketDataInstrument(ctx, instrument, domain.MissingAssetReject)
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "mark") {
+		t.Fatalf("manual price = %v, want invalid mark", err)
+	}
+}
+
+func TestMarketDataCredentialObjects(t *testing.T) {
+	const storedError = "market-data stored credentials are not a JSON object"
+	const inputError = "market-data credentials: invalid"
+	for _, tc := range []struct {
+		name, stored, update, want, failure string
+	}{
+		{"label only", "null", "", "null", ""},
+		{"array label only", "[]", "", "[]", ""},
+		{"empty update object", "null", "{}", "", storedError},
+		{"stored first", "null", "null", "", storedError},
+		{"stored array", "[]", "{}", "", storedError},
+		{"incoming null", "{}", "null", "", inputError},
+		{"incoming array", "{}", `["private"]`, "", inputError},
+		{"incoming scalar", "{}", `"private"`, "", inputError},
+		{"nested", `{"id":9007199254740993}`, `{"x":null}`, `{"id":9007199254740993,"x":null}`, ""},
+		{"stored null", "null", `{"key":"private"}`, "", storedError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, _ := newLocalNode(t)
+			svc := newOfficerService(t, n, nil, nil)
+			ctx := systemCtx()
+			before, err := svc.CreateMarketDataInstance(ctx, domain.MarketDataInstance{
+				Provider: domain.MarketDataProviderBinance, Label: "Feed", Credentials: tc.stored,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = svc.UpdateMarketDataInstanceSettings(ctx, before.ExternalID.String(), "Renamed", tc.update)
+			if tc.failure != "" {
+				if err == nil || err.Error() != tc.failure || errors.Is(err, domain.ErrInvalid) != (tc.failure == inputError) {
+					t.Fatalf("update = %v, want %q", err, tc.failure)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			got, found, err := n.GetMarketDataInstance(ctx, before.ExternalID)
+			if err != nil || !found {
+				t.Fatalf("read instance: found=%t err=%v", found, err)
+			}
+			if tc.failure != "" {
+				if got != before {
+					t.Fatal("refusal changed stored instance")
+				}
+			} else if got.Label != "Renamed" || got.Credentials != tc.want {
+				t.Fatalf("stored label = %q, credentials = %q, want Renamed and %q", got.Label, got.Credentials, tc.want)
+			}
+		})
+	}
+}
+
+func TestService_UpdateMarketDataInstanceSettingsAfterNull(t *testing.T) {
+	t.Parallel()
+	for provider, settings := range map[string]string{
+		domain.MarketDataProviderIB:    `{"port":4002}`,
+		domain.MarketDataProviderBybit: `{"category":"inverse"}`,
+	} {
+		t.Run(provider, func(t *testing.T) {
+			svc, fn := newTestService(t)
+			id := mdID("empty-settings")
+			fn.mdInstances = []domain.MarketDataInstance{{
+				ExternalID: id, Provider: provider, Label: provider, Credentials: " null ",
+			}}
+			if err := svc.UpdateMarketDataInstanceSettings(systemCtx(), id.String(), "", settings); err != nil {
+				t.Fatal(err)
+			}
+			if got := fn.mdInstances[0].Credentials; got != settings {
+				t.Fatalf("settings = %s, want %s", got, settings)
+			}
+		})
 	}
 }
 
@@ -1158,7 +1263,7 @@ func TestService_ApplyAdjustmentHonorsSuppliedExternalID(t *testing.T) {
 
 	supplied := mdID("supplied-adj-id")
 	rec, err := svc.ApplyAdjustment(
-		systemCtx(), "acc-1", supplied, sampleAdjustmentRequest(), domain.MissingAccountCreate)
+		systemCtx(), "acc-1", supplied, sampleAdjustmentRequest(), domain.MissingAccountCreate, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -1177,7 +1282,7 @@ func TestService_ApplyAdjustmentGeneratesExternalIDWhenAbsent(t *testing.T) {
 	svc, fn := newTestService(t)
 
 	rec, err := svc.ApplyAdjustment(
-		systemCtx(), "acc-1", domain.ExternalID(""), sampleAdjustmentRequest(), domain.MissingAccountCreate)
+		systemCtx(), "acc-1", domain.ExternalID(""), sampleAdjustmentRequest(), domain.MissingAccountCreate, domain.MissingAssetCreate)
 	if err != nil {
 		t.Fatalf("ApplyAdjustment: %v", err)
 	}
@@ -1198,7 +1303,7 @@ func TestService_ApplyAdjustmentDuplicateSuppliedIDConflicts(t *testing.T) {
 	fn.adjustmentErr = fmt.Errorf("append adjustment: %w", domain.ErrAlreadyExists)
 
 	_, err := svc.ApplyAdjustment(
-		systemCtx(), "acc-1", mdID("dup-adj-id"), sampleAdjustmentRequest(), domain.MissingAccountCreate)
+		systemCtx(), "acc-1", mdID("dup-adj-id"), sampleAdjustmentRequest(), domain.MissingAccountCreate, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrAlreadyExists) {
 		t.Fatalf("duplicate supplied id error = %v, want ErrAlreadyExists", err)
 	}

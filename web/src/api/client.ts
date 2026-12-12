@@ -24,7 +24,6 @@ export {
   type ApiClientConfig,
   type ApiErrorCode,
   type CreateOrderBody,
-  type CreateOrderResult,
   type MarketDataSymbolSearchInput,
   type RequestOptions,
   serviceLogsDownloadUrl,

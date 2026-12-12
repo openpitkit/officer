@@ -34,12 +34,14 @@ import (
 	"go.openpit.dev/openpit/model"
 	"go.openpit.dev/openpit/param"
 	"go.openpit.dev/openpit/pkg/optional"
+	"go.openpit.dev/openpit/pretrade"
 	"go.openpit.dev/openpit/pretrade/policies"
 	"go.openpit.dev/openpit/reject"
 
 	"go.openpit.dev/officer/framework/domain"
 	fwengine "go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/marketdata"
+	"go.openpit.dev/officer/internal/adjustoutcome"
 )
 
 // --- engine-id resolution ---------------------------------------------------
@@ -195,6 +197,11 @@ func (r idResolver) assetAlias(asset param.Asset) (string, error) {
 // available 0", "for asset 2", "settlement asset 2", "barrier currency 2".
 var engineAssetText = regexp.MustCompile(`\b(?:asset|currency) ([0-9]+)\b`)
 
+// adjustmentAssetText adds the SDK's "proceeds in <id>" for adjustment
+// reject details only. Blocks use engineAssetText because an operator
+// may write "awaiting proceeds in 2 days".
+var adjustmentAssetText = regexp.MustCompile(`\b(?:asset|currency|proceeds in) ([0-9]+)\b`)
+
 // assetCodesIn rewrites every asset that engine reject or block text names by
 // its engine id to its quoted Officer code, so a reason reads `asset "USD"`
 // rather than "asset 2". The quotes delimit a code that may hold any printable
@@ -205,7 +212,11 @@ var engineAssetText = regexp.MustCompile(`\b(?:asset|currency) ([0-9]+)\b`)
 // about the dictionary, so the text is refused rather than passed on with the
 // engine id left in it.
 func (r idResolver) assetCodesIn(text string) (string, error) {
-	matches := engineAssetText.FindAllStringSubmatchIndex(text, -1)
+	return r.assetCodesMatching(text, engineAssetText)
+}
+
+func (r idResolver) assetCodesMatching(text string, pattern *regexp.Regexp) (string, error) {
+	matches := pattern.FindAllStringSubmatchIndex(text, -1)
 	if len(matches) == 0 {
 		return text, nil
 	}
@@ -992,6 +1003,9 @@ func orderSizeValue(limit domain.LimitOrderSize) (policies.OrderSizeLimit, error
 	}
 
 	if limit.MaxQuantity != "" {
+		if err := domain.ValidateDecimalText(limit.MaxQuantity); err != nil {
+			return policies.OrderSizeLimit{}, domain.Internal(fmt.Errorf("engine: order_size_limit max_quantity: %w", err))
+		}
 		q, err := param.NewQuantityFromString(limit.MaxQuantity)
 		if err != nil {
 			return policies.OrderSizeLimit{}, fmt.Errorf(
@@ -1000,6 +1014,9 @@ func orderSizeValue(limit domain.LimitOrderSize) (policies.OrderSizeLimit, error
 		out.MaxQuantity = optional.Some(q)
 	}
 	if limit.MaxNotional != "" {
+		if err := domain.ValidateDecimalText(limit.MaxNotional); err != nil {
+			return policies.OrderSizeLimit{}, domain.Internal(fmt.Errorf("engine: order_size_limit max_notional: %w", err))
+		}
 		n, err := param.NewVolumeFromString(limit.MaxNotional)
 		if err != nil {
 			return policies.OrderSizeLimit{}, fmt.Errorf(
@@ -1010,10 +1027,33 @@ func orderSizeValue(limit domain.LimitOrderSize) (policies.OrderSizeLimit, error
 	return out, nil
 }
 
+// positionLimitValue holds the two independent ceilings of one position
+// barrier.
 type positionLimitValue struct {
 	asset       param.Asset
-	maxPosition string
-	quantity    param.Quantity
+	maxPosition positionCeiling
+	maxShort    positionCeiling
+}
+
+// positionCeiling is one ceiling as configured; the zero value is unset. A
+// changed text is a change to apply.
+type positionCeiling struct {
+	text     string
+	quantity optional.Option[param.Quantity]
+}
+
+func newPositionCeiling(field, text string) (positionCeiling, error) {
+	if text == "" {
+		return positionCeiling{}, nil
+	}
+	if err := domain.ValidateDecimalText(text); err != nil {
+		return positionCeiling{}, domain.Internal(fmt.Errorf("engine: position_limit %s: %w", field, err))
+	}
+	quantity, err := param.NewQuantityFromString(text)
+	if err != nil {
+		return positionCeiling{}, fmt.Errorf("engine: position_limit %s %q: %w", field, text, err)
+	}
+	return positionCeiling{text: text, quantity: optional.Some(quantity)}, nil
 }
 
 func positionLimitValues(
@@ -1036,11 +1076,13 @@ func positionLimitValues(
 		if err != nil {
 			return nil, fmt.Errorf("engine: position_limit: %w", err)
 		}
-		quantity, err := param.NewQuantityFromString(limit.MaxPosition)
+		maxPosition, err := newPositionCeiling("max_position", limit.MaxPosition)
 		if err != nil {
-			return nil, fmt.Errorf(
-				"engine: position_limit max_position %q: %w", limit.MaxPosition, err,
-			)
+			return nil, err
+		}
+		maxShort, err := newPositionCeiling("max_short", limit.MaxShort)
+		if err != nil {
+			return nil, err
 		}
 		key := accountAssetKey{account: account, asset: asset.Safe(), mode: mode}
 		if _, exists := values[key]; exists {
@@ -1050,7 +1092,7 @@ func positionLimitValues(
 			)
 		}
 		values[key] = positionLimitValue{
-			asset: asset, maxPosition: limit.MaxPosition, quantity: quantity,
+			asset: asset, maxPosition: maxPosition, maxShort: maxShort,
 		}
 	}
 	return values, nil
@@ -1120,6 +1162,9 @@ func pnlBoundOptions(
 	lower := optional.None[param.Pnl]()
 	upper := optional.None[param.Pnl]()
 	if lowerBound != "" {
+		if err := domain.ValidateDecimalText(lowerBound); err != nil {
+			return lower, upper, domain.Internal(fmt.Errorf("engine: %s lower_bound: %w", label, err))
+		}
 		p, err := param.NewPnlFromString(lowerBound)
 		if err != nil {
 			return lower, upper, fmt.Errorf(
@@ -1128,6 +1173,9 @@ func pnlBoundOptions(
 		lower = optional.Some(p)
 	}
 	if upperBound != "" {
+		if err := domain.ValidateDecimalText(upperBound); err != nil {
+			return lower, upper, domain.Internal(fmt.Errorf("engine: %s upper_bound: %w", label, err))
+		}
 		p, err := param.NewPnlFromString(upperBound)
 		if err != nil {
 			return lower, upper, fmt.Errorf(
@@ -1147,6 +1195,9 @@ func accountAdjustmentFromRequest(
 	req domain.AdjustmentRequest,
 	res idResolver,
 ) (model.AccountAdjustment, error) {
+	if err := req.ValidateDecimals(domain.ValidateDecimalText); err != nil {
+		return model.AccountAdjustment{}, err
+	}
 	asset, err := res.asset(req.Asset)
 	if err != nil {
 		return model.AccountAdjustment{}, err
@@ -1156,6 +1207,9 @@ func accountAdjustmentFromRequest(
 		Asset: optional.Some(asset),
 	}
 	if req.AverageEntryPrice != "" {
+		if err := domain.ValidateDecimalText(req.AverageEntryPrice); err != nil {
+			return model.AccountAdjustment{}, fmt.Errorf("engine: adjustment average_entry_price: %w", err)
+		}
 		price, perr := param.NewPriceFromString(req.AverageEntryPrice)
 		if perr != nil {
 			return model.AccountAdjustment{}, fmt.Errorf(
@@ -1170,6 +1224,32 @@ func accountAdjustmentFromRequest(
 			return model.AccountAdjustment{}, perr
 		}
 		balanceOp.RealizedPnl = optional.Some(pnlState)
+	}
+
+	if proceeds := req.ShortProceeds; proceeds != nil {
+		if proceeds.Currency == "" {
+			return model.AccountAdjustment{}, fmt.Errorf("engine: missing short proceeds currency: %w", domain.ErrInvalid)
+		}
+		currency, err := res.asset(proceeds.Currency)
+		if err != nil {
+			return model.AccountAdjustment{}, fmt.Errorf("engine: short proceeds currency: %w", err)
+		}
+		value, err := adjustmentAmountFrom(proceeds.Amount, "short proceeds")
+		if err != nil {
+			return model.AccountAdjustment{}, err
+		}
+		mapped := model.AccountAdjustmentShortProceeds{Currency: currency, Amount: value}
+		if proceeds.CostBasis != "" {
+			if err := domain.ValidateDecimalText(proceeds.CostBasis); err != nil {
+				return model.AccountAdjustment{}, err
+			}
+			cost, err := param.NewCashFlowFromString(proceeds.CostBasis)
+			if err != nil {
+				return model.AccountAdjustment{}, fmt.Errorf("engine: short proceeds cost: %w: %w", err, domain.ErrInvalid)
+			}
+			mapped.CostBasis = optional.Some(cost)
+		}
+		balanceOp.ShortProceeds = optional.Some(mapped)
 	}
 
 	amount, err := adjustmentAmountValues(req)
@@ -1211,6 +1291,9 @@ func pnlStateFrom(value string, haltReason domain.PnlHaltReason) (model.PnlState
 			)
 		}
 		return state, nil
+	}
+	if err := domain.ValidateDecimalText(value); err != nil {
+		return model.PnlState{}, fmt.Errorf("engine: adjustment realized_pnl: %w", err)
 	}
 	pnl, err := param.NewPnlFromString(value)
 	if err != nil {
@@ -1273,6 +1356,9 @@ func adjustmentAmountValues(
 func adjustmentAmountFrom(
 	a domain.AdjustmentAmount, field string,
 ) (param.AdjustmentAmount, error) {
+	if err := domain.ValidateDecimalText(a.Value); err != nil {
+		return param.AdjustmentAmount{}, fmt.Errorf("engine: adjustment %s value: %w", field, err)
+	}
 	size, err := param.NewPositionSizeFromString(a.Value)
 	if err != nil {
 		return param.AdjustmentAmount{}, fmt.Errorf(
@@ -1303,6 +1389,9 @@ func adjustmentBoundsValues(
 			return nil
 		}
 		if b.Lower != "" {
+			if err := domain.ValidateDecimalText(b.Lower); err != nil {
+				return fmt.Errorf("engine: adjustment %s lower bound: %w", field, err)
+			}
 			v, err := param.NewPositionSizeFromString(b.Lower)
 			if err != nil {
 				return fmt.Errorf(
@@ -1312,6 +1401,9 @@ func adjustmentBoundsValues(
 			hasBound = true
 		}
 		if b.Upper != "" {
+			if err := domain.ValidateDecimalText(b.Upper); err != nil {
+				return fmt.Errorf("engine: adjustment %s upper bound: %w", field, err)
+			}
 			v, err := param.NewPositionSizeFromString(b.Upper)
 			if err != nil {
 				return fmt.Errorf(
@@ -1334,57 +1426,59 @@ func adjustmentBoundsValues(
 	return values, hasBound, nil
 }
 
-// outcomeAcceptedFromList extracts the accepted outcome for asset from a binding
-// outcome list: the per-field delta and resulting absolute, including the
-// settlement-asset realized P&L. A field absent in every outcome reports as the
-// empty string (it was not adjusted). The spot-funds policy emits one outcome
-// carrying the single adjusted asset's entry.
-//
-// One outcome per asset is expected, and a second one for the same asset is an
-// error rather than a quiet choice: reporting the last would drop engine numbers,
-// and combining them would invent an answer (summing deltas and reconciling
-// absolutes is a model rework across the engine adapter and node persistence).
-func outcomeAcceptedFromList(
-	outcomes []accountadjustment.Outcome, asset string, res idResolver,
-) (domain.AdjustmentOutcomeAccepted, bool, error) {
-	var result domain.AdjustmentOutcomeAccepted
-	found := false
-	for _, outcome := range outcomes {
-		entry := outcome.Entry
-		entryAsset, err := res.assetAlias(entry.Asset)
-		if err != nil {
-			return domain.AdjustmentOutcomeAccepted{}, false, err
-		}
-		if entryAsset != asset {
+// adjustmentOutcomes matches SDK entries to requests in order. Bounds
+// alone consume no entry but retain their result slot.
+func adjustmentOutcomes(
+	reqs []domain.AdjustmentRequest,
+	outcomes []accountadjustment.Outcome,
+	blocks []domain.AccountBlock,
+	res idResolver,
+) ([]fwengine.AdjustmentResult, error) {
+	results := make([]fwengine.AdjustmentResult, len(reqs))
+	for i, req := range reqs {
+		results[i].AccountBlocks = blocks
+		if !req.HasValue() {
 			continue
 		}
-		if found {
-			return domain.AdjustmentOutcomeAccepted{}, false, fmt.Errorf(
-				"engine: account adjustment returned several outcomes for asset %q", asset)
+		if len(outcomes) == 0 {
+			return nil, fmt.Errorf("engine: missing adjustment outcome at index %d for %q", i, req.Asset)
+		}
+		entry := outcomes[0].Entry
+		outcomes = outcomes[1:]
+		asset, err := res.assetAlias(entry.Asset)
+		if err != nil {
+			return nil, err
+		}
+		if asset != req.Asset {
+			return nil, fmt.Errorf("engine: adjustment %d returned asset %q, want %q", i, asset, req.Asset)
 		}
 		accepted, err := outcomeAcceptedFromEntry(entry, res)
 		if err != nil {
-			return domain.AdjustmentOutcomeAccepted{}, false, err
+			return nil, err
 		}
-		result = accepted
-		found = true
+		if err := adjustoutcome.Validate(req, accepted); err != nil {
+			return nil, fmt.Errorf("engine: adjustment %d for %q: %w", i, asset, err)
+		}
+		results[i].Accepted = &accepted
 	}
-	return result, found, nil
+	if len(outcomes) != 0 {
+		return nil, fmt.Errorf("engine: %d extra adjustment outcomes", len(outcomes))
+	}
+	return results, nil
 }
 
-// balanceOutcomesFromList emits one BalanceOutcome per engine outcome and
-// performs no per-asset dedup; mergeBalanceOutcomes combines the phases.
+// balanceOutcomesFromList validates one phase and groups proceeds per asset
+// in reported order.
 func balanceOutcomesFromList(
 	outcomes []accountadjustment.Outcome,
+	base, quote string,
 	res idResolver,
 ) ([]fwengine.BalanceOutcome, error) {
 	result := make([]fwengine.BalanceOutcome, 0, len(outcomes))
+	byAsset := make(map[string]int)
+	currencies := make(map[[2]string]bool)
 	for _, outcome := range outcomes {
 		entry := outcome.Entry
-		// Empty comparison reads only length, never the C buffer; Safe is unnecessary.
-		if entry.Asset.Unsafe() == "" {
-			continue
-		}
 		asset, err := res.assetAlias(entry.Asset)
 		if err != nil {
 			return nil, err
@@ -1393,6 +1487,34 @@ func balanceOutcomesFromList(
 		if err != nil {
 			return nil, err
 		}
+		index, seen := byAsset[asset]
+		if proceeds, ok := entry.ShortProceeds.Get(); ok {
+			if asset == "" {
+				return nil, fmt.Errorf("engine: short proceeds on asset without a code")
+			}
+			if asset != base && proceeds.Amount.Delta.Compare(param.NewPositionSizeZero()) >= 0 {
+				return nil, fmt.Errorf("engine: non-decreasing short proceeds on non-base asset %q", asset)
+			}
+			change := accepted.ShortProceeds[0]
+			key := [2]string{asset, change.Currency}
+			if currencies[key] {
+				return nil, fmt.Errorf("engine: repeated short proceeds currency %q", change.Currency)
+			}
+			currencies[key] = true
+			if seen {
+				main := &result[index].Outcome
+				if len(main.ShortProceeds) == 0 || entry.Balance.IsSet() || entry.Held.IsSet() ||
+					entry.Incoming.IsSet() || entry.RealizedPnl.IsSet() || entry.AverageEntryPrice.IsSet() {
+					return nil, fmt.Errorf("engine: invalid additional short proceeds entry for %q", asset)
+				}
+				main.ShortProceeds = append(main.ShortProceeds, change)
+				continue
+			}
+		}
+		if seen {
+			return nil, fmt.Errorf("engine: repeated balance outcome for %q", asset)
+		}
+		byAsset[asset] = len(result)
 		result = append(result, fwengine.BalanceOutcome{Asset: asset, Outcome: accepted})
 	}
 	return result, nil
@@ -1429,22 +1551,22 @@ func mergeAcceptedOutcomes(
 ) (domain.AdjustmentOutcomeAccepted, error) {
 	var err error
 	if current.BalanceDelta, err = mergeOutcomeDelta(
-		current.BalanceDelta, next.BalanceDelta,
+		current.BalanceDelta, next.BalanceDelta, param.NewPositionSizeFromString,
 	); err != nil {
 		return domain.AdjustmentOutcomeAccepted{}, err
 	}
 	if current.HeldDelta, err = mergeOutcomeDelta(
-		current.HeldDelta, next.HeldDelta,
+		current.HeldDelta, next.HeldDelta, param.NewPositionSizeFromString,
 	); err != nil {
 		return domain.AdjustmentOutcomeAccepted{}, err
 	}
 	if current.IncomingDelta, err = mergeOutcomeDelta(
-		current.IncomingDelta, next.IncomingDelta,
+		current.IncomingDelta, next.IncomingDelta, param.NewPositionSizeFromString,
 	); err != nil {
 		return domain.AdjustmentOutcomeAccepted{}, err
 	}
 	if current.RealizedPnlDelta, err = mergeOutcomeDelta(
-		current.RealizedPnlDelta, next.RealizedPnlDelta,
+		current.RealizedPnlDelta, next.RealizedPnlDelta, param.NewPnlFromString,
 	); err != nil {
 		return domain.AdjustmentOutcomeAccepted{}, err
 	}
@@ -1467,17 +1589,33 @@ func mergeAcceptedOutcomes(
 	if next.AverageEntryPrice != "" {
 		current.AverageEntryPrice = next.AverageEntryPrice
 	}
+	for _, first := range current.ShortProceeds {
+		for _, second := range next.ShortProceeds {
+			if first.Currency == second.Currency {
+				return domain.AdjustmentOutcomeAccepted{}, fmt.Errorf("repeated short proceeds currency %q across phases", first.Currency)
+			}
+		}
+	}
+	current.ShortProceeds = slices.Concat(current.ShortProceeds, next.ShortProceeds)
 	return current, nil
 }
 
-func mergeOutcomeDelta(current, next string) (string, error) {
+// Merge with the same precision as the two SDK settlement phases.
+func mergeOutcomeDelta[Amount interface {
+	CheckedAdd(Amount) (Amount, error)
+	String() string
+}](current, next string, parse func(string) (Amount, error)) (string, error) {
 	if current == "" {
 		return next, nil
 	}
 	if next == "" {
 		return current, nil
 	}
-	return domain.AddDecimals(current, next)
+	sum, err := domain.AddEngineAmounts(current, next, parse)
+	if err != nil {
+		return "", err
+	}
+	return sum.String(), nil
 }
 
 func outcomeAcceptedFromEntry(
@@ -1485,6 +1623,29 @@ func outcomeAcceptedFromEntry(
 	res idResolver,
 ) (domain.AdjustmentOutcomeAccepted, error) {
 	var result domain.AdjustmentOutcomeAccepted
+	if proceeds, ok := entry.ShortProceeds.Get(); ok {
+		currency, err := res.assetAlias(proceeds.Currency)
+		if err != nil {
+			return result, fmt.Errorf("engine: short proceeds currency: %w", err)
+		}
+		if currency == "" {
+			return result, fmt.Errorf("engine: empty short proceeds currency code for id %s", proceeds.Currency.Safe())
+		}
+		if proceeds.Amount.Absolute.Compare(param.NewPositionSizeZero()) < 0 {
+			return result, fmt.Errorf("engine: negative short proceeds in %q", currency)
+		}
+		result.ShortProceeds = []domain.ShortProceedsOutcome{{
+			Currency: currency,
+			Delta:    proceeds.Amount.Delta.String(),
+			Absolute: proceeds.Amount.Absolute.String(),
+		}}
+		if cost, ok := proceeds.CostBasis.Get(); ok {
+			if proceeds.Amount.Absolute.IsZero() {
+				return result, fmt.Errorf("engine: cost on empty short proceeds in %q", currency)
+			}
+			result.ShortProceeds[0].CostBasis = cost.String()
+		}
+	}
 	if amt, ok := entry.Balance.Get(); ok {
 		result.BalanceDelta = amt.Delta.String()
 		result.BalanceResult = amt.Absolute.String()
@@ -1630,7 +1791,7 @@ func outcomeRejectedFrom(
 func adjustmentRejectFrom(
 	r reject.Reject, res idResolver,
 ) (domain.AdjustmentOutcomeRejected, error) {
-	details, err := res.assetCodesIn(sanitizeText(r.Details))
+	details, err := res.assetCodesMatching(sanitizeText(r.Details), adjustmentAssetText)
 	if err != nil {
 		return domain.AdjustmentOutcomeRejected{}, err
 	}
@@ -1654,6 +1815,9 @@ func orderModelFromAccount(
 	account param.AccountID,
 	res idResolver,
 ) (model.Order, error) {
+	if err := o.ValidateDecimalTexts(); err != nil {
+		return model.Order{}, err
+	}
 	base, err := res.asset(o.BaseAsset)
 	if err != nil {
 		return model.Order{}, err
@@ -1678,6 +1842,9 @@ func orderModelFromAccount(
 	view.SetSide(side)
 	view.SetTradeAmount(amount)
 	if o.Price != "" {
+		if err := domain.ValidateDecimalText(o.Price); err != nil {
+			return model.Order{}, fmt.Errorf("engine: order price: %w", err)
+		}
 		price, perr := param.NewPriceFromString(o.Price)
 		if perr != nil {
 			return model.Order{}, fmt.Errorf(
@@ -1704,6 +1871,9 @@ func orderSide(side domain.OrderSide) (param.Side, error) {
 func tradeAmountFrom(kind domain.OrderAmountKind, value string) (param.TradeAmount, error) {
 	switch kind {
 	case domain.OrderAmountKindQuantity:
+		if err := domain.ValidateDecimalText(value); err != nil {
+			return param.TradeAmount{}, fmt.Errorf("engine: order quantity: %w", err)
+		}
 		q, err := param.NewQuantityFromString(value)
 		if err != nil {
 			return param.TradeAmount{}, fmt.Errorf(
@@ -1711,6 +1881,9 @@ func tradeAmountFrom(kind domain.OrderAmountKind, value string) (param.TradeAmou
 		}
 		return param.NewQuantityTradeAmount(q), nil
 	case domain.OrderAmountKindVolume:
+		if err := domain.ValidateDecimalText(value); err != nil {
+			return param.TradeAmount{}, fmt.Errorf("engine: order volume: %w", err)
+		}
 		v, err := param.NewVolumeFromString(value)
 		if err != nil {
 			return param.TradeAmount{}, fmt.Errorf(
@@ -1815,30 +1988,45 @@ func reviewMarksFrom(marks []reject.Reject, res idResolver) ([]domain.ReviewMark
 
 // --- execution report translation -------------------------------------------
 
-// executionReportFrom maps a domain execution-report input onto a
+func executionTrade(priceText, quantityText string) (model.ExecutionReportTrade, error) {
+	if err := domain.ValidateDecimalText(priceText); err != nil {
+		return model.ExecutionReportTrade{}, fmt.Errorf("engine: fill price: %w", err)
+	}
+	price, err := param.NewPriceFromString(priceText)
+	if err != nil {
+		return model.ExecutionReportTrade{}, fmt.Errorf(
+			"engine: fill price %q: %w: %w", priceText, err, domain.ErrInvalid)
+	}
+	if err := domain.ValidateDecimalText(quantityText); err != nil {
+		return model.ExecutionReportTrade{}, fmt.Errorf("engine: fill quantity: %w", err)
+	}
+	quantity, err := param.NewQuantityFromString(quantityText)
+	if err != nil {
+		return model.ExecutionReportTrade{}, fmt.Errorf(
+			"engine: fill quantity %q: %w: %w", quantityText, err, domain.ErrInvalid)
+	}
+	return model.NewExecutionReportTrade(price, quantity), nil
+}
+
+// executionReportWithLock maps a domain execution-report input onto a
 // model.ExecutionReport: the operation (instrument/account/side) and the fill
-// (last trade price+quantity, the recorded reservation remainder, the terminal
+// (last trade price+quantity, the reservation before settlement, the terminal
 // status flag, and the original engine pre-trade lock). Caller-reported leaves
 // remain separate for persistence. The account is resolved to its stored
 // engine id.
-func executionReportFrom(
+func executionReportWithLock(
 	in domain.ExecutionReportInput,
-	reservationRemainder string,
+	lock pretrade.Lock,
+	before param.TradeAmount,
 	res idResolver,
 ) (model.ExecutionReport, error) {
 	account, err := res.account(in.Account)
 	if err != nil {
 		return model.ExecutionReport{}, err
 	}
-	return executionReportFromAccount(in, account, reservationRemainder, res)
-}
-
-func executionReportFromAccount(
-	in domain.ExecutionReportInput,
-	account param.AccountID,
-	reservationRemainder string,
-	res idResolver,
-) (model.ExecutionReport, error) {
+	if err := in.ValidateDecimalTexts(); err != nil {
+		return model.ExecutionReport{}, err
+	}
 	base, err := res.asset(in.BaseAsset)
 	if err != nil {
 		return model.ExecutionReport{}, err
@@ -1853,19 +2041,9 @@ func executionReportFromAccount(
 	}
 	targetStatus := in.OrderStatus
 	isFinal := domain.OrderStatusTerminal(targetStatus)
-	var remainingReservation *param.Quantity
-	if reservationRemainder != "" {
-		value, err := param.NewQuantityFromString(reservationRemainder)
-		if err != nil {
-			return model.ExecutionReport{}, fmt.Errorf(
-				"engine: reservation remainder %q: %w",
-				reservationRemainder,
-				err,
-			)
-		}
-		remainingReservation = &value
+	if !before.IsQuantity() && !before.IsVolume() {
+		return model.ExecutionReport{}, errors.New("engine: missing reserved amount before report")
 	}
-
 	hasFill, err := executionReportHasFill(in)
 	if err != nil {
 		return model.ExecutionReport{}, err
@@ -1876,15 +2054,6 @@ func executionReportFromAccount(
 			"engine: fill status %q requires fill price and quantity: %w",
 			targetStatus, domain.ErrInvalid)
 	}
-	if hasFill && remainingReservation == nil {
-		return model.ExecutionReport{}, errors.New(
-			"engine: fill report has no reservation remainder")
-	}
-	lockBytes, err := executionReportLockBytes(in)
-	if err != nil {
-		return model.ExecutionReport{}, err
-	}
-
 	report := model.NewExecutionReport()
 	op := report.EnsureOperationView()
 	op.SetInstrument(param.NewInstrument(base, quote))
@@ -1893,17 +2062,11 @@ func executionReportFromAccount(
 
 	fill := report.EnsureFillView()
 	if hasFill {
-		price, err := param.NewPriceFromString(in.FillPrice)
+		trade, err := executionTrade(in.FillPrice, in.FillQuantity)
 		if err != nil {
-			return model.ExecutionReport{}, fmt.Errorf(
-				"engine: fill price %q: %w: %w", in.FillPrice, err, domain.ErrInvalid)
+			return model.ExecutionReport{}, err
 		}
-		quantity, err := param.NewQuantityFromString(in.FillQuantity)
-		if err != nil {
-			return model.ExecutionReport{}, fmt.Errorf(
-				"engine: fill quantity %q: %w: %w", in.FillQuantity, err, domain.ErrInvalid)
-		}
-		fill.SetLastTrade(model.NewExecutionReportTrade(price, quantity))
+		fill.SetLastTrade(trade)
 	}
 	// Commission is execution-report payload, not a LastTrade attribute. Keep
 	// this outside hasFill so commission-only corrections reach SpotFunds.
@@ -1914,16 +2077,10 @@ func executionReportFromAccount(
 		}
 		fill.SetFee(commission)
 	}
-	if remainingReservation != nil {
-		fill.SetRemainingReservedQuantity(*remainingReservation)
-	}
+	fill.SetReservedAmountBefore(before)
 	fill.SetIsFinal(isFinal)
-	if lockBytes != nil {
-		if err := fill.SetLock(lockBytes); err != nil {
-			return model.ExecutionReport{}, fmt.Errorf(
-				"engine: execution report lock: %w: %w", err, domain.ErrInvalid,
-			)
-		}
+	if err := fill.SetLock(lock.Bytes()); err != nil {
+		return model.ExecutionReport{}, fmt.Errorf("engine: execution report lock: %w", err)
 	}
 	return report, nil
 }
@@ -2004,27 +2161,37 @@ func executionReportPersistenceFrom(
 		AccountPnl:           accountPnl,
 		AccountPnlHaltReason: accountPnlHaltReason,
 		Leaves:               in.LeavesQuantity,
-		Balances:             executionBalanceSettlementsFrom(outcomes),
+		Balances:             executionBalanceSettlementsFrom(outcomes, trade),
 		Events:               events,
 		Blocks:               blocks,
 	}
 }
 
-func executionBalanceSettlementsFrom(outcomes []fwengine.BalanceOutcome) []domain.BalanceSettlement {
+// executionBalanceSettlementsFrom marks the traded asset: a fill always answers
+// with its resulting average, even when a fee in it cancels the quantity. A
+// fill of zero leaves the position alone.
+func executionBalanceSettlementsFrom(
+	outcomes []fwengine.BalanceOutcome, trade *domain.Trade,
+) []domain.BalanceSettlement {
 	if len(outcomes) == 0 {
 		return nil
 	}
+	filled := trade != nil && strings.ContainsAny(trade.Quantity, "123456789")
 	settlements := make([]domain.BalanceSettlement, 0, len(outcomes))
 	for _, outcome := range outcomes {
 		settlements = append(settlements, domain.BalanceSettlement{
-			Asset:   outcome.Asset,
-			Outcome: outcome.Outcome,
+			Asset:           outcome.Asset,
+			Outcome:         outcome.Outcome,
+			AverageReported: filled && outcome.Asset == trade.BaseAsset,
 		})
 	}
 	return settlements
 }
 
 func sdkFeeFromContractAmount(field, s string) (param.Fee, error) {
+	if err := domain.ValidateDecimalText(s); err != nil {
+		return param.Fee{}, fmt.Errorf("engine: %s: %w", field, err)
+	}
 	fee, err := param.NewFeeFromString(s)
 	if err != nil {
 		return param.Fee{}, fmt.Errorf("engine: %s %q: %w: %w", field, s, err, domain.ErrInvalid)
@@ -2071,6 +2238,12 @@ func immediateFillQuantity(
 					o.Side,
 				)
 			}
+			if o.BaseAsset == o.QuoteAsset {
+				if outcome.BaseQuantity == "" {
+					return "", fmt.Errorf("engine: missing same-asset reservation base quantity")
+				}
+				candidate = outcome.BaseQuantity
+			}
 			if candidate == "" {
 				continue
 			}
@@ -2098,21 +2271,28 @@ func immediateFillQuantity(
 	}
 }
 
-// executionReportLockBytes resolves the engine-produced lock a report hands
-// back to the binding. The durable encoding is decoded only to recover the
-// binding's in-process bytes; its content is never reconstructed or changed.
-func executionReportLockBytes(in domain.ExecutionReportInput) ([]byte, error) {
-	if len(in.Lock) == 0 {
-		return nil, fmt.Errorf(
-			"engine: execution report carries no request or stored order lock: %w",
-			domain.ErrInvalid,
+func executionReportLock(caller []byte, order domain.Order) (pretrade.Lock, param.Price, error) {
+	payload := caller
+	if len(caller) == 0 {
+		payload = order.Lock
+	}
+	if len(payload) == 0 {
+		return pretrade.Lock{}, param.Price{}, fmt.Errorf(
+			"engine: execution report carries no request or stored order lock: %w", domain.ErrInvalid,
 		)
 	}
-	lock, err := unmarshalLock(in.Lock)
-	if err != nil {
-		return nil, fmt.Errorf("engine: execution report lock: %w: %w", err, domain.ErrInvalid)
+	lock, err := unmarshalLock(payload)
+	var price param.Price
+	if err == nil && order.AmountKind == domain.OrderAmountKindVolume {
+		price, err = reservationPrice(lock)
 	}
-	return lock.Bytes(), nil
+	if err != nil {
+		if len(caller) != 0 {
+			return pretrade.Lock{}, param.Price{}, fmt.Errorf("execution report lock: %w: %w", err, domain.ErrInvalid)
+		}
+		return pretrade.Lock{}, param.Price{}, domain.Internal(fmt.Errorf("order %s lock: %w", order.ExternalID, err))
+	}
+	return lock, price, nil
 }
 
 // executionBlocksFrom maps the engine-recorded account blocks of a post-trade

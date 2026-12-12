@@ -33,135 +33,140 @@
   },
   "kindHint": {
     "rate_limit": {
-      "max_orders": "inteiro > 0, <= 1e9",
-      "window": "duração no formato Go, > 0, <= 24h (por exemplo, 1s, 500ms)"
+      "max_orders": "Tentativas de envio de ordens por janela, de 1 a 1.000.000.000",
+      "window": "Janela de contagem das tentativas de envio, maior que 0 e de até 24h (por exemplo, 1s ou 500ms)"
     },
     "order_size_limit": {
-      "max_quantity": "número decimal positivo",
-      "max_notional": "número decimal positivo"
+      "max_quantity": "Quantidade por ordem em unidades do ativo-objeto, maior que 0",
+      "max_notional": "Valor nocional por ordem em unidades do ativo de liquidação, maior que 0"
     },
     "position_limit": {
-      "max_position": "número decimal não negativo"
+      "max_position": "Posição máxima comprada ou vendida, incluindo ordens abertas, em unidades do ativo, maior ou igual a 0. Uma posição igual a ela é aceita. Sozinha, não suspende a verificação da quantidade detida do ativo em uma venda.",
+      "max_short": "Até quanto abaixo de zero as vendas podem levar a posição, em unidades do ativo. Em qualquer modo, substitui a verificação da quantidade detida do ativo, não a dos fundos. Recomprar uma posição vendida pode deixar os fundos disponíveis negativos mesmo com lucro e, após um prejuízo, eles podem continuar assim."
     },
     "spot_funds_pnl_bounds_kill_switch": {
-      "currency": "código do ativo",
-      "lower_bound": "número decimal",
-      "upper_bound": "número decimal"
+      "currency": "Código do ativo da moeda usada para medir o P&L (por exemplo, USD)",
+      "lower_bound": "P&L mínimo permitido, na moeda selecionada",
+      "upper_bound": "P&L máximo permitido, na moeda selecionada"
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
-      "currency": "código do ativo",
-      "lower_bound": "número decimal",
-      "upper_bound": "número decimal"
+      "currency": "Código do ativo da moeda usada para medir o P&L (por exemplo, USD)",
+      "lower_bound": "P&L mínimo permitido, na moeda selecionada",
+      "upper_bound": "P&L máximo permitido, na moeda selecionada"
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
-      "currency": "código do ativo",
-      "lower_bound": "número decimal",
-      "upper_bound": "número decimal"
+      "currency": "Código do ativo da moeda usada para medir o P&L (por exemplo, USD)",
+      "lower_bound": "P&L mínimo permitido, na moeda selecionada",
+      "upper_bound": "P&L máximo permitido, na moeda selecionada"
     }
   },
   "policy": {
     "rate_limit": {
       "label": "Limite de frequência",
-      "description": "Conta as tentativas de envio de ordens dentro de uma janela de tempo. Acima do limite, o modo de rejeição rejeita a ordem e os modos de revisão deixam a ordem pendente de revisão pelo operador. Tentativas rejeitadas também contam, portanto novas tentativas não podem contornar o limite."
+      "description": "Limita as tentativas de envio de ordens dentro de uma janela de tempo; tentativas rejeitadas também contam. A janela dos escopos Corretora e Ativo é fixa: pode passar em seguida até o dobro do limite. Os escopos Ativo e Conta + ativo contam o ativo de liquidação: um limite sobre BTC não interrompe ordens BTC/USD."
     },
     "order_size_limit": {
       "label": "Limite de tamanho de ordem",
-      "description": "Limita o tamanho de uma única ordem por quantidade e por valor nocional para evitar erros de digitação."
+      "description": "Limita uma única ordem por quantidade e por valor nocional. O preço da ordem não é comparado com o mercado. Uma ordem a mercado é rejeitada com “Falha no cálculo do valor da ordem” se o limite tiver Nocional máx. e a ordem for informada por quantidade, ou se tiver Quantidade máx. e a ordem for informada por volume: use uma ordem limitada."
     },
     "position_limit": {
       "label": "Limite de posição",
-      "description": "Limita a maior posição possível de uma conta em um ativo, tanto comprada quanto vendida, incluindo ordens abertas. Uma posição igual ao limite é permitida."
+      "description": "Limita a posição de uma conta em um ativo, incluindo ordens abertas. “Posição vendida máx.” permite vendas além da quantidade detida, abaixo de zero."
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergência por lucros e prejuízos realizados",
-      "description": "Usa os lucros e prejuízos (P&L) realizados calculados pelo motor na moeda da conta, líquidos da comissão opcional informada. Se faltar um dado obrigatório, por exemplo uma cotação FX necessária para avaliar o P&L realizado na moeda da conta, o motor bloqueia as contas sob controle de P&L porque não pode garantir o limite. FX só é exigido quando necessário: não para ativos que já estão na moeda da conta nem para contas fora do controle de P&L."
+      "description": "P&L realizado da conta na moeda dela, com dedução das comissões informadas. Fora dos limites, o modo de rejeição bloqueia a conta. Se o P&L não puder ser calculado, por exemplo sem uma cotação FX, a conta é bloqueada em qualquer modo. Não são contadas as taxas da plataforma não vinculadas a ordens (como as da Alpaca) nem as comissões do OpenAlgo e das vendas na eToro. As execuções do OpenAlgo contam quando a ordem termina."
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergência por lucros e prejuízos não realizados",
-      "description": "Usa os lucros e prejuízos (P&L) não realizados das posições da conta calculados pelo motor na moeda da conta, ao preço de mercado atual. Quando o P&L sai dos limites, o modo de rejeição rejeita a próxima ordem e bloqueia a conta. Os modos de revisão deixam a ordem pendente de revisão pelo operador sem bloquear a conta."
+      "description": "P&L não realizado das posições da conta na moeda dela, pelos últimos preços conhecidos. Quando o P&L sai dos limites, o modo de rejeição rejeita a próxima ordem e bloqueia a conta. Os modos de revisão deixam a ordem em espera, e a saída dos limites não bloqueia a conta. As execuções do OpenAlgo contam somente quando a ordem termina."
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
       "label": "Interruptor de emergência por lucros e prejuízos totais",
-      "description": "Usa os lucros e prejuízos (P&L) totais calculados pelo motor na moeda da conta: o P&L realizado mais o P&L não realizado das posições da conta ao preço de mercado atual. Quando o P&L sai dos limites, o modo de rejeição rejeita a próxima ordem e bloqueia a conta. Os modos de revisão deixam a ordem pendente de revisão pelo operador sem bloquear a conta."
+      "description": "P&L realizado da conta mais o não realizado pelos últimos preços conhecidos, na moeda da conta. Fora dos limites, o modo de rejeição rejeita a próxima ordem e bloqueia a conta; nos modos de revisão, a ordem espera e a conta não é bloqueada por isso. Não são contadas as taxas da plataforma não vinculadas a ordens (como as da Alpaca) nem as comissões do OpenAlgo e das vendas na eToro. As execuções do OpenAlgo contam quando a ordem termina."
     },
     "spot_funds_limit_mode": {
       "label": "Modo de limite de fundos",
-      "description": "Define como o Officer trata ordens com fundos insuficientes em todas as contas. Sem nenhuma linha salva, o modo é “Verificar fundos”."
+      "description": "Um único modo para todas as contas: o que fazer com uma ordem quando faltam fundos. Sem nenhuma linha salva, o modo é “Verificar fundos”."
     }
   },
   "policyField": {
     "rate_limit": {
       "max_orders": {
-        "label": "máx. de ordens",
-        "hint": "inteiro maior que 0"
+        "label": "Máx. de ordens",
+        "hint": "Tentativas de envio de ordens por janela, de 1 a 1.000.000.000"
       },
       "window": {
-        "label": "janela",
-        "hint": "duração de até 24h, por exemplo 1s, 500ms"
+        "label": "Janela",
+        "hint": "Janela de contagem das tentativas de envio, maior que 0 e de até 24h (por exemplo, 1s ou 500ms)"
       }
     },
     "order_size_limit": {
       "max_quantity": {
-        "label": "quantidade máx.",
-        "hint": "número decimal positivo"
+        "label": "Quantidade máx.",
+        "hint": "Quantidade por ordem em unidades do ativo-objeto, maior que 0"
       },
       "max_notional": {
-        "label": "nocional máx.",
-        "hint": "número decimal positivo"
+        "label": "Nocional máx.",
+        "hint": "Valor nocional por ordem em unidades do ativo de liquidação, maior que 0"
       }
     },
     "position_limit": {
       "max_position": {
-        "label": "posição máx.",
-        "hint": "número decimal não negativo"
+        "label": "Posição máx.",
+        "hint": "Posição máxima comprada ou vendida, incluindo ordens abertas, em unidades do ativo, maior ou igual a 0. Uma posição igual a ela é aceita. Sozinha, não suspende a verificação da quantidade detida do ativo em uma venda."
+      },
+      "max_short": {
+        "label": "Posição vendida máx.",
+        "hint": "Até quanto abaixo de zero as vendas podem levar a posição, em unidades do ativo. Em qualquer modo, substitui a verificação da quantidade detida do ativo, não a dos fundos. Recomprar uma posição vendida pode deixar os fundos disponíveis negativos mesmo com lucro e, após um prejuízo, eles podem continuar assim."
       }
     },
     "spot_funds_pnl_bounds_kill_switch": {
       "currency": {
-        "label": "moeda",
-        "hint": "código do ativo, por exemplo USD"
+        "label": "Moeda",
+        "hint": "Código do ativo da moeda usada para medir o P&L (por exemplo, USD)"
       },
       "lower_bound": {
-        "label": "piso",
-        "hint": "número decimal, por exemplo -1000"
+        "label": "Piso",
+        "hint": "P&L mínimo permitido, na moeda selecionada (por exemplo, -1000)"
       },
       "upper_bound": {
-        "label": "teto",
-        "hint": "número decimal, por exemplo 500"
+        "label": "Teto",
+        "hint": "P&L máximo permitido, na moeda selecionada (por exemplo, 500)"
       }
     },
     "spot_funds_unrealized_pnl_bounds_kill_switch": {
       "currency": {
-        "label": "moeda",
-        "hint": "código do ativo, por exemplo USD"
+        "label": "Moeda",
+        "hint": "Código do ativo da moeda usada para medir o P&L (por exemplo, USD)"
       },
       "lower_bound": {
-        "label": "piso",
-        "hint": "número decimal, por exemplo -1000"
+        "label": "Piso",
+        "hint": "P&L mínimo permitido, na moeda selecionada (por exemplo, -1000)"
       },
       "upper_bound": {
-        "label": "teto",
-        "hint": "número decimal, por exemplo 500"
+        "label": "Teto",
+        "hint": "P&L máximo permitido, na moeda selecionada (por exemplo, 500)"
       }
     },
     "spot_funds_total_pnl_bounds_kill_switch": {
       "currency": {
-        "label": "moeda",
-        "hint": "código do ativo, por exemplo USD"
+        "label": "Moeda",
+        "hint": "Código do ativo da moeda usada para medir o P&L (por exemplo, USD)"
       },
       "lower_bound": {
-        "label": "piso",
-        "hint": "número decimal, por exemplo -1000"
+        "label": "Piso",
+        "hint": "P&L mínimo permitido, na moeda selecionada (por exemplo, -1000)"
       },
       "upper_bound": {
-        "label": "teto",
-        "hint": "número decimal, por exemplo 500"
+        "label": "Teto",
+        "hint": "P&L máximo permitido, na moeda selecionada (por exemplo, 500)"
       }
     },
     "spot_funds_limit_mode": {
       "mode": {
-        "label": "modo",
-        "hint": "aplica-se imediatamente"
+        "label": "Modo",
+        "hint": "Vale imediatamente para as novas ordens."
       }
     }
   }

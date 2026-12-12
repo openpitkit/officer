@@ -30,17 +30,17 @@ type assetUpdateTestNode struct {
 
 	updated      domain.Asset
 	updateErr    error
-	updateCalls  int
+	updateKeys   []node.MutationKey
 	engineHandle int
 }
 
 func (n *assetUpdateTestNode) UpdateAsset(
-	_ context.Context,
+	_ context.Context, mutationKey node.MutationKey,
 	oldCode string,
 	_ domain.Asset,
 	_ domain.Caller,
 ) (domain.Asset, error) {
-	n.updateCalls++
+	n.updateKeys = append(n.updateKeys, mutationKey)
 	if n.updateErr != nil {
 		return domain.Asset{}, n.updateErr
 	}
@@ -96,8 +96,8 @@ func TestServiceUpdateAssetRenameDoesNotRestartMarketData(t *testing.T) {
 	if updated.Code != "USDX" {
 		t.Fatalf("updated code = %q, want USDX", updated.Code)
 	}
-	if n.updateCalls != 1 || n.engineHandle != 0 {
-		t.Fatalf("node update calls=%d engine handle=%d, want unchanged handle", n.updateCalls, n.engineHandle)
+	if len(n.updateKeys) != 1 || n.engineHandle != 0 {
+		t.Fatalf("node update calls=%d engine handle=%d, want unchanged handle", len(n.updateKeys), n.engineHandle)
 	}
 	if md.restarts != 0 {
 		t.Fatalf("market-data restarts = %d, want 0", md.restarts)
@@ -125,5 +125,22 @@ func TestServiceUpdateAssetSameCodeDoesNotRestartMarketData(t *testing.T) {
 	}
 	if n.engineHandle != 0 {
 		t.Fatalf("engine handle = %d, want unchanged", n.engineHandle)
+	}
+}
+
+func TestServiceIdenticalCommandsHaveIndependentMutationKeys(t *testing.T) {
+	t.Parallel()
+	asset := assetUpdateTestAsset("USD")
+	n := &assetUpdateTestNode{updated: asset}
+	svc := newAssetUpdateTestService(t, n, &assetUpdateTestMarketDataRuntime{})
+	ctx := systemCtx()
+	for range 2 {
+		if _, err := svc.UpdateAsset(ctx, asset.Code, asset); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys := n.updateKeys
+	if len(keys) != 2 || keys[0] == "" || keys[1] == "" || keys[0] == keys[1] {
+		t.Fatalf("expected two distinct nonempty mutation keys, got %q", keys)
 	}
 }

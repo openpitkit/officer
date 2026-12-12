@@ -46,6 +46,7 @@
       "multi": "Varias cuentas"
     },
     "singleAccount": "Una cuenta: {{account}}",
+    "archivedAccount": "La cuenta {{account}} está archivada. Reactívela antes de seleccionar el modo de cuenta única.",
     "onlyAccount": "Officer actúa solo sobre la cuenta {{account}}.",
     "createsAccount": "Todavía no existe ninguna cuenta: Officer crea la cuenta {{account}} y actúa solo sobre ella.",
     "otherAccounts": {
@@ -191,9 +192,7 @@
       "new": "Nueva contraseña del panel",
       "repeat": "Repita la nueva contraseña",
       "generate": "Generar",
-      "hint": "Al menos {{min}} caracteres. Guárdela en su gestor de contraseñas.",
-      "tooShort": "Demasiado corta: {{length}} de {{min}} caracteres.",
-      "tooLong": "Demasiado larga: {{length}} caracteres, como máximo {{max}}."
+      "hint": "Al menos {{min}} caracteres, con una letra y un dígito. Sin espacios."
     },
     "facts": {
       "session": "El panel la pide una vez por navegador y mantiene la sesión iniciada hasta 30 días. Una semana sin visitas, o cerrar la sesión, pone fin a la sesión.",
@@ -203,12 +202,7 @@
     },
     "warning": {
       "title": "Sin token, Officer está abierto a todo lo que hay en este equipo",
-      "who": "Quién puede usarlo:",
-      "programs": "cualquier programa de este equipo;",
-      "containers": "cualquier contenedor de la red predeterminada de Docker;",
-      "agents": "cualquier agente de IA con un terminal aquí - llama directamente a la REST API y elude los límites que usted le haya fijado en MCP.",
-      "what": "Qué pueden hacer: leerlo todo, cambiar y quitar límites, desbloquear cuentas, activar comandos de agente, eliminar todos los datos y enviar órdenes a través de sus conexiones de negociación.",
-      "pages": "Las páginas web abiertas en su navegador siguen sin acceso en ambos modos.",
+      "consequence": "Cualquier programa de este equipo, cualquier contenedor de la red predeterminada de Docker y cualquier agente de IA con un terminal aquí, a través de la REST API y eludiendo los límites que usted le haya fijado en MCP, pueden leerlo todo, cambiar y quitar límites, desbloquear cuentas, activar comandos de agente, eliminar todos los datos y enviar órdenes a través de sus conexiones de negociación; solo las páginas web de su navegador siguen sin acceso.",
       "close": "Para cerrarlo, elija Token y contraseña y defina una contraseña del panel. Officer cambia al instante, sin reinicio.",
       "acknowledge": "Entiendo: cualquier software de este equipo puede controlar Officer."
     }

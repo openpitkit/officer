@@ -28,6 +28,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/health"
+	"go.openpit.dev/officer/framework/secret"
 	"go.openpit.dev/officer/framework/store"
 )
 
@@ -52,6 +53,12 @@ type AdjustmentSink func(ctx context.Context, account domain.AccountID, id domai
 // writes an audit record.
 type FeeSkipSink func(ctx context.Context, connection domain.ExternalID, feeID, reason string) error
 
+// BlockSink stops an account whose venue orders Officer cannot account for.
+// The application stamps the system caller into ctx and rejects missing
+// accounts. The runtime repeats a failed call until it succeeds, one refused
+// because a policy already holds the account included.
+type BlockSink func(ctx context.Context, account domain.AccountID, reason string) error
+
 // Store is the runtime's subset of store.RealmStore. Its trading methods retain
 // that interface's not-found, conflict and already-exists contracts.
 type Store interface {
@@ -66,12 +73,13 @@ type Store interface {
 	ListTradingAccess(context.Context, domain.AccountID) ([]domain.TradingAccess, error)
 	ListTradingInstruments(context.Context, domain.ExternalID) ([]domain.TradingInstrument, error)
 	EarliestVenueOrderTime(context.Context, domain.ExternalID) (time.Time, bool, error)
-	CreateVenueOrder(context.Context, domain.VenueOrder) (domain.VenueOrder, error)
+	CreateVenueOrder(context.Context, domain.VenueOrder, *domain.TradingInstrument) (domain.VenueOrder, error)
 	MarkVenueOrderSendAttempted(context.Context, domain.ExternalID) error
 	SetVenueOrderID(context.Context, domain.ExternalID, string) error
 	DeleteVenueOrder(context.Context, domain.ExternalID) error
 	FindVenueOrderByClientID(context.Context, domain.ExternalID, string) (domain.VenueOrder, bool, error)
 	ListOpenVenueOrders(context.Context, domain.ExternalID) ([]domain.VenueOrder, error)
+	GetOrderState(context.Context, domain.ExternalID) (domain.Order, error)
 	GetOrder(context.Context, domain.ExternalID) (domain.OrderDetail, error)
 	ExecutionReportExists(context.Context, domain.ExternalID) (bool, error)
 	ListAdjustmentRows(context.Context, store.AdjustmentListFilter) (store.AdjustmentListPage, error)
@@ -89,6 +97,7 @@ type Runtime struct {
 	sink     ReportSink
 	adjust   AdjustmentSink
 	feeSkip  FeeSkipSink
+	block    BlockSink
 	logger   *slog.Logger
 
 	lifecycleMu sync.Mutex
@@ -106,6 +115,9 @@ type Runtime struct {
 type ConnectionState string
 
 const (
+	// ConnectionConnecting means the connector has yet to report the
+	// outcome of the initial stream handshake. Sends remain available.
+	ConnectionConnecting ConnectionState = "connecting"
 	// ConnectionRunning means the worker runs and its connector reports no
 	// failure.
 	ConnectionRunning ConnectionState = "running"
@@ -118,7 +130,7 @@ const (
 )
 
 // ConnectionStatus is a held worker's state with its error and diagnostics.
-// Error is empty while State is ConnectionRunning; otherwise it carries the
+// Error is empty while connecting or running. Otherwise it carries the
 // unavailable error or the connector's latest failure message, empty only if
 // a connector breaks its contract to send a non-empty one. Diagnostics are
 // oldest first, at most 20 (the cap health.Record applies).
@@ -129,21 +141,23 @@ type ConnectionStatus struct {
 }
 
 type worker struct {
-	r                   *Runtime
-	connection          domain.TradingConnection
-	connector           Connector
-	events              <-chan Event
-	tasks               chan task
-	pending             map[string]struct{}
+	r          *Runtime
+	connection domain.TradingConnection
+	redactor   *secret.Redactor
+	connector  Connector
+	events     <-chan Event
+	tasks      chan task
+	pending    map[string]struct{}
+	// late holds the orders that may be cancelled as unknown to the venue, each
+	// with the venue order ID an event named for it since, or none.
+	late                map[string]string
 	reconcileAllPending bool
 	feeCursor           string
 	unavailable         error // Protected by Runtime.mu.
-	// streamFailed is set while the connector's latest status report is a
-	// failure, and streamErr is that report's message. Both protected by
-	// Runtime.mu.
-	streamFailed bool
-	streamErr    string
-	diagnostics  []health.Diagnostic // Protected by Runtime.mu.
+	// Protected by Runtime.mu once the stream reporter has been installed.
+	streamState ConnectionState
+	streamErr   string
+	diagnostics []health.Diagnostic // Protected by Runtime.mu.
 	// retired is set by stop when it removes the worker from
 	// Runtime.workers; a retired worker drops its connector's reports.
 	// Protected by Runtime.mu.
@@ -165,14 +179,14 @@ type taskResult struct {
 }
 
 // NewRuntime requires a registry, durable store, both core sinks, a fee skip
-// sink and a logger. Quotes may be nil; only a connector that needs quotes
-// rejects nil when its Build is called.
-func NewRuntime(registry *Registry, st Store, quotes QuoteSource, sink ReportSink, adjust AdjustmentSink, feeSkip FeeSkipSink, logger *slog.Logger) (*Runtime, error) {
-	if registry == nil || st == nil || sink == nil || adjust == nil || feeSkip == nil || logger == nil {
-		return nil, fmt.Errorf("trading: registry, store, report sink, adjustment sink, fee skip sink and logger required")
+// sink, a block sink and a logger. Quotes may be nil; only a connector that
+// needs quotes rejects nil when its Build is called.
+func NewRuntime(registry *Registry, st Store, quotes QuoteSource, sink ReportSink, adjust AdjustmentSink, feeSkip FeeSkipSink, block BlockSink, logger *slog.Logger) (*Runtime, error) {
+	if registry == nil || st == nil || sink == nil || adjust == nil || feeSkip == nil || block == nil || logger == nil {
+		return nil, fmt.Errorf("trading: registry, store, report sink, adjustment sink, fee skip sink, block sink and logger required")
 	}
 	return &Runtime{
-		registry: registry, store: st, quotes: quotes, sink: sink, adjust: adjust, feeSkip: feeSkip, logger: logger,
+		registry: registry, store: st, quotes: quotes, sink: sink, adjust: adjust, feeSkip: feeSkip, block: block, logger: logger,
 		feeSkips: make(map[domain.ExternalID]map[string]struct{}),
 	}, nil
 }
@@ -223,7 +237,6 @@ func (r *Runtime) start(ctx context.Context) error {
 			}
 		}
 	}
-	runCtx, cancel := context.WithCancel(ctx)
 	workers := make(map[domain.ExternalID]*worker)
 	for _, c := range connections {
 		if !c.Enabled && len(open[c.ExternalID]) == 0 && !traded[c.ExternalID] {
@@ -231,11 +244,23 @@ func (r *Runtime) start(ctx context.Context) error {
 		}
 		w := &worker{
 			r: r, connection: c, tasks: make(chan task),
-			pending: make(map[string]struct{}),
+			pending: make(map[string]struct{}), late: make(map[string]string),
+			streamState: ConnectionRunning,
 		}
 		workers[c.ExternalID] = w
 		for _, link := range open[c.ExternalID] {
 			w.pending[link.ClientOrderID] = struct{}{}
+		}
+		_, w.redactor, err = ConnectionRedactor(c)
+		if err != nil {
+			return fmt.Errorf("trading: prepare connection redaction: %w", err)
+		}
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	for _, c := range connections {
+		w, ok := workers[c.ExternalID]
+		if !ok {
+			continue
 		}
 		w.connector, err = r.registry.Build(r.buildContext(c))
 		if err != nil {
@@ -274,6 +299,7 @@ func (r *Runtime) start(ctx context.Context) error {
 		// Stop retires the worker, so a report from a previous
 		// generation's connector is dropped, neither recorded nor logged.
 		if sr, ok := w.connector.(health.StatusReporting); ok {
+			w.streamState = ConnectionConnecting
 			sr.SetStatusReporter(w.reportStatus)
 		}
 		if dr, ok := w.connector.(health.DiagnosticReporting); ok {
@@ -381,17 +407,15 @@ func (r *Runtime) ConnectionStatuses() map[domain.ExternalID]ConnectionStatus {
 		// health.Record cannot race the caller and a caller's write
 		// cannot reach the worker's diagnostics.
 		status := ConnectionStatus{
-			State:       ConnectionRunning,
+			State:       w.streamState,
+			Error:       w.streamErr,
 			Diagnostics: slices.Clone(w.diagnostics),
 		}
 		for i := range status.Diagnostics {
 			status.Diagnostics[i].Actions = slices.Clone(status.Diagnostics[i].Actions)
 		}
-		switch {
-		case w.unavailable != nil:
-			status.State, status.Error = ConnectionUnavailable, w.unavailable.Error()
-		case w.streamFailed:
-			status.State, status.Error = ConnectionDegraded, w.streamErr
+		if w.unavailable != nil {
+			status.State, status.Error = ConnectionUnavailable, w.redactor.Replace(w.unavailable.Error())
 		}
 		statuses[id] = status
 	}
@@ -445,7 +469,7 @@ func (r *Runtime) submit(ctx context.Context, t task) (link domain.VenueOrder, e
 	if !ok || w.unavailable != nil {
 		cause := "worker is not running"
 		if ok {
-			cause = w.unavailable.Error()
+			cause = w.redactor.Replace(w.unavailable.Error())
 		}
 		r.mu.Unlock()
 		return domain.VenueOrder{}, fmt.Errorf("trading: connection %s unavailable: %s: %w", connection.ExternalID, cause, domain.ErrUpstream)
@@ -677,6 +701,8 @@ func reportID(coid, suffix string) domain.ExternalID {
 	return domain.ExternalID(domain.TradingRuntimeIDPrefix + coid + ":" + suffix)
 }
 
+func absentReportID(coid string) domain.ExternalID { return reportID(coid, "absent") }
+
 func (w *worker) send(id domain.ExternalID, dest domain.TradingDestination) (link domain.VenueOrder, err error) {
 	linked := false
 	defer func() {
@@ -686,18 +712,18 @@ func (w *worker) send(id domain.ExternalID, dest domain.TradingDestination) (lin
 	}()
 	// Only Stop cancels the worker. Accepted tasks do not use the caller ctx.
 	ctx := context.WithoutCancel(w.r.ctx)
-	detail, err := w.r.store.GetOrder(ctx, id)
+	order, err := w.r.store.GetOrderState(ctx, id)
 	if err != nil {
 		return domain.VenueOrder{}, err
 	}
-	mapped, err := w.checkDestination(w.r.ctx, detail.Order, dest)
+	mapped, err := w.checkDestination(w.r.ctx, order, dest)
 	if err != nil {
 		if runErr := w.r.ctx.Err(); runErr != nil && errors.Is(err, runErr) {
 			return domain.VenueOrder{}, fmt.Errorf("trading: runtime stopped: %w: %w", err, domain.ErrConflict)
 		}
 		return domain.VenueOrder{}, err
 	}
-	detail, err = w.r.store.GetOrder(ctx, id)
+	detail, err := w.r.store.GetOrder(ctx, id)
 	if err != nil {
 		return domain.VenueOrder{}, err
 	}
@@ -709,10 +735,17 @@ func (w *worker) send(id domain.ExternalID, dest domain.TradingDestination) (lin
 		return domain.VenueOrder{}, err
 	}
 	mapped.ClientOrderID = string(coid)
+	var expected *domain.TradingInstrument
+	if mapped.Symbol != "" {
+		expected = &domain.TradingInstrument{
+			Connection: dest.Connection, ExternalSymbol: mapped.Symbol,
+			BaseAsset: mapped.BaseAsset, QuoteAsset: mapped.QuoteAsset, Enabled: true,
+		}
+	}
 	link, err = w.r.store.CreateVenueOrder(ctx, domain.VenueOrder{
 		Order: id, Connection: dest.Connection, VenueAccount: dest.VenueAccount,
 		Route: dest.Route, ClientOrderID: string(coid),
-	})
+	}, expected)
 	if err != nil {
 		return domain.VenueOrder{}, fmt.Errorf("trading: create venue link: %w", err)
 	}
@@ -734,7 +767,8 @@ func (w *worker) send(id domain.ExternalID, dest domain.TradingDestination) (lin
 		w.pending[link.ClientOrderID] = struct{}{}
 		return link, err
 	}
-	if err := eligible(detail, reportID(link.ClientOrderID, "claim")); err != nil {
+	err = eligible(detail, reportID(link.ClientOrderID, "claim"))
+	if err != nil {
 		if deleteErr := w.r.store.DeleteVenueOrder(ctx, id); deleteErr != nil {
 			w.pending[link.ClientOrderID] = struct{}{}
 			w.log(slog.LevelError, link.ClientOrderID, "remove ineligible claim link", deleteErr)
@@ -763,7 +797,7 @@ func (w *worker) send(id domain.ExternalID, dest domain.TradingDestination) (lin
 		}
 	}
 	if errors.Is(err, ErrRejected) || errors.Is(err, ErrUnsupported) {
-		if doneErr := w.cancelOrder(link); doneErr != nil {
+		if doneErr := w.cancelOrder(link, false); doneErr != nil {
 			w.log(slog.LevelError, link.ClientOrderID, "record definitive send refusal", doneErr)
 		} else {
 			delete(w.pending, link.ClientOrderID)
@@ -773,27 +807,40 @@ func (w *worker) send(id domain.ExternalID, dest domain.TradingDestination) (lin
 	return link, fmt.Errorf("trading: send outcome unknown; reconciliation will resolve it: %w: %w", err, domain.ErrUpstream)
 }
 
-func (w *worker) cancelOrder(link domain.VenueOrder) error {
+// cancelOrder records the order as cancelled. The ID of that report sets apart
+// an order the venue did not know, which the venue may still report later.
+func (w *worker) cancelOrder(link domain.VenueOrder, absent bool) error {
+	report := reportID(link.ClientOrderID, "done")
+	if absent {
+		report = absentReportID(link.ClientOrderID)
+	}
 	err := w.r.sink(context.WithoutCancel(w.r.ctx), domain.ExecutionReportInput{
-		ExternalID: reportID(link.ClientOrderID, "done"), Order: link.Order,
+		ExternalID: report, Order: link.Order,
 		OrderStatus: domain.OrderStatusCancelled, LeavesQuantity: "0",
 	})
 	if err != nil && !errors.Is(err, domain.ErrAlreadyExists) {
 		return err
 	}
+	if absent {
+		w.late[link.ClientOrderID] = ""
+	}
 	return w.releaseOrder(link)
 }
 
+type orderReleaser interface {
+	ReleaseOrder(string)
+}
+
 func (w *worker) releaseOrder(link domain.VenueOrder) error {
-	releaser, ok := w.connector.(interface{ ReleaseOrder(string) })
+	releaser, ok := w.connector.(orderReleaser)
 	if !ok {
 		return nil
 	}
-	detail, err := w.r.store.GetOrder(context.WithoutCancel(w.r.ctx), link.Order)
+	order, err := w.r.store.GetOrderState(context.WithoutCancel(w.r.ctx), link.Order)
 	if err != nil {
 		return err
 	}
-	if !domain.OrderStatusTerminal(detail.Order.Status) {
+	if !domain.OrderStatusTerminal(order.Status) {
 		return fmt.Errorf("trading: terminal order could not be confirmed: %w", domain.ErrUpstream)
 	}
 	releaser.ReleaseOrder(link.ClientOrderID)
@@ -801,10 +848,10 @@ func (w *worker) releaseOrder(link domain.VenueOrder) error {
 }
 
 func (w *worker) log(level slog.Level, coid, message string, err error) {
-	w.r.logger.Log(context.WithoutCancel(w.r.ctx), level, message,
+	w.r.logger.Log(context.WithoutCancel(w.r.ctx), level, w.redactor.Replace(message),
 		"connection", w.connection.ExternalID,
-		"client_order_id", coid,
-		"error", err)
+		"client_order_id", w.redactor.Replace(coid),
+		"error", w.redactor.ErrorText(err))
 }
 
 // setUnavailable makes the worker refuse sends with err and records diag at
@@ -827,10 +874,10 @@ func (w *worker) reportStatus(ok bool, errMsg string) {
 		return
 	}
 	if ok {
-		w.streamFailed, w.streamErr = false, ""
+		w.streamState, w.streamErr = ConnectionRunning, ""
 		return
 	}
-	w.streamFailed, w.streamErr = true, errMsg
+	w.streamState, w.streamErr = ConnectionDegraded, w.redactor.Replace(errMsg)
 	w.recordLocked(health.Diagnostic{
 		Level:  health.DiagError,
 		Code:   health.CodeConnectionError,
@@ -856,5 +903,5 @@ func (w *worker) reportDiagnostic(diag health.Diagnostic) {
 // recordLocked records diag in the worker's diagnostics. The caller holds
 // Runtime.mu.
 func (w *worker) recordLocked(diag health.Diagnostic) {
-	w.diagnostics = health.Record(w.r.logger, w.diagnostics, diag, "connection", w.connection.ExternalID)
+	w.diagnostics = health.Record(w.r.logger, w.diagnostics, health.Redact(diag, w.redactor.Replace), "connection", w.connection.ExternalID)
 }

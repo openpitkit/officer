@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"testing"
 
+	pitengine "go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 )
@@ -142,14 +143,15 @@ func TestMemoryTradingIsolationRestoreMembership(t *testing.T) {
 			r := newMemoryIsolationRealm(t)
 			putMemoryIsolationGrant(t, r, domain.TradingAccess{Account: "account", Connection: "test"})
 			putMemoryIsolationGrant(t, r, domain.TradingAccess{AccountGroup: "desk", Connection: "venue"})
-			archive := backup.Archive{CredentialForm: backup.CredentialFormPlaintext, Data: backup.Data{
+			archive := testArchive(backup.Scope{All: true}, backup.Data{
 				Groups:   []backup.AccountGroup{{Code: "desk"}},
 				Accounts: []backup.Account{{Code: "account", GroupCode: "desk", Pnl: "0"}},
 				Assets:   []backup.Asset{{Code: "SHOULD-NOT-LAND"}},
-			}}
+			})
 			assertMemoryIsolationRefusal(t, r, nil, func() error {
 				_, err := r.RestoreBackup(context.Background(), archive, backup.RestoreOptions{
-					Scope: backup.Scope{Sections: []backup.Section{backup.SectionAccountsGroups}}, Mode: mode,
+					CheckBalanceSeed: pitengine.CheckBalanceSeed,
+					Scope:            backup.Scope{Sections: []backup.Section{backup.SectionAccountsGroups}}, Mode: mode,
 				})
 				return err
 			})

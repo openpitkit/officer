@@ -157,3 +157,36 @@ describe("SensitiveDataBanner", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });
+
+describe("SensitiveDataBanner under split rights", () => {
+  it("shows nothing and requests nothing while the credential-storage read is denied", async () => {
+    fetchCredentialStorageMock.mockResolvedValue(unsealed);
+    const { container } = renderWithApi(
+      <I18nextProvider i18n={i18n}>
+        <MemoryRouter>
+          <SensitiveDataBanner />
+        </MemoryRouter>
+      </I18nextProvider>,
+      { auth: { can: (id) => id !== "credential-storage.get" } },
+    );
+    await act(async () => {});
+
+    expect(fetchCredentialStorageMock).not.toHaveBeenCalled();
+    expect(screen.queryByText(title)).not.toBeInTheDocument();
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("shows the warning while only other routes are denied", async () => {
+    fetchCredentialStorageMock.mockResolvedValue(unsealed);
+    renderWithApi(
+      <I18nextProvider i18n={i18n}>
+        <MemoryRouter>
+          <SensitiveDataBanner />
+        </MemoryRouter>
+      </I18nextProvider>,
+      { auth: { can: (id) => id === "credential-storage.get" } },
+    );
+
+    expect(await screen.findByText(title)).toBeInTheDocument();
+  });
+});

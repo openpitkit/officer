@@ -22,7 +22,7 @@ import { useOverview } from "@/api/useOverview";
 import { renderWithApi } from "@/test/apiClient";
 
 function OverviewProbe() {
-  const { load } = useOverview();
+  const { load } = useOverview(true);
   return <span>{load.state}</span>;
 }
 

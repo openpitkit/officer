@@ -32,6 +32,7 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/health"
 	"go.openpit.dev/officer/framework/marketdata"
+	"go.openpit.dev/officer/framework/node"
 )
 
 // MarketDataProvider is one built-in provider type the operator can configure.
@@ -587,6 +588,9 @@ func (s *Service) CreateMarketDataInstance(
 		return domain.MarketDataInstance{},
 			fmt.Errorf("market-data source label %q: %w", instance.Label, domain.ErrAlreadyExists)
 	}
+	if err := s.validateMarketDataSettingsRequest(instance.Provider, instance.Credentials); err != nil {
+		return domain.MarketDataInstance{}, err
+	}
 	if err := validateMarketDataInstance(s.registry, instance); err != nil {
 		return domain.MarketDataInstance{}, err
 	}
@@ -594,7 +598,7 @@ func (s *Service) CreateMarketDataInstance(
 	if err != nil {
 		return domain.MarketDataInstance{}, err
 	}
-	return n.CreateMarketDataInstance(ctx, instance, caller)
+	return n.CreateMarketDataInstance(ctx, node.NewMutationKey(), instance, caller)
 }
 
 // SetMarketDataInstanceEnabled toggles one source instance.
@@ -613,7 +617,7 @@ func (s *Service) SetMarketDataInstanceEnabled(
 		return err
 	}
 	return s.node.SetMarketDataInstanceEnabled(
-		ctx, instanceID, enabled, caller,
+		ctx, node.NewMutationKey(), instanceID, enabled, caller,
 	)
 }
 
@@ -650,7 +654,19 @@ func (s *Service) UpdateMarketDataInstanceSettings(
 	if marketDataLabelTakenExcept(instances, instanceID, label) {
 		return fmt.Errorf("market-data source label %q: %w", label, domain.ErrAlreadyExists)
 	}
-	mergedCredentials, err := mergeMarketDataCredentials(instance.Credentials, credentials)
+	existing := instance.Credentials
+	if (instance.Provider == domain.MarketDataProviderIB || instance.Provider == domain.MarketDataProviderBybit) &&
+		strings.TrimSpace(existing) == "null" && credentials != "" {
+		existing = ""
+	}
+	credentials, err = normalizeCredentialNames(existing, credentials)
+	if err != nil {
+		return err
+	}
+	if err := s.validateMarketDataSettingsRequest(instance.Provider, credentials); err != nil {
+		return err
+	}
+	mergedCredentials, err := mergeMarketDataCredentials(existing, credentials)
 	if err != nil {
 		return err
 	}
@@ -674,7 +690,7 @@ func (s *Service) UpdateMarketDataInstanceSettings(
 		return err
 	}
 	return n.UpdateMarketDataInstanceSettings(
-		ctx, instanceID, instance.Label, instance.Credentials, caller,
+		ctx, node.NewMutationKey(), instanceID, instance.Label, instance.Credentials, caller,
 	)
 }
 
@@ -694,7 +710,7 @@ func (s *Service) DeleteMarketDataInstance(
 	if err != nil {
 		return err
 	}
-	return s.node.DeleteMarketDataInstance(ctx, instanceID, caller)
+	return s.node.DeleteMarketDataInstance(ctx, node.NewMutationKey(), instanceID, caller)
 }
 
 // UpsertMarketDataInstrument validates and persists one instrument mapping,
@@ -704,6 +720,7 @@ func (s *Service) DeleteMarketDataInstance(
 // changes remain no-ops until their explicit manager restart.
 func (s *Service) UpsertMarketDataInstrument(
 	ctx context.Context, instrument domain.MarketDataInstrument,
+	missingAsset domain.MissingAssetPolicy,
 ) error {
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
@@ -720,10 +737,11 @@ func (s *Service) UpsertMarketDataInstrument(
 	if err != nil {
 		return err
 	}
-	if err := n.UpsertMarketDataInstrument(ctx, instrument, caller); err != nil {
+	if err := n.UpsertMarketDataInstrument(ctx, node.NewMutationKey(), instrument, caller, missingAsset); err != nil {
 		return err
 	}
 	if s.md != nil {
+		ctx = context.WithoutCancel(ctx)
 		stored, err := n.ListMarketDataInstruments(ctx, instrument.Instance)
 		if err != nil {
 			return fmt.Errorf("list persisted market-data instrument: %w", err)
@@ -772,7 +790,7 @@ func (s *Service) SetMarketDataInstrumentEnabled(
 		return err
 	}
 	return s.node.SetMarketDataInstrumentEnabled(
-		ctx, instance, externalSymbol, enabled, caller,
+		ctx, node.NewMutationKey(), instance, externalSymbol, enabled, caller,
 	)
 }
 
@@ -796,7 +814,7 @@ func (s *Service) DeleteMarketDataInstrument(
 		return err
 	}
 	return s.node.DeleteMarketDataInstrument(
-		ctx, instance, externalSymbol, caller,
+		ctx, node.NewMutationKey(), instance, externalSymbol, caller,
 	)
 }
 
@@ -846,6 +864,41 @@ func marketDataLabelTakenExcept(
 	return false
 }
 
+func normalizeCredentialNames(existing, update string) (string, error) {
+	if strings.TrimSpace(update) == "" {
+		return update, nil
+	}
+	var stored, incoming map[string]any
+	if strings.TrimSpace(existing) != "" {
+		if err := decodeCredentialsJSON(existing, &stored); err != nil || stored == nil {
+			return "", fmt.Errorf("market-data stored credentials are not a JSON object")
+		}
+	}
+	if err := decodeCredentialsJSON(update, &incoming); err != nil || incoming == nil {
+		return "", fmt.Errorf("market-data credentials: %w", domain.ErrInvalid)
+	}
+	normalized := make(map[string]any, len(incoming))
+	for key, value := range incoming {
+		for other := range incoming {
+			if other != key && strings.EqualFold(other, key) {
+				return "", fmt.Errorf("duplicate setting names: %w", domain.ErrInvalid)
+			}
+		}
+		name := key
+		for existingName := range stored {
+			if strings.EqualFold(existingName, key) && (name == key || existingName < name) {
+				name = existingName
+			}
+		}
+		if _, exact := stored[key]; exact {
+			name = key
+		}
+		normalized[name] = value
+	}
+	out, err := json.Marshal(normalized)
+	return string(out), err
+}
+
 func mergeMarketDataCredentials(existing, update string) (string, error) {
 	existing = strings.TrimSpace(existing)
 	update = strings.TrimSpace(update)
@@ -854,7 +907,7 @@ func mergeMarketDataCredentials(existing, update string) (string, error) {
 	}
 	merged := make(map[string]any)
 	if existing != "" {
-		if err := decodeCredentialsJSON(existing, &merged); err != nil {
+		if err := decodeCredentialsJSON(existing, &merged); err != nil || merged == nil {
 			return "", fmt.Errorf("market-data stored credentials are not a JSON object")
 		}
 	}
@@ -863,9 +916,14 @@ func mergeMarketDataCredentials(existing, update string) (string, error) {
 		return "", fmt.Errorf("market-data credentials: %w", domain.ErrInvalid)
 	}
 	for key, value := range incoming {
-		if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
-			if _, exists := merged[key]; exists {
+		if _, exists := merged[key]; exists {
+			if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
 				continue
+			}
+		}
+		for name := range merged {
+			if name != key && strings.EqualFold(name, key) {
+				delete(merged, name)
 			}
 		}
 		merged[key] = value
@@ -908,7 +966,7 @@ func openAlgoAddressChanges(stored, merged, update string) (urlChanged, wsURLCha
 	return urlChanged, wsURLChanged, ok && strings.TrimSpace(apiKey) != "", nil
 }
 
-// decodeCredentialsJSON decodes raw as exactly one JSON value, as strictly as
+// decodeCredentialsJSON decodes raw as exactly one JSON object, as strictly as
 // json.Unmarshal, but keeps numbers as json.Number: a float64 round trip
 // would rewrite an integer above 2^53 that the merge must carry unchanged.
 func decodeCredentialsJSON(raw string, out *map[string]any) error {
@@ -919,6 +977,9 @@ func decodeCredentialsJSON(raw string, out *map[string]any) error {
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("credentials continue after the JSON value")
+	}
+	if *out == nil {
+		return errors.New("credentials must be a JSON object")
 	}
 	return nil
 }
@@ -1013,7 +1074,7 @@ func MarketDataSecrets(instance domain.MarketDataInstance) (map[string]bool, err
 	var credentials map[string]any
 	// The decode error stays unwrapped: it can quote part of a
 	// credential value.
-	if err := decodeCredentialsJSON(raw, &credentials); err != nil || credentials == nil {
+	if err := decodeCredentialsJSON(raw, &credentials); err != nil {
 		return nil, fmt.Errorf("stored market-data credentials are not a JSON object")
 	}
 	secrets := make(map[string]bool)
@@ -1043,10 +1104,12 @@ func validateMarketDataInstance(registry *marketdata.Registry, instance domain.M
 	if err := domain.ValidateMarketDataInstance(instance); err != nil {
 		return err
 	}
-	return validateMarketDataProvider(registry, instance)
+	return ValidateMarketDataProvider(registry, instance)
 }
 
-func validateMarketDataProvider(
+// ValidateMarketDataProvider checks the provider and its credentials by
+// constructing and closing the connector before it starts a subscription.
+func ValidateMarketDataProvider(
 	registry *marketdata.Registry, instance domain.MarketDataInstance,
 ) error {
 	if !registry.Known(instance.Provider) {
@@ -1090,4 +1153,13 @@ func marketDataKey(
 		base:       base,
 		quote:      quote,
 	}
+}
+
+func (s *Service) validateMarketDataSettingsRequest(provider, credentials string) error {
+	if p, ok := s.registry.Lookup(provider); ok && p.ValidateSettings != nil && strings.TrimSpace(credentials) != "" {
+		if err := p.ValidateSettings(credentials); err != nil {
+			return fmt.Errorf("market-data settings: %v: %w", err, domain.ErrInvalid)
+		}
+	}
+	return nil
 }

@@ -1,0 +1,224 @@
+# Copyright The Pit Project Owners. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Please see https://officer.openpit.dev and the OWNERS file for details.
+
+rules:
+  - id: engine-decimal
+    message: Parse external decimal text with domain.ParseEngineDecimal.
+    severity: ERROR
+    languages: [go]
+    patterns:
+      - pattern-either:
+          - pattern: decimal.NewFromString(...)
+          - pattern: decimal.RequireFromString(...)
+          - pattern: decimal.NewFromFormattedString(...)
+          - pattern: decimal.NewFromFloat(...)
+          - pattern: decimal.NewFromFloat32(...)
+          - pattern: decimal.NewFromFloatWithExponent(...)
+          - patterns:
+              - pattern-either:
+                  - pattern: '($D : decimal.Decimal).$METHOD(...)'
+                  - pattern: '($D : *decimal.Decimal).$METHOD(...)'
+                  - pattern: '($D : decimal.NullDecimal).$METHOD(...)'
+                  - pattern: '($D : *decimal.NullDecimal).$METHOD(...)'
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: ^(?:UnmarshalText|UnmarshalJSON|Scan)$
+          # Wire fields can be decoded in another file or by the MCP SDK.
+          - pattern-regex: >-
+              \bdecimal\.(?:Decimal|NullDecimal)\s+`[^`\n]*\bjson:
+          # Also guard untagged fields and direct decimal destinations.
+          - patterns:
+              - pattern-either:
+                  - pattern: json.Unmarshal(..., &$DST)
+                  - pattern: json.Unmarshal(..., $DST)
+                  - pattern: $DECODER.Decode(&$DST)
+                  - pattern: $DECODER.Decode($DST)
+                  - pattern: $HTTP.DecodeBody(..., &$DST)
+                  - pattern: $HTTP.DecodeBody(..., $DST)
+                  - pattern: $HTTP.DecodeBodyAllowUnknownFields(..., &$DST)
+                  - pattern: $HTTP.DecodeBodyAllowUnknownFields(..., $DST)
+                  - pattern: DecodeBody(..., &$DST)
+                  - pattern: DecodeBody(..., $DST)
+                  - pattern: DecodeBodyAllowUnknownFields(..., &$DST)
+                  - pattern: DecodeBodyAllowUnknownFields(..., $DST)
+              - pattern-either:
+                  - patterns:
+                      - pattern-inside: |
+                          var $DST struct {
+                            ...
+                            $FIELD $DECIMAL
+                            ...
+                          }
+                          ...
+                      - metavariable-regex:
+                          metavariable: $DECIMAL
+                          regex: ^\*?decimal\.(?:Decimal|NullDecimal)$
+                  - patterns:
+                      - pattern-either: &destinations
+                          - pattern-inside: |
+                              func $FUNC(..., $DST *$MODEL, ...) $RET { ... }
+                          - pattern-inside: |
+                              func $FUNC(..., $DST *$MODEL, ...) { ... }
+                          - pattern-inside: |
+                              func $FUNC(..., $DST $MODEL, ...) $RET { ... }
+                          - pattern-inside: |
+                              func $FUNC(..., $DST $MODEL, ...) { ... }
+                          - pattern-inside: |
+                              func ($DST *$MODEL) $FUNC(...) $RET { ... }
+                          - pattern: $CALL(..., &$MODEL{...})
+                          - pattern: $CALL(..., new($MODEL))
+                          - pattern-inside: |
+                              var $DST $MODEL
+                              ...
+                          - pattern-inside: |
+                              var $DST *$MODEL
+                              ...
+                          - pattern-inside: |
+                              var $DST []$MODEL
+                              ...
+                          - pattern-inside: |
+                              var $DST []*$MODEL
+                              ...
+                          - pattern-inside: |
+                              var $DST map[$K]$MODEL
+                              ...
+                          - pattern-inside: |
+                              var $DST map[$K]*$MODEL
+                              ...
+                          - pattern-inside: |
+                              $DST := new($MODEL)
+                              ...
+                          - pattern-inside: |
+                              $DST := $MODEL{...}
+                              ...
+                          - pattern-inside: |
+                              $DST := &$MODEL{...}
+                              ...
+                          - pattern-inside: |
+                              $DST := []$MODEL{...}
+                              ...
+                          - pattern-inside: |
+                              $DST := []*$MODEL{...}
+                              ...
+                          - pattern-inside: |
+                              $DST := map[$K]$MODEL{...}
+                              ...
+                          - pattern-inside: |
+                              $DST := map[$K]*$MODEL{...}
+                              ...
+                      - metavariable-regex:
+                          metavariable: $MODEL
+                          regex: ^decimal\.(?:Decimal|NullDecimal)$
+                  - patterns:
+                      - pattern-either: *destinations
+                      - pattern-inside: |
+                          type $MODEL struct {
+                            ...
+                            $FIELD $DECIMAL
+                            ...
+                          }
+                          ...
+                      - metavariable-regex:
+                          metavariable: $DECIMAL
+                          regex: ^\*?decimal\.(?:Decimal|NullDecimal)$
+      # The collation only compares historical text. It never admits a value.
+      - pattern-not-inside: |
+          func CompareDecimalStrings(left, right string) int { ... }
+    paths:
+      exclude:
+        - "**/*_test.go"
+        - "/checks/semgrep/testdata/**"
+
+  # docs/api.md rejects exponents even for zero. Typed SDK parsers accept them.
+  - id: sdk-decimal-text
+    message: &decimal-message Check the same input with domain.ValidateDecimalText before SDK conversion.
+    severity: ERROR
+    languages: [go]
+    pattern-either: &unchecked-decimal
+      # Re-evaluating a call can produce different text after validation.
+      - patterns: &unstable-decimal
+          - patterns: &decimal-constructor
+              - pattern: param.$NEW($TEXT, ...)
+              - metavariable-regex:
+                  metavariable: $NEW
+                  regex: ^New(CashFlow|Fee|Notional|Pnl|PositionSize|Price|Quantity|Volume)FromString(Rounded)?$
+          - metavariable-regex:
+              metavariable: $TEXT
+              regex: '^(?![\p{L}_][\p{L}\p{Nd}_]*(?:\.[\p{L}_][\p{L}\p{Nd}_]*)*$)'
+      - patterns: &unvalidated-decimal
+          - patterns: *decimal-constructor
+          - pattern-not-inside: |
+              if $ERR := domain.ValidateDecimalText($TEXT); $ERR != nil { return ... }
+              $VALUE, $PARSEERR := param.$NEW($TEXT, ...)
+          - pattern-not-inside: |
+              if $ERR := domain.ValidateDecimalText($TEXT); $ERR != nil { return ... }
+              return param.$NEW($TEXT, ...)
+          - pattern-not-inside: |
+              if $ERR = domain.ValidateDecimalText($TEXT); $ERR == nil {
+                $VALUE, $ERR = param.$NEW($TEXT, ...)
+              }
+          - pattern-not-inside: |
+              $ERR := domain.ValidateDecimalText($TEXT)
+              if $ERR == nil {
+                $VALUE, $ERR = param.$NEW($TEXT, ...)
+              }
+    paths:
+      exclude:
+        - "**/*_test.go"
+        - "/checks/semgrep/testdata/**"
+        # The rules below check these files with site-specific exceptions.
+        - "/framework/domain/domain.go"
+        - "/internal/pnl/unrealized.go"
+
+  - id: sdk-decimal-text-domain
+    message: *decimal-message
+    severity: ERROR
+    languages: [go]
+    paths:
+      include: ["/framework/domain/domain.go"]
+    pattern-either:
+      - patterns: *unstable-decimal
+      - patterns:
+          - patterns: *unvalidated-decimal
+          - pattern-not-inside: |
+              if $ERR := ValidateDecimalText($TEXT); $ERR != nil { return ... }
+              $VALUE, $PARSEERR := param.$NEW($TEXT, ...)
+
+  - id: sdk-decimal-text-unrealized
+    message: *decimal-message
+    severity: ERROR
+    languages: [go]
+    paths:
+      include: ["/internal/pnl/unrealized.go"]
+    patterns:
+      - pattern-either: *unchecked-decimal
+      # Stored balance and cost basis, computed reverse factor.
+      - pattern-either:
+          - patterns:
+              - pattern: param.$NEW($TEXT, ...)
+              - pattern-not-inside: func Unrealized(...) (...) { ... }
+              - pattern-not-inside: func ownedUnrealized(...) (...) { ... }
+              - pattern-not-inside: func proceedsUnrealized(...) (...) { ... }
+              - pattern-not-inside: func conversionFactor(...) (...) { ... }
+          - patterns:
+              - pattern: param.$NEW($TEXT, ...)
+              - pattern-not-inside: available, err := param.NewPositionSizeFromString(row.Available)
+              - pattern-not-inside: held, err := param.NewPositionSizeFromString(row.Held)
+              - pattern-not-inside: factor, err = param.NewPriceFromString(digits)
+              - pattern-not-inside: average, err = param.NewPriceFromString(row.AverageEntryPrice)
+              - pattern-not-inside: amount, err := param.NewQuantityFromString(proceeds.Amount)
+              - pattern-not-inside: cost, err := param.NewPositionSizeFromString(proceeds.CostBasis)

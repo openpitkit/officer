@@ -27,6 +27,7 @@ import (
 	"slices"
 	"time"
 
+	"go.openpit.dev/officer/accountmode"
 	"go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/alerts"
 	frameworkapp "go.openpit.dev/officer/framework/app"
@@ -44,7 +45,6 @@ import (
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 	"go.openpit.dev/officer/httpapi"
 	"go.openpit.dev/officer/internal/access"
-	"go.openpit.dev/officer/internal/accountmode"
 	"go.openpit.dev/officer/internal/jobs"
 	appmarketdata "go.openpit.dev/officer/internal/marketdata"
 	"go.openpit.dev/officer/internal/nonrelease"
@@ -145,9 +145,9 @@ func serialiseWithSetup(routes *httpx.RouteRegistry, id string, gate accountmode
 // from cfg. The composition serves domain.DefaultRealm through one local node.
 //
 // During setup the caller resolver refuses API, MCP over HTTP and non-setup
-// panel routes, and the installed authorizer repeats the refusal for API and
-// panel routes. An added node hook builds the access Service whatever factories
-// a host replaces. Build fails if the store lacks access.Store or the
+// panel routes, and the installed authorizer repeats the refusal for API, MCP
+// and panel routes. An added node hook builds the access Service whatever
+// factories a host replaces. Build fails if the store lacks access.Store or the
 // seal-report reader; nothing serves without the access Service.
 //
 // The store opens cfg.SQLitePath as given. A non-release host passes its own
@@ -164,11 +164,13 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 	// Build sets these in the node hook and the service factory before the
 	// app serves; the resolver and the route config read them afterwards.
 	var (
-		sealReports   httpapi.SealReportSource
-		accessService *access.Service
-		alertService  *alerts.Service
-		alertAccounts fwbackend.AccountRowReader
-		backupNode    node.Node
+		sealReports       httpapi.SealReportSource
+		accessService     *access.Service
+		alertService      *alerts.Service
+		agentMessageQuota bool
+		quoteService      *fwbackend.Service
+		alertAccounts     fwbackend.AccountRowReader
+		backupNode        node.Node
 		// Stays nil when a host replaces the service factory.
 		accountScope *accountmode.Scope
 		resetStore   jobs.StoreProvider
@@ -177,19 +179,19 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 		scheduleTask func(context.Context, time.Time, func(time.Time)) (func() bool, error)
 	)
 	b.SetStoreFactory(func() (store.Store, error) {
-		return newStore(cfg)
+		return newStore(cfg, sqlite.WithExclusiveAccess())
 	})
 	b.SetNodeBuilder(func(
 		ctx context.Context,
 		st store.Store,
-		fatalHook frameworkapp.FatalShutdownHook,
+		fatalHook frameworkapp.FatalShutdownHook, options ...node.LocalOption,
 	) (node.Node, fwengine.Engine, error) {
 		return node.NewLocalNode(
 			ctx,
 			domain.DefaultRealm,
 			st,
 			engine.NewOpenPitEngineBuildFunc(),
-			fatalHook,
+			fatalHook, append(options, node.WithBalanceSeedCheck(engine.CheckBalanceSeed))...,
 		)
 	})
 	b.AddNodeHook(func(ctx context.Context, st store.Store, n node.Node) error {
@@ -211,6 +213,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 		sealReports = reports
 		backupNode = n
 		resetHost, resetStore, resetControl = nil, nil, nil
+		quoteService = nil
 		host, supportedNode := n.(node.PnlResetHost)
 		provider, supportedStore := st.(jobs.StoreProvider)
 		if supportedNode && supportedStore {
@@ -225,6 +228,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 		if !ok {
 			return errors.New("officer: the realm store does not implement alerts.Store")
 		}
+		agentMessageQuota = sqlite.SupportsAgentMessageQuota(alertState)
 		alertAccountVisible := func(ctx context.Context, account domain.AccountID) (bool, error) {
 			if alertAccounts == nil {
 				return false, errors.New("officer: alert account visibility is not bound")
@@ -243,21 +247,41 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 			return false, nil
 		}
 		alertTypes := append([]alerts.Type{
-			mixedTradingAccessType(alertAccountVisible),
+			tradingAccessAlertType(mixedTradingAccessAlert, "mixed trading access", alertAccountVisible),
+			tradingAccessAlertType(multipleLiveConnectionsAlert, "multiple live connections", alertAccountVisible),
 			orderAwaitingReviewType(alertAccountVisible, n),
+			accountBlockedType(alertAccountVisible, n),
+			agentMessageType(),
 		}, cfg.AlertTypes...)
 		alertService, err = alerts.New(alertState, alertTypes, cfg.AlertChannels)
 		if err != nil {
 			return fmt.Errorf("officer: build alert service: %w", err)
 		}
+		if restore, ok := alertState.(interface {
+			BindAlertValidator(func(alerts.Event) error) error
+		}); ok {
+			if err := restore.BindAlertValidator(alertService.ValidateStored); err != nil {
+				return fmt.Errorf("officer: bind archived alert validation: %w", err)
+			}
+		}
 		if host, ok := n.(node.TradingAccessObserverHost); ok {
-			if err := host.InstallTradingAccessObserver(publishMixedTradingAccess(alertService)); err != nil {
+			if err := host.InstallTradingAccessObserver(publishTradingAccessAlert(alertService, mixedTradingAccessAlert)); err != nil {
 				return fmt.Errorf("officer: attach trading access alert producer: %w", err)
+			}
+		}
+		if host, ok := n.(node.LiveConnectionsObserverHost); ok {
+			if err := host.InstallLiveConnectionsObserver(publishTradingAccessAlert(alertService, multipleLiveConnectionsAlert)); err != nil {
+				return fmt.Errorf("officer: attach multiple live connections alert producer: %w", err)
 			}
 		}
 		if host, ok := n.(node.OrderReviewObserverHost); ok {
 			if err := host.InstallOrderReviewObserver(orderReviewAlertProducer{service: alertService}); err != nil {
 				return fmt.Errorf("officer: attach order review alert producer: %w", err)
+			}
+		}
+		if host, ok := n.(node.AccountBlockObserverHost); ok {
+			if err := host.InstallAccountBlockObserver(accountBlockedAlertProducer{service: alertService, accounts: n}.sync); err != nil {
+				return fmt.Errorf("officer: attach blocked account alert producer: %w", err)
 			}
 		}
 		if cfg.AlertServiceReady != nil {
@@ -268,7 +292,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 		return nil
 	})
 	b.SetSigningFactory(func(st store.RealmStore) (fwsigning.Service, error) {
-		return signing.New(st)
+		return signing.New(context.Background(), st)
 	})
 	b.SetAuthorizer(accessAuthorizer(func(ctx context.Context, caller domain.Caller, identifier string) error {
 		return accessService.Authorize(ctx, caller, identifier)
@@ -362,6 +386,7 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 			}
 			resetControl = control
 		}
+		quoteService = svc
 		return svc, nil
 	})
 	// A host that customises routes wraps b.RouteConfigBuilder(), so the
@@ -402,6 +427,12 @@ func Register(b *frameworkapp.Builder, cfg Config) error {
 			mcptools.RegisterAccountPnlResetTools(reg, resetControl)
 		}
 		mcptools.RegisterAlertTools(reg, alertService)
+		if agentMessageQuota {
+			registerNotifyOperator(reg, alertService)
+		}
+		if quoteService != nil {
+			registerMarketDataQuotes(reg, quoteService)
+		}
 	})
 	b.SetSPAFactory(web.Dist)
 	return nil
@@ -419,8 +450,7 @@ func browserGuards(cfg Config) (httpx.BrowserGuards, error) {
 	}, nil
 }
 
-func newStore(cfg Config) (store.Store, error) {
-	var opts []sqlite.Option
+func newStore(cfg Config, opts ...sqlite.Option) (store.Store, error) {
 	if fwbackend.ReleaseBuild() {
 		opts = append(opts, sqlite.WithPreMigrationCopy())
 	}
@@ -475,7 +505,7 @@ func preMigrationBackupSource(path string, n node.Node) httpapi.PreMigrationBack
 			if err != nil {
 				return err
 			}
-			return n.AppendAudit(ctx, store.AuditEntry{Action: action, Detail: detail}, caller)
+			return n.AppendAudit(ctx, node.NewMutationKey(), store.AuditEntry{Action: action, Detail: detail}, caller)
 		},
 	}
 }

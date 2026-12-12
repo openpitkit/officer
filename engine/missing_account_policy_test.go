@@ -66,6 +66,7 @@ func openMissingAccountNode(t *testing.T, path string) (node.Node, func()) {
 		st,
 		NewOpenPitEngineBuildFunc(),
 		func(err error) { t.Errorf("unexpected fatal shutdown: %v", err) },
+		node.WithBalanceSeedCheck(CheckBalanceSeed),
 	)
 	if err != nil {
 		t.Fatalf("NewLocalNode: %v", err)
@@ -89,7 +90,7 @@ func fundMissingAccount(
 ) {
 	t.Helper()
 	if _, err := n.ApplyAdjustment(
-		context.Background(),
+		context.Background(), node.NewMutationKey(),
 		account,
 		domain.ExternalID(""),
 		domain.AdjustmentRequest{
@@ -101,7 +102,7 @@ func fundMissingAccount(
 			},
 		},
 		domain.MissingAccountCreate,
-		caller,
+		caller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("fund %q: %v", account, err)
 	}
@@ -149,22 +150,19 @@ func TestPutOrderSizeLimit_CreatedAccountBarrierIsEnforced(t *testing.T) {
 	const account = domain.AccountID("os-acc")
 
 	// Quantity caps are keyed by the traded underlying asset.
-	if _, err := n.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
+	if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), domain.LimitOrderSize{
 		Mode:        domain.RuleModeReject,
 		Scope:       domain.ScopeAccountUnderlyingAsset,
 		Account:     account,
 		Asset:       "BTC",
 		MaxQuantity: "1",
-	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
+	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("PutOrderSizeLimit: %v", err)
 	}
 	assertAutoCreatedByBarrier(t, n, account)
 	fundMissingAccount(t, n, caller, account)
 
-	within, err := n.SubmitOrder(
-		ctx, missingAccountOrder(account, "0.5"),
-		domain.MissingAccountCreate, caller,
-	)
+	within, err := n.SubmitOrder(ctx, node.NewMutationKey(), missingAccountOrder(account, "0.5"), domain.MissingAccountCreate, caller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder within barrier: %v", err)
 	}
@@ -172,10 +170,7 @@ func TestPutOrderSizeLimit_CreatedAccountBarrierIsEnforced(t *testing.T) {
 		t.Fatalf("order within barrier status = %q, want committed", within.Status)
 	}
 
-	over, err := n.SubmitOrder(
-		ctx, missingAccountOrder(account, "5"),
-		domain.MissingAccountCreate, caller,
-	)
+	over, err := n.SubmitOrder(ctx, node.NewMutationKey(), missingAccountOrder(account, "5"), domain.MissingAccountCreate, caller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder over barrier: %v", err)
 	}
@@ -191,21 +186,18 @@ func TestPutRateLimit_CreatedAccountBarrierIsEnforced(t *testing.T) {
 	n, caller := newMissingAccountNode(t)
 	const account = domain.AccountID("rl-acc")
 
-	if _, err := n.PutRateLimit(ctx, domain.LimitRate{Mode: domain.RuleModeReject,
+	if _, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
 		Scope:     domain.ScopeAccount,
 		Account:   account,
 		MaxOrders: 1,
 		Window:    time.Hour,
-	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
+	}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("PutRateLimit: %v", err)
 	}
 	assertAutoCreatedByBarrier(t, n, account)
 	fundMissingAccount(t, n, caller, account)
 
-	first, err := n.SubmitOrder(
-		ctx, missingAccountOrder(account, "0.5"),
-		domain.MissingAccountCreate, caller,
-	)
+	first, err := n.SubmitOrder(ctx, node.NewMutationKey(), missingAccountOrder(account, "0.5"), domain.MissingAccountCreate, caller, nil)
 	if err != nil {
 		t.Fatalf("first SubmitOrder: %v", err)
 	}
@@ -213,10 +205,7 @@ func TestPutRateLimit_CreatedAccountBarrierIsEnforced(t *testing.T) {
 		t.Fatalf("first order status = %q, want committed", first.Status)
 	}
 
-	second, err := n.SubmitOrder(
-		ctx, missingAccountOrder(account, "0.5"),
-		domain.MissingAccountCreate, caller,
-	)
+	second, err := n.SubmitOrder(ctx, node.NewMutationKey(), missingAccountOrder(account, "0.5"), domain.MissingAccountCreate, caller, nil)
 	if err != nil {
 		t.Fatalf("second SubmitOrder: %v", err)
 	}
@@ -236,10 +225,10 @@ func TestPutSpotFundsPnlBoundsLimit_CreatedAccountBarrierIsEnforced(t *testing.T
 	n, caller := newMissingAccountNode(t)
 	const account = domain.AccountID("pnl-acc")
 
-	if err := n.SetDefaultGroupCurrency(ctx, "USDT", caller); err != nil {
+	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
-	if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+	if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 		Axis:       domain.SpotFundsPnlAxisRealized,
 		Scope:      domain.ScopeAccount,
 		Account:    account,
@@ -254,19 +243,13 @@ func TestPutSpotFundsPnlBoundsLimit_CreatedAccountBarrierIsEnforced(t *testing.T
 	// Buy high, then sell low: the round trip realizes an account-currency loss
 	// well past the barrier the create call installed.
 	buy := missingAccountOrder(account, "1")
-	if _, result, err := n.SubmitImmediate(
-		ctx, buy,
-		domain.MissingAccountCreate, caller,
-	); err != nil || result.Verdict != domain.VerdictAccept {
+	if _, result, err := n.SubmitImmediate(ctx, node.NewMutationKey(), buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 		t.Fatalf("buy SubmitImmediate: err=%v result=%+v", err, result)
 	}
 	sell := buy
 	sell.Side = domain.OrderSideSell
 	sell.Price = "1"
-	if _, result, err := n.SubmitImmediate(
-		ctx, sell,
-		domain.MissingAccountCreate, caller,
-	); err != nil || result.Verdict != domain.VerdictAccept {
+	if _, result, err := n.SubmitImmediate(ctx, node.NewMutationKey(), sell, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 		t.Fatalf("sell SubmitImmediate: err=%v result=%+v", err, result)
 	}
 
@@ -300,10 +283,10 @@ func TestPutSpotFundsPnlBoundsLimit_UnrealizedAndTotalBlockOnNextOrder(t *testin
 			}
 			const account = domain.AccountID("upnl-acc")
 
-			if err := n.SetDefaultGroupCurrency(ctx, "USDT", caller); err != nil {
+			if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller, domain.MissingAssetCreate); err != nil {
 				t.Fatalf("SetDefaultGroupCurrency: %v", err)
 			}
-			if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+			if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 				Axis:       axis,
 				Scope:      domain.ScopeAccount,
 				Account:    account,
@@ -317,9 +300,7 @@ func TestPutSpotFundsPnlBoundsLimit_UnrealizedAndTotalBlockOnNextOrder(t *testin
 
 			mark("100")
 			buy := missingAccountOrder(account, "1")
-			if _, result, err := n.SubmitImmediate(
-				ctx, buy, domain.MissingAccountCreate, caller,
-			); err != nil || result.Verdict != domain.VerdictAccept {
+			if _, result, err := n.SubmitImmediate(ctx, node.NewMutationKey(), buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 				t.Fatalf("buy at the mark: err=%v result=%+v", err, result)
 			}
 			if stored, _, err := n.GetAccountState(ctx, account); err != nil || stored.Blocked {
@@ -328,9 +309,7 @@ func TestPutSpotFundsPnlBoundsLimit_UnrealizedAndTotalBlockOnNextOrder(t *testin
 
 			// An unrealized loss of 50 on the one BTC, past the -10 bound.
 			mark("50")
-			if _, result, err := n.SubmitImmediate(
-				ctx, buy, domain.MissingAccountCreate, caller,
-			); err != nil || result.Verdict != domain.VerdictReject {
+			if _, result, err := n.SubmitImmediate(ctx, node.NewMutationKey(), buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictReject {
 				t.Fatalf("order after the breach: err=%v result=%+v, want rejected", err, result)
 			}
 			assertPnlBlocked(t, n, account, wantDetails)
@@ -342,23 +321,19 @@ func TestPutSpotFundsPnlBoundsLimit_UnrealizedAndTotalBlockOnNextOrder(t *testin
 			assertPnlBlocked(t, n, account, wantDetails)
 			mark = btcMarker(t, n, caller)
 			mark("100")
-			if _, result, err := n.SubmitImmediate(
-				ctx, buy, domain.MissingAccountCreate, caller,
-			); err != nil || result.Verdict != domain.VerdictReject {
+			if _, result, err := n.SubmitImmediate(ctx, node.NewMutationKey(), buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictReject {
 				t.Fatalf("order after the restart: err=%v result=%+v, want rejected", err, result)
 			}
 
 			if err := n.SetAccountBlocked(
-				ctx, account, false, "", domain.MissingAccountReject, caller,
+				ctx, node.NewMutationKey(), account, false, "", domain.MissingAccountReject, caller,
 			); err != nil {
 				t.Fatalf("unblock: %v", err)
 			}
 			if stored, _, err := n.GetAccountState(ctx, account); err != nil || stored.Blocked {
 				t.Fatalf("account after the unblock = %+v (err %v), want not blocked", stored, err)
 			}
-			if _, result, err := n.SubmitImmediate(
-				ctx, buy, domain.MissingAccountCreate, caller,
-			); err != nil || result.Verdict != domain.VerdictAccept {
+			if _, result, err := n.SubmitImmediate(ctx, node.NewMutationKey(), buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 				t.Fatalf("order after the unblock: err=%v result=%+v, want accepted", err, result)
 			}
 		})
@@ -375,13 +350,13 @@ func TestPutSpotFundsPnlBoundsLimit_RestartWithinBoundStaysUnblocked(t *testing.
 	caller := domain.Caller{Source: domain.SourcePanel, Principal: domain.PrincipalOperator}
 	const account = domain.AccountID("restart-acc")
 
-	if err := n.SetDefaultGroupCurrency(ctx, "USDT", caller); err != nil {
+	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
 	for _, axis := range []domain.SpotFundsPnlAxis{
 		domain.SpotFundsPnlAxisUnrealized, domain.SpotFundsPnlAxisTotal,
 	} {
-		if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+		if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 			Axis: axis, Scope: domain.ScopeAccount, Account: account,
 			Currency: "USDT", LowerBound: "-1000",
 		}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
@@ -390,9 +365,7 @@ func TestPutSpotFundsPnlBoundsLimit_RestartWithinBoundStaysUnblocked(t *testing.
 	}
 	fundMissingAccount(t, n, caller, account)
 	btcMarker(t, n, caller)("100")
-	if _, result, err := n.SubmitImmediate(
-		ctx, missingAccountOrder(account, "1"), domain.MissingAccountCreate, caller,
-	); err != nil || result.Verdict != domain.VerdictAccept {
+	if _, result, err := n.SubmitImmediate(ctx, node.NewMutationKey(), missingAccountOrder(account, "1"), domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 		t.Fatalf("buy at the mark: err=%v result=%+v", err, result)
 	}
 
@@ -412,10 +385,10 @@ func TestPutSpotFundsPnlBoundsLimit_RealizedBlocksAtPreTrade(t *testing.T) {
 	n, caller := newMissingAccountNode(t)
 	const account = domain.AccountID("rpnl-acc")
 
-	if err := n.SetDefaultGroupCurrency(ctx, "USDT", caller); err != nil {
+	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
-	if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+	if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 		Axis:       domain.SpotFundsPnlAxisRealized,
 		Scope:      domain.ScopeAccount,
 		Account:    account,
@@ -430,22 +403,18 @@ func TestPutSpotFundsPnlBoundsLimit_RealizedBlocksAtPreTrade(t *testing.T) {
 	sell.Side = domain.OrderSideSell
 	sell.Price = "1"
 	for _, o := range []domain.Order{buy, sell} {
-		if _, result, err := n.SubmitImmediate(
-			ctx, o, domain.MissingAccountCreate, caller,
-		); err != nil || result.Verdict != domain.VerdictAccept {
+		if _, result, err := n.SubmitImmediate(ctx, node.NewMutationKey(), o, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictAccept {
 			t.Fatalf("%s SubmitImmediate: err=%v result=%+v", o.Side, err, result)
 		}
 	}
 	assertPnlBlocked(t, n, account, "realized pnl")
 
 	if err := n.SetAccountBlocked(
-		ctx, account, false, "", domain.MissingAccountReject, caller,
+		ctx, node.NewMutationKey(), account, false, "", domain.MissingAccountReject, caller,
 	); err != nil {
 		t.Fatalf("unblock: %v", err)
 	}
-	if _, result, err := n.SubmitImmediate(
-		ctx, buy, domain.MissingAccountCreate, caller,
-	); err != nil || result.Verdict != domain.VerdictReject {
+	if _, result, err := n.SubmitImmediate(ctx, node.NewMutationKey(), buy, domain.MissingAccountCreate, caller, nil); err != nil || result.Verdict != domain.VerdictReject {
 		t.Fatalf("order after the unblock: err=%v result=%+v, want rejected", err, result)
 	}
 	assertPnlBlocked(t, n, account, "realized pnl")
@@ -468,7 +437,7 @@ func btcMarker(t *testing.T, n node.Node, caller domain.Caller) func(price strin
 		if _, ok := ids[code]; ok {
 			continue
 		}
-		asset, err := n.CreateAsset(ctx, domain.Asset{Code: code}, caller)
+		asset, err := n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: code}, caller)
 		if err != nil {
 			t.Fatalf("CreateAsset(%s): %v", code, err)
 		}
@@ -509,7 +478,7 @@ func TestPutSpotFundsPnlBoundsLimit_RejectLeavesNoAccount(t *testing.T) {
 	n, caller := newMissingAccountNode(t)
 	const account = domain.AccountID("never-created")
 
-	_, err := n.PutSpotFundsPnlBoundsLimit(ctx, domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+	_, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 		Axis:       domain.SpotFundsPnlAxisRealized,
 		Scope:      domain.ScopeAccount,
 		Account:    account,

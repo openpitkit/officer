@@ -260,6 +260,13 @@ func callMissingAccountRoute(
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
+	if strings.Contains(route.body, "\"asset\"") {
+		if query == "" {
+			query = "?missingAsset=create"
+		} else {
+			query += "&missingAsset=create"
+		}
+	}
 	var body io.Reader = bytes.NewBufferString(route.body)
 	r.ServeHTTP(rec, httptest.NewRequest(route.method, route.path+query, body))
 	return rec

@@ -211,6 +211,9 @@ func New(
 	if s.forceAuthorizer == nil {
 		return nil, errors.New("backend: nil force authorizer")
 	}
+	if !fwsigning.IsUnavailable(s.signer) {
+		node.ConfigureLocalOrderAttestor(n, NewOrderAttestor(s.signer))
+	}
 	return s, nil
 }
 

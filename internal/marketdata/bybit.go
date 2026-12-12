@@ -20,7 +20,6 @@ package marketdata
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,10 +29,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"go.openpit.dev/officer/framework/health"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/backoff"
 	"go.openpit.dev/officer/internal/bybit"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 const (
@@ -134,7 +135,7 @@ func NewBybitConnector(credentials string) (*bybitConnector, error) {
 }
 
 func dialBybit(ctx context.Context, feedURL string) (bybitConn, error) {
-	conn, _, err := websocket.Dial(ctx, feedURL, nil)
+	conn, err := vendorhttp.DialStream(ctx, "bybit", feedURL)
 	if err != nil {
 		return nil, err
 	}
@@ -270,22 +271,10 @@ func (c *bybitConnector) run(
 		c.reportStatus(false, "bybit: no valid symbols")
 		return
 	}
-	attempt := 0
-	for {
-		delivered, err := c.stream(ctx, subs, out)
-		if err == nil || errors.Is(err, context.Canceled) {
-			return
-		}
-		if delivered {
-			attempt = 0
-		}
-
-		c.reportStatus(false, "stream error: "+err.Error())
-		attempt++
-		if err := c.sleep(ctx, backoff.Delay(attempt, c.reconnectMin, c.reconnectMax)); err != nil {
-			return
-		}
-	}
+	backoff.RunStream(ctx, c.reconnectMin, c.reconnectMax, c.sleep,
+		func() (bool, error) { return c.stream(ctx, subs, out) },
+		func(err error) { c.reportStatus(false, "stream error: "+err.Error()) },
+	)
 }
 
 func (c *bybitConnector) validateSymbols(
@@ -335,11 +324,7 @@ func (c *bybitConnector) stream(
 	c.reportStatus(true, "")
 	defer closeStream("bybit", conn)
 
-	payload, err := bybitSubscribePayload(subs)
-	if err != nil {
-		return false, err
-	}
-	if err := conn.Write(ctx, payload); err != nil {
+	if err := c.subscribeTopics(ctx, conn, subs); err != nil {
 		return false, err
 	}
 
@@ -397,7 +382,7 @@ func bybitCategoryFromCredentials(credentials string) (string, error) {
 		return defaultBybitCategory, nil
 	}
 	var parsed bybitCredentials
-	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+	if err := decodeProviderSettings(trimmed, &parsed); err != nil {
 		return "", fmt.Errorf("bybit credentials: %w", err)
 	}
 	category := strings.ToLower(strings.TrimSpace(parsed.Category))
@@ -443,6 +428,25 @@ func normalizeBybitSubscriptions(
 		})
 	}
 	return normalized, nil
+}
+
+func (c *bybitConnector) subscribeTopics(ctx context.Context, conn bybitConn, subs []bybitSubscription) error {
+	const spotTopicsPerRequest = 10
+	for len(subs) > 0 {
+		size := len(subs)
+		if c.category == "spot" {
+			size = min(size, spotTopicsPerRequest)
+		}
+		payload, err := bybitSubscribePayload(subs[:size])
+		if err != nil {
+			return err
+		}
+		if err := conn.Write(ctx, payload); err != nil {
+			return err
+		}
+		subs = subs[size:]
+	}
+	return nil
 }
 
 func bybitSubscribePayload(subs []bybitSubscription) ([]byte, error) {

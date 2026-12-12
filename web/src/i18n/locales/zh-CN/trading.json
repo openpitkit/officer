@@ -1,6 +1,6 @@
 {
   "testPolicy": {
-    "title": "测试执行策略",
+    "title": "执行规则",
     "rules": "执行规则",
     "rule": "规则 {{number}}",
     "revision": "已保存的修订 {{revision}}",
@@ -9,13 +9,13 @@
     "moveDown": "下移规则 {{number}}",
     "higherPriority": "提高优先级",
     "lowerPriority": "降低优先级",
-    "marketDataTitle": "市价测试需要唯一的直接价格来源",
+    "marketDataTitle": "市价订单需要唯一的直接价格来源",
     "marketDataWarning": "某个交易对存在多条直接行情记录时，将以 {{code}} 拒绝。请为该交易对仅保留一个已启用的行情工具，禁用多余的行或实例，然后点击“{{restart}}”。",
     "emptyTitle": "没有执行规则",
-    "emptyDescription": "此策略为空。订单没有匹配的规则，将被拒绝。",
+    "emptyDescription": "订单没有匹配的规则，将被拒绝。",
     "baseAsset": "基础资产掩码",
     "quoteAsset": "报价资产掩码",
-    "maskHint": "* - 所有代码；BTC - 仅 BTC；USD* - USD、USDT、USDC。",
+    "maskHint": "* - 所有代码；AAPL - 仅 AAPL；USD* - USD、USDT、USDC。",
     "completeField": "规则 {{number}}：请填写“{{field}}”字段。",
     "goToRule": "转到规则 {{number}}",
     "allInstruments": "适用于所有交易品种",
@@ -46,6 +46,9 @@
       "worst": "最差"
     },
     "priceExplanation": "普通和最差方案按卖价买入、买价卖出。最优方案按买价买入、卖价卖出。限价订单始终使用自身的限价。",
+    "commissionPercent": "佣金（%）",
+    "commissionExplanation": "按每笔成交金额的百分比计算。每笔成交均以报价资产收取，在订单金额之外另计。留空表示无佣金。",
+    "commissionRange": "规则 {{number}}：请在“{{field}}”字段中输入 0 到 100 的数字。",
     "addRule": "添加规则",
     "removeRule": "删除规则 {{number}}"
   },
@@ -64,6 +67,7 @@
     "live": "实盘交易"
   },
   "state": {
+    "connecting": "正在连接",
     "running": "运行中",
     "degraded": "降级运行",
     "unavailable": "不可用",
@@ -144,7 +148,8 @@
       "liveTradingDay": "OpenAlgo 的订单簿和成交簿仅涵盖当前交易日，且只有通过实时订单流才能确认已取消、被拒绝或已到期订单的成交数量。Officer 无法在订单所属交易日内完成核对的订单，或在 Officer 停止期间结束的订单，会保持待处理状态并显示错误：请到券商处核查。"
     },
     "test": {
-      "prepare": "此连接在本地执行测试订单，无需密钥。创建后，请为测试账户授予访问权限，配置交易品种掩码及其执行规则，然后启用连接。"
+      "prepare": "订单在本地执行，不会发送到任何地方。可用于检验假设和验证交易策略中的算法。创建连接后，请为账户授予访问权限，配置交易品种掩码及其执行规则，然后启用连接。",
+      "scope": "在两种模式下，订单都不会离开 Officer。"
     },
     "ib": {
       "install": "安装 IB Gateway（或 TWS），并使用您的模拟交易用户名登录。",
@@ -164,6 +169,7 @@
     "title": "添加 {{provider}} 连接",
     "chooseVenue": "选择交易场所",
     "prepareAccount": "准备您的 {{provider}} 账户",
+    "scope": "Officer 仅跟踪通过其发送的订单以及在 Officer 中记录的内容。它看不到交易场所账户中的其他订单或持仓，也不会取消订单：请在交易场所取消。系统不检查保证金要求，也不检查卖空时是否有可借证券。",
     "mode": "模式",
     "apiKeyGuide": "如何创建 API 密钥",
     "alpaca": {
@@ -216,8 +222,16 @@
       "live": {
         "createUserKey": "创建用户密钥：在 eToro 中打开设置，然后进入交易，向下滚动至 API Key Management 并点击 Create New Key。请选择真实环境 - 每个密钥仅适用于一个环境，Officer 在实盘交易模式下连接真实账户。请选择写入权限 - 只读权限仅可查看投资组合数据，无法下单。点击 Generate Key，并输入 eToro 发送到您手机的验证码。API Key Management 仅在您的 eToro 账户完成验证后显示。"
       }
+    },
+    "kraken": {
+      "prepare": "请为实盘现货交易创建单独的密钥。允许查询账户、订单、交易历史和账本记录，允许下单和访问 WebSocket。请勿启用提币权限。"
+    },
+    "bitget": {
+      "paper": "创建模拟盘现货交易 API 密钥。启用读取和交易权限并保存口令。 请在账户设置中关闭 BGB 手续费抵扣。",
+      "live": "创建实盘现货交易 API 密钥。启用读取和交易权限并保存口令。请勿启用提币权限。 请在账户设置中关闭 BGB 手续费抵扣。"
     }
   },
+
   "setup": {
     "title": "设置检查清单",
     "goToStep": "转到步骤：{{step}}",
@@ -226,7 +240,7 @@
   },
   "check": {
     "result": "交易场所账户 {{id}} · 状态 {{status}}",
-    "testResult": "检查通过：测试执行不连接任何交易场所，也不需要密钥。"
+    "testResult": "检查通过：订单执行不连接任何交易场所，也不需要密钥。"
   },
   "settings": {
     "okx": {
@@ -267,7 +281,7 @@
     "empty": "此交易场所中没有匹配代码",
     "unavailable": "此交易场所无法解析代码",
     "notTradable": "不可交易",
-    "placeholder": "输入 BTC、BTC/USD 或 AAPL"
+    "placeholder": "输入 AAPL、BTC 或 BTC/USD"
   },
   "verify": {
     "unavailable": "校验不可用"

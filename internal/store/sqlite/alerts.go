@@ -23,15 +23,33 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"go.openpit.dev/officer/framework/alerts"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
+	sqlitedriver "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var _ alerts.Store = (*realmStore)(nil)
+
+// ErrAlertNotCreated identifies a write refused before commit.
+var ErrAlertNotCreated = errors.New("store: alert not created")
+
+// Keep the refusal's public message and classification when marking its outcome.
+type alertNotCreated struct{ error }
+
+func (e alertNotCreated) Unwrap() error      { return e.error }
+func (alertNotCreated) Is(target error) bool { return target == ErrAlertNotCreated }
+
+// SupportsAgentMessageQuota reports whether this is the realm implementation
+// whose CreateAlert enforces the open-message limit in the insert itself.
+func SupportsAgentMessageQuota(st alerts.Store) bool {
+	_, ok := st.(*realmStore)
+	return ok
+}
 
 const resolvedAlertAudit = `SELECT 1 FROM audit au JOIN audit_action aa ON aa.id=au.action_id
  WHERE aa.code='resolve_alert' AND json_extract(au.detail_params,'$.alert')=?`
@@ -74,84 +92,33 @@ func (r *realmStore) exportAlerts(ctx context.Context) ([]backup.ActionableAlert
 	return out, nil
 }
 
-func (rt *restoreTx) restoreAlerts(ctx context.Context, entries []backup.ActionableAlert) error {
-	seen := make(map[string]bool, len(entries))
-	for _, a := range entries {
-		if err := domain.ValidateExternalID(a.ID); err != nil {
-			return err
-		}
-		if seen[a.ID] || strings.TrimSpace(a.Type) == "" || a.At.IsZero() || !json.Valid(a.Payload) {
-			return fmt.Errorf("store: invalid archived alert: %w", domain.ErrInvalid)
-		}
-		seen[a.ID] = true
-		if err := domain.ValidateSource(a.Source); err != nil {
-			return err
-		}
-		exists, err := rowExists(ctx, rt.tx, `SELECT 1 FROM actionable_alert WHERE external_id=?`, a.ID)
-		if err != nil {
-			return err
-		}
-		if rt.skipMachine(backup.SectionActivityHistory, exists) {
-			continue
-		}
-		if _, err := rt.tx.ExecContext(ctx, `INSERT INTO actionable_alert(external_id,type,at,source,payload) VALUES(?,?,?,?,?)
- ON CONFLICT(external_id) DO UPDATE SET type=excluded.type,at=excluded.at,source=excluded.source,payload=excluded.payload`, a.ID, a.Type, timeStr(a.At), a.Source, string(a.Payload)); err != nil {
-			return err
-		}
-		for _, table := range []string{"alert_read_state", "alert_delivery"} {
-			if _, err := rt.tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE alert_id=(SELECT id FROM actionable_alert WHERE external_id=?)`, a.ID); err != nil {
-				return err
-			}
-		}
-		for principal, read := range a.ReadStates {
-			if strings.TrimSpace(principal) == "" {
-				return fmt.Errorf("store: archived alert has no principal: %w", domain.ErrInvalid)
-			}
-			if _, err := rt.tx.ExecContext(ctx, `INSERT INTO alert_read_state(alert_id,principal,is_read) SELECT id,?,? FROM actionable_alert WHERE external_id=?`, principal, read, a.ID); err != nil {
-				return err
-			}
-		}
-		for channel, failed := range a.Deliveries {
-			if strings.TrimSpace(channel) == "" {
-				return fmt.Errorf("store: archived alert has no channel: %w", domain.ErrInvalid)
-			}
-			if _, err := rt.tx.ExecContext(ctx, `INSERT INTO alert_delivery(alert_id,channel,failed) SELECT id,?,? FROM actionable_alert WHERE external_id=?`, channel, failed, a.ID); err != nil {
-				return err
-			}
-		}
-		rt.summary.AddApplied(backup.SectionActivityHistory, 1)
+// BindAlertValidator shares the host's immutable type registry with all
+// handles of this single-realm store.
+func (r *realmStore) BindAlertValidator(validate func(alerts.Event) error) error {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	if validate == nil || r.store.validateAlert != nil {
+		return errors.New("store: alert validator is nil or already bound")
 	}
+	r.store.validateAlert = validate
 	return nil
 }
 
-func (rt *restoreTx) pruneAlerts(ctx context.Context, entries []backup.ActionableAlert) error {
-	keep := make(map[string]bool, len(entries))
-	for _, a := range entries {
-		keep[a.ID] = true
+func (r *realmStore) validateArchivedAlerts(entries []backup.ActionableAlert) error {
+	if len(entries) == 0 {
+		return nil
 	}
-	rows, err := rt.tx.QueryContext(ctx, `SELECT external_id FROM actionable_alert`)
-	if err != nil {
-		return err
+	r.store.mu.Lock()
+	validate := r.store.validateAlert
+	r.store.mu.Unlock()
+	if validate == nil {
+		return errors.New("store: cannot restore alerts without an alert validator")
 	}
-	var remove []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return errors.Join(err, rows.Close())
-		}
-		if !keep[id] {
-			remove = append(remove, id)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return errors.Join(err, rows.Close())
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	for _, id := range remove {
-		if _, err := rt.tx.ExecContext(ctx, `DELETE FROM actionable_alert WHERE external_id=?`, id); err != nil {
-			return err
+	for _, entry := range entries {
+		if err := validate(alerts.Event{
+			ID: entry.ID, Type: entry.Type, At: entry.At, Source: entry.Source, Payload: entry.Payload,
+		}); err != nil {
+			return fmt.Errorf("store: restore alert %q: %w", entry.ID, errors.Join(domain.ErrInvalid, err))
 		}
 	}
 	return nil
@@ -161,12 +128,37 @@ func (rt *restoreTx) pruneAlerts(ctx context.Context, entries []backup.Actionabl
 func (r *realmStore) CreateAlert(ctx context.Context, e alerts.Event) error {
 	db, err := r.db()
 	if err != nil {
-		return err
+		return alertNotCreated{err}
 	}
-	result, err := db.ExecContext(ctx, `INSERT INTO actionable_alert(external_id,type,at,source,payload)
-	 SELECT ?,?,?,?,? WHERE NOT EXISTS(`+resolvedAlertAudit+`)`, e.ID, e.Type, timeStr(e.At), e.Source, string(e.Payload), e.ID)
+	if e.Type != "agent_message" {
+		return insertAlert(ctx, db, e)
+	}
+	tx, err := beginTx(ctx, db, nil)
 	if err != nil {
-		if isSQLiteUnique(err) {
+		return alertNotCreated{err}
+	}
+	if err := insertAlert(ctx, tx, e); err != nil {
+		// A trigger can RAISE(FAIL) after inserting. A successful rollback
+		// proves absence even then, without racing a concurrent acknowledgement.
+		if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			return errors.Join(err, rollbackErr)
+		}
+		return alertNotCreated{err}
+	}
+	return tx.Commit()
+}
+
+func insertAlert(ctx context.Context, db sqlExecer, e alerts.Event) error {
+	// The count and insert share a single SQLite write statement.
+	query := `INSERT INTO actionable_alert(external_id,type,at,source,payload)
+	 SELECT ?,?,?,?,? WHERE NOT EXISTS(` + resolvedAlertAudit + `)`
+	if e.Type == "agent_message" {
+		query += ` AND (SELECT COUNT(*) FROM actionable_alert WHERE type='agent_message') < 20`
+	}
+	result, err := db.ExecContext(ctx, query, e.ID, e.Type, relational.TimeString(e.At), e.Source, string(e.Payload), e.ID)
+	if err != nil {
+		var sqliteErr *sqlitedriver.Error
+		if errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
 			return fmt.Errorf("store: duplicate alert: %w", domain.ErrAlreadyExists)
 		}
 		return fmt.Errorf("store: create alert: %w", err)
@@ -177,6 +169,9 @@ func (r *realmStore) CreateAlert(ctx context.Context, e alerts.Event) error {
 		return err
 	}
 	if n == 0 {
+		if e.Type == "agent_message" {
+			return fmt.Errorf("agent alert not created: sending requires fewer than 20 open agent messages: %w", domain.ErrConflict)
+		}
 		return fmt.Errorf("store: alert already resolved: %w", domain.ErrConflict)
 	}
 	return nil
@@ -212,7 +207,7 @@ func scanAlert(row interface{ Scan(...any) error }) (alerts.Alert, error) {
 		return a, err
 	}
 	var err error
-	a.At, err = parseStoredTime("actionable_alert.at", at)
+	a.At, err = relational.ParseStoredTime("actionable_alert.at", at)
 	if err != nil {
 		return a, err
 	}

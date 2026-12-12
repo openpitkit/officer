@@ -35,7 +35,7 @@ import type { AlertList } from "./api";
 import unreadIcon from "./favicon-unread.svg?no-inline";
 import { NotificationPermissionNotice } from "./NotificationPermissionNotice";
 import type { ActionableAlert } from "./registry";
-import { Detail, summary } from "./TradingAccessAlert";
+import { mixedTradingAccess } from "./TradingAccessAlert";
 
 class BrowserNotification extends EventTarget {
   static permission: NotificationPermission;
@@ -84,7 +84,7 @@ async function openTab() {
   vi.resetModules();
   const tab = await import("./browserNotifications");
   const { registerAlertRenderer } = await import("./registry");
-  registerAlertRenderer(initial.type, { summary, Detail });
+  registerAlertRenderer(initial.type, mixedTradingAccess);
   return tab.useBrowserNotifications;
 }
 
@@ -241,6 +241,26 @@ it("shows that unsupported browsers cannot send notifications", () => {
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
 
+it.each([
+  ["default", "Browser notifications are off"],
+  ["denied", "Browser notifications are blocked"],
+  ["granted", "Browser notifications are on"],
+  ["unsupported", "Browser notifications are not available in this browser"],
+])("ends the notice with the alerts guide when %s", (permission, title) => {
+  if (permission === "unsupported") {
+    vi.stubGlobal("Notification", undefined);
+  } else {
+    BrowserNotification.permission = permission as NotificationPermission;
+  }
+  render(<Panel load={ready()} />);
+  const notice = screen.getByText(title).parentElement?.parentElement;
+  expect(notice).toContainElement(
+    screen.getByRole("link", {
+      name: "Video guide on YouTube: alerts and browser notifications",
+    }),
+  );
+});
+
 it("shows when permission is granted", () => {
   render(<Panel load={ready()} />);
   expect(screen.getByText("Browser notifications are on")).toBeInTheDocument();
@@ -315,12 +335,17 @@ const notifiedAlert: ActionableAlert = {
 };
 
 async function mountLauncher() {
-  const [{ AlertsLauncher }, { SidebarProvider }, { ApiClientProvider }] =
-    await Promise.all([
-      import("./AlertsLauncher"),
-      import("@/components/SidebarContext"),
-      import("@/framework/api/ApiClientProvider"),
-    ]);
+  const [
+    { AlertsLauncher },
+    { SidebarProvider },
+    { ApiClientProvider },
+    { AuthProvider, allowAllAuth },
+  ] = await Promise.all([
+    import("./AlertsLauncher"),
+    import("@/components/SidebarContext"),
+    import("@/framework/api/ApiClientProvider"),
+    import("@/framework"),
+  ]);
   const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
   vi.useFakeTimers();
 
@@ -362,9 +387,11 @@ async function mountLauncher() {
           translate: (key, params) => i18n.t(key, params),
         }}
       >
-        <SidebarProvider>
-          <AlertsLauncher />
-        </SidebarProvider>
+        <AuthProvider value={allowAllAuth}>
+          <SidebarProvider>
+            <AlertsLauncher />
+          </SidebarProvider>
+        </AuthProvider>
       </ApiClientProvider>,
     );
   });

@@ -21,12 +21,15 @@ import type { PreMigrationBackup } from "@/api/types";
 import { usePolling, type PollingResult } from "@/api/usePolling";
 import { useOfficerApi } from "@/framework";
 
-/** Poll GET /database/pre-migration-backups. */
-export function usePreMigrationBackups(): PollingResult<PreMigrationBackup[]> {
+/** Poll GET /database/pre-migration-backups; not requested while `enabled` is
+ *  false. */
+export function usePreMigrationBackups(
+  enabled = true,
+): PollingResult<PreMigrationBackup[]> {
   const api = useOfficerApi();
   const fetcher = useCallback(
     (signal: AbortSignal) => api.listPreMigrationBackups(signal),
     [api],
   );
-  return usePolling(fetcher);
+  return usePolling(fetcher, undefined, undefined, enabled);
 }

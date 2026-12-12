@@ -23,6 +23,7 @@ import (
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 )
 
@@ -32,7 +33,8 @@ import (
 // error, and is persisted to the adjustment history and audit log like an
 // accepted one. missing is the caller's required choice for an account that does
 // not exist yet: register it with no group and no currency, or fail with
-// domain.ErrAccountMissing.
+// domain.ErrAccountMissing. missingAsset covers only the adjusted asset.
+// The short proceeds currency must already exist.
 //
 // externalID is the caller-supplied external id for the adjustment record. When
 // non-zero it is used verbatim and must be canonical; a duplicate is rejected by
@@ -43,6 +45,7 @@ func (s *Service) ApplyAdjustment(
 	externalID domain.ExternalID,
 	req domain.AdjustmentRequest,
 	missing domain.MissingAccountPolicy,
+	missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountAdjustmentRecord, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
@@ -70,7 +73,7 @@ func (s *Service) ApplyAdjustment(
 		req.RealizedPnl = normalized
 	}
 	return s.node.ApplyAdjustment(
-		ctx, scopedAccount, externalID, req, scopedMissing, caller,
+		ctx, node.NewMutationKey(), scopedAccount, externalID, req, scopedMissing, caller, missingAsset,
 	)
 }
 
@@ -84,6 +87,7 @@ func (s *Service) SetBalanceRealizedPnl(
 	asset string,
 	realizedPnl string,
 	missing domain.MissingAccountPolicy,
+	missingAsset domain.MissingAssetPolicy,
 ) (domain.Balance, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
@@ -111,12 +115,12 @@ func (s *Service) SetBalanceRealizedPnl(
 		return domain.Balance{}, err
 	}
 	return s.node.SetBalanceRealizedPnl(
-		ctx,
+		ctx, node.NewMutationKey(),
 		scopedAccount,
 		asset,
 		normalized,
 		scopedMissing,
-		caller,
+		caller, missingAsset,
 	)
 }
 
@@ -141,13 +145,17 @@ func (s *Service) ListBalances(
 }
 
 // ListBalanceRows returns balance rows matching filter, narrowed by the account
-// scope's list restriction; the account filter is a text pattern, so the scope
-// is asked with no requested account. The restriction replaces any
-// filter.Restriction the caller supplies.
+// scope's list restriction. The scope receives the explicitly requested
+// account, if any, and replaces any restriction the caller supplied.
 func (s *Service) ListBalanceRows(
 	ctx context.Context, filter store.BalanceListFilter,
 ) (store.BalanceListPage, error) {
-	return s.listBalanceRows(ctx, filter, "")
+	filter.IncludeUnrealizedPnl = true
+	var requested domain.AccountID
+	if filter.ScopeExactAccount {
+		requested = domain.AccountID(filter.Account.ExactLiteral())
+	}
+	return s.listBalanceRows(ctx, filter, requested)
 }
 
 // listBalanceRows reads balance rows narrowed by the account scope's list

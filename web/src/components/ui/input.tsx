@@ -19,27 +19,80 @@ import { forwardRef, type InputHTMLAttributes } from "react";
 
 import { cn } from "@/lib/utils";
 
+import { SecretMask } from "./secret-mask";
+import { useTextDraft } from "./useTextDraft";
+
+export type TextInputProps = Omit<
+  InputHTMLAttributes<HTMLInputElement>,
+  "onChange" | "value"
+> & {
+  trim: boolean;
+  value: string;
+  onValueChange: (value: string) => void;
+  onChange?: never;
+};
+
+type RawInputProps = InputHTMLAttributes<HTMLInputElement> & {
+  trim: false;
+  onValueChange?: never;
+};
+
 const Input = forwardRef<
   HTMLInputElement,
-  InputHTMLAttributes<HTMLInputElement>
->(({ className, type = "text", ...props }, ref) => (
-  <input
-    ref={ref}
-    type={type}
-    className={cn(
-      type === "checkbox"
-        ? "accent-[var(--accent)]"
-        : [
-            "flex h-[var(--dens-field-h)] w-full rounded-card border border-border bg-surface-2 px-[var(--dens-field-px)] py-1 text-[length:var(--dens-field-fz)] text-text",
-            "placeholder:text-muted focus-visible:border-border-hover focus-visible:outline-hidden",
-            "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
-          ],
-      "disabled:cursor-not-allowed disabled:opacity-50",
+  (TextInputProps | RawInputProps) & { masked?: boolean }
+>(
+  (
+    {
       className,
-    )}
-    {...props}
-  />
-));
+      masked,
+      type = "text",
+      trim,
+      value,
+      onValueChange,
+      onChange,
+      onBlur,
+      ...props
+    },
+    ref,
+  ) => {
+    const draft = useTextDraft(
+      typeof value === "string" ? value : "",
+      trim,
+      onValueChange,
+    );
+    const field = (
+      <input
+        ref={ref}
+        type={type}
+        value={onValueChange ? draft.value : value}
+        onChange={
+          onValueChange ? (event) => draft.change(event.target.value) : onChange
+        }
+        onBlur={(event) => {
+          draft.finish();
+          onBlur?.(event);
+        }}
+        className={cn(
+          type === "checkbox"
+            ? "accent-[var(--accent)]"
+            : [
+                "flex h-[var(--dens-field-h)] w-full rounded-card border border-border bg-surface-2 px-[var(--dens-field-px)] py-1 text-[length:var(--dens-field-fz)] text-text",
+                "placeholder:text-muted focus-visible:border-border-hover focus-visible:outline-hidden",
+                "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
+              ],
+          "disabled:cursor-not-allowed disabled:opacity-50",
+          className,
+        )}
+        {...props}
+      />
+    );
+    return masked === undefined ? (
+      field
+    ) : (
+      <SecretMask masked={masked && draft.value !== ""}>{field}</SecretMask>
+    );
+  },
+);
 Input.displayName = "Input";
 
 export { Input };

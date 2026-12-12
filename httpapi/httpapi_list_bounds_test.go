@@ -32,6 +32,7 @@ import (
 
 	"go.openpit.dev/officer/framework/store"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
+	"go.openpit.dev/openpit/param"
 )
 
 // Source: openapi.yaml - GET list text-filter parameter descriptions.
@@ -59,6 +60,8 @@ func TestOpenAPIListTextBoundsContract(t *testing.T) {
 		{boundsTrades, "account", "exact", true},
 		{boundsTrades, "baseAsset", "exact", true},
 		{boundsTrades, "quoteAsset", "exact", true},
+		{boundsBalances, "account", "exact", true},
+		{boundsBalances, "asset", "exact", true},
 		// These lists do not bound their text filters today; bounding one
 		// must also document it on that list's parameter.
 		{boundsList{path: "/api/v1/assets"}, "code", "search", false},
@@ -332,7 +335,7 @@ func openAPIParameterField(t *testing.T, block, field string) string {
 	return ""
 }
 
-// The order, trade, account and group lists hold their filters to the core
+// The order, trade, balance, account and group lists hold their filters to the core
 // list-filter bounds through the filter's Validate: a value outside them
 // answers 422 validation before the service reads the list, and a value at
 // them reads as before.
@@ -372,6 +375,9 @@ var (
 	}}
 	boundsTrades = boundsList{"/api/v1/trades", func(svc *fakeService) bool {
 		return svc.tradeListCalls != 0
+	}}
+	boundsBalances = boundsList{"/api/v1/balances", func(svc *fakeService) bool {
+		return !reflect.DeepEqual(svc.balanceFilter, store.BalanceListFilter{})
 	}}
 	// The account and group reads record their filter, which always carries
 	// the default page limit, so a zero filter means the read never ran.
@@ -415,32 +421,57 @@ func serveWithinASecond(t *testing.T, h http.Handler, req *http.Request) *httpte
 
 func TestListBoundsRejectBeforeRead(t *testing.T) {
 	t.Parallel()
+	const excessScale = "0.00000000000000000000000000001"
+	_, scaleError := param.NewPnlFromString(excessScale)
 	for _, tc := range []struct {
 		name    string
 		list    boundsList
 		query   string
 		detail  string
 		pointer string
+		reason  error
 	}{
 		{
+			name: "balances/held", list: boundsBalances,
+			query:   "heldMode=gte&heldMin=1e29",
+			pointer: "/heldMin",
+			reason:  param.ErrInvalidFormat,
+		},
+		{
+			name: "balances/average-entry-price", list: boundsBalances,
+			query:   "averageEntryPriceMode=eq&averageEntryPriceMin=1e29&averageEntryPriceCurrency=USD",
+			pointer: "/averageEntryPriceMin",
+			reason:  param.ErrInvalidFormat,
+		},
+		{
+			name: "orders/amount-excess-scale", list: boundsOrders,
+			query:   "amountMode=gte&amountMin=" + excessScale,
+			pointer: "/amountMin",
+			reason:  scaleError,
+		},
+		{
 			name: "orders/amount", list: boundsOrders,
-			query:  "amountMode=gte&amountMin=1e2147483647",
-			detail: `amount.min: "1e2147483647" is outside the engine decimal range: invalid`,
+			query:   "amountMode=gte&amountMin=1e2147483647",
+			pointer: "/amountMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "orders/price", list: boundsOrders,
-			query:  "priceMode=lt&priceMax=1e2147483647",
-			detail: `price.max: "1e2147483647" is outside the engine decimal range: invalid`,
+			query:   "priceMode=lt&priceMax=1e2147483647",
+			pointer: "/priceMax",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "orders/amount-between", list: boundsOrders,
-			query:  "amountMode=between&amountMin=-1e2147483647&amountMax=0e2147483647",
-			detail: `amount.min: "-1e2147483647" is outside the engine decimal range: invalid`,
+			query:   "amountMode=between&amountMin=-1e2147483647&amountMax=0e2147483647",
+			pointer: "/amountMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "orders/amount-zero-exponent", list: boundsOrders,
-			query:  "amountMode=gte&amountMin=0e2147483647",
-			detail: `amount.min: "0e2147483647" has written exponent 2147483647, outside [-92, 28]: invalid`,
+			query:   "amountMode=gte&amountMin=0e2147483647",
+			pointer: "/amountMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "orders/base-asset-runes", list: boundsOrders,
@@ -454,28 +485,32 @@ func TestListBoundsRejectBeforeRead(t *testing.T) {
 		},
 		{
 			name: "trades/quantity", list: boundsTrades,
-			query:  "quantityMode=gte&quantityMin=1e2147483647",
-			detail: `quantity.min: "1e2147483647" is outside the engine decimal range: invalid`,
+			query:   "quantityMode=gte&quantityMin=1e2147483647",
+			pointer: "/quantityMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "trades/price", list: boundsTrades,
-			query:  "priceMode=eq&priceMin=1e2147483647",
-			detail: `price.equal: "1e2147483647" is outside the engine decimal range: invalid`,
+			query:   "priceMode=eq&priceMin=1e2147483647",
+			pointer: "/priceMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "trades/lock-price", list: boundsTrades,
-			query:  "lockPriceMode=gte&lockPriceMin=1e2147483647",
-			detail: `lockPrice.min: "1e2147483647" is outside the engine decimal range: invalid`,
+			query:   "lockPriceMode=gte&lockPriceMin=1e2147483647",
+			pointer: "/lockPriceMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "trades/lock-price-between", list: boundsTrades,
-			query:  "lockPriceMode=between&lockPriceMin=1&lockPriceMax=1e2147483647",
-			detail: `lockPrice.max: "1e2147483647" is outside the engine decimal range: invalid`,
+			query:   "lockPriceMode=between&lockPriceMin=1&lockPriceMax=1e2147483647",
+			pointer: "/lockPriceMax",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "trades/quantity-length", list: boundsTrades,
-			query:  "quantityMode=lte&quantityMax=" + decimal65,
-			detail: "quantity.max: 65 code points, at most 64: invalid",
+			query:   "quantityMode=lte&quantityMax=" + decimal65,
+			pointer: "/quantityMax",
 		},
 		{
 			name: "trades/account-runes", list: boundsTrades,
@@ -484,13 +519,15 @@ func TestListBoundsRejectBeforeRead(t *testing.T) {
 		},
 		{
 			name: "accounts/pnl", list: boundsAccounts,
-			query:  "pnlMode=gte&pnlMin=1e2147483647&pnlCurrency=USD",
-			detail: `pnl.min: "1e2147483647" is outside the engine decimal range: invalid`,
+			query:   "pnlMode=gte&pnlMin=1e2147483647&pnlCurrency=USD",
+			pointer: "/pnlMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "accounts/pnl-between", list: boundsAccounts,
-			query:  "pnlMode=between&pnlMin=1e-2147483648&pnlMax=1e2147483647&pnlCurrency=USD",
-			detail: `pnl.min: "1e-2147483648" is outside the engine decimal range: invalid`,
+			query:   "pnlMode=between&pnlMin=1e-2147483648&pnlMax=1e2147483647&pnlCurrency=USD",
+			pointer: "/pnlMin",
+			reason:  param.ErrInvalidFormat,
 		},
 		{
 			name: "accounts/code-fragments", list: boundsAccounts,
@@ -527,6 +564,22 @@ func TestListBoundsRejectBeforeRead(t *testing.T) {
 				t.Fatalf("status = %d, want 422: %s", rec.Code, rec.Body.String())
 			}
 			problem := validationProblem(t, rec.Body.Bytes())
+			if tc.pointer != "" && tc.detail == "" {
+				query, err := url.ParseQuery(tc.query)
+				if err != nil {
+					t.Fatal(err)
+				}
+				key := strings.TrimPrefix(tc.pointer, "/")
+				value := query.Get(key)
+				if value == decimal65 {
+					tc.detail = key + ": 65 code points, at most 64: invalid"
+				} else {
+					tc.detail = fmt.Sprintf("%s: %q is not a valid decimal: %v: invalid", key, value, tc.reason)
+				}
+				if problem.Errors[0].Constraint != "decimal" {
+					t.Errorf("constraint = %q, want decimal", problem.Errors[0].Constraint)
+				}
+			}
 			if problem.Detail != tc.detail || problem.Errors[0].Pointer != tc.pointer {
 				t.Fatalf("problem = %+v, want validation at %q with detail %q",
 					problem, tc.pointer, tc.detail)
@@ -538,11 +591,7 @@ func TestListBoundsRejectBeforeRead(t *testing.T) {
 	}
 }
 
-// TestListBoundsBetweenOrder pins REST's own between check, which orders the
-// two bounds by sign and leading digit before it compares them, to the
-// numeric order on every branch. It runs while REST parses the query, before
-// the core Validate, so every inverted pair answers REST's range error within
-// the time budget, in the engine range or not.
+// TestListBoundsBetweenOrder checks the order of validated exact decimals.
 func TestListBoundsBetweenOrder(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -557,25 +606,17 @@ func TestListBoundsBetweenOrder(t *testing.T) {
 		{min: "1", max: "-100", inverted: true},
 		{min: "-1", max: "0"},
 		{min: "0", max: "-1", inverted: true},
-		{min: "0", max: "0e5"},
-		{min: "0e5", max: "-0"},
+		{min: "0", max: "0.000"},
+		{min: "0.000", max: "-0"},
 		{min: "-10", max: "-5"},
 		{min: "-5", max: "-10", inverted: true},
 		{min: "9.5", max: "10"},
 		{min: "10", max: "9.5", inverted: true},
-		{min: "1e2", max: "100"},
+		{min: "100.00", max: "100"},
 		{min: "1.10", max: "1.1"},
 		{min: "1.2", max: "1.5"},
 		{min: "1.5", max: "1.2", inverted: true},
 		{min: "-1.2", max: "-1.5", inverted: true},
-		// Inverted pairs with a bound the core refuses: REST orders them
-		// first, without building ten to the gap between their exponents.
-		{min: "1e2147483647", max: "1e-2147483648", inverted: true},
-		{min: "1e29", max: "1", inverted: true},
-		{min: "1", max: "0e-2147483648", inverted: true},
-		// The value 1 in 65 characters: REST compares it before the core
-		// sees its length, so the pair answers REST's range error.
-		{min: decimal65, max: "0.5", inverted: true},
 	} {
 		t.Run(tc.min+"_"+tc.max, func(t *testing.T) {
 			t.Parallel()
@@ -606,6 +647,18 @@ func TestListBoundsAcceptAtBounds(t *testing.T) {
 		query string
 		check func(t *testing.T, svc *fakeService)
 	}{
+		{
+			name: "balances", list: boundsBalances,
+			query: "asset=" + mostRunes + "&heldMode=gte&heldMin=" + engineDecimalMax +
+				"&averageEntryPriceMode=eq&averageEntryPriceMin=0&averageEntryPriceCurrency=USD",
+			check: func(t *testing.T, svc *fakeService) {
+				filter := svc.balanceFilter
+				if filter.Asset.Fragments[0] != mostRunes || *filter.Held.Min != engineDecimalMax ||
+					*filter.AverageEntryPrice.Range.Equal != "0" || filter.AverageEntryPrice.Currency != "USD" {
+					t.Fatalf("balance filter = %+v", filter)
+				}
+			},
+		},
 		{
 			name: "orders", list: boundsOrders,
 			query: "baseAsset=" + mostRunes + "&amountMode=lte&amountMax=" + engineDecimalMax +
@@ -666,5 +719,31 @@ func TestListBoundsAcceptAtBounds(t *testing.T) {
 			}
 			tc.check(t, svc)
 		})
+	}
+}
+
+func TestOpenAPIListDecimalBounds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		list   boundsList
+		fields []string
+	}{
+		{boundsAccounts, []string{"pnl"}},
+		{boundsBalances, []string{"available", "held", "incoming", "averageEntryPrice", "realizedPnl"}},
+		{boundsOrders, []string{"amount", "price"}},
+		{boundsTrades, []string{"quantity", "price", "lockPrice"}},
+	} {
+		for _, field := range tc.fields {
+			for _, suffix := range []string{"Min", "Max"} {
+				name := field + suffix
+				block := openAPIListParameter(t, strings.TrimPrefix(tc.list.path, "/api/v1"), name)
+				description := openAPIParameterField(t, block, "description")
+				for _, term := range []string{"plain notation", "no exponent", "64 characters", "28 fractional digits", "trailing zeros", "79228162514264337593543950335"} {
+					if !strings.Contains(description, term) {
+						t.Errorf("%s %s omits %q", tc.list.path, name, term)
+					}
+				}
+			}
+		}
 	}
 }

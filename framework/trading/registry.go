@@ -28,8 +28,10 @@ import (
 )
 
 // Provider describes a connector factory and its destination capabilities.
+// Setting names must differ by more than case.
 type Provider struct {
 	ExecutionPolicy bool
+	VolumeOrders    bool
 	Type            string
 	Title           string
 	VenueAccounts   bool
@@ -71,13 +73,16 @@ type Registry struct{ providers map[string]Provider }
 // NewRegistry creates an empty provider registry.
 func NewRegistry() *Registry { return &Registry{providers: make(map[string]Provider)} }
 
-// Register adds or replaces a provider. Its type and builder are required.
+// Register adds a provider with a unique type and a required builder.
 func (r *Registry) Register(p Provider) error {
 	if r == nil || p.Type == "" || p.Build == nil {
 		return fmt.Errorf("trading: provider type and builder required")
 	}
 	if r.providers == nil {
 		r.providers = make(map[string]Provider)
+	}
+	if _, exists := r.providers[p.Type]; exists {
+		return fmt.Errorf("trading: provider %q is already registered", p.Type)
 	}
 	r.providers[p.Type] = p
 	return nil

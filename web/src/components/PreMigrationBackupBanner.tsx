@@ -23,7 +23,7 @@ import { usePreMigrationBackups } from "@/api/usePreMigrationBackups";
 import { Notice } from "@/components/Notice";
 import { CompactStaleState, ErrorBanner } from "@/components/PageStates";
 import { Button } from "@/components/ui/button";
-import { useOfficerApi } from "@/framework";
+import { useCan, useOfficerApi } from "@/framework";
 import { formatDateTime, formatNumber } from "@/i18n/format";
 import { downloadBlob } from "@/lib/download";
 
@@ -33,7 +33,11 @@ const BYTES_PER_MEGABYTE = 1_000_000;
  *  download and deletion on every page; Officer never deletes them itself. */
 export function PreMigrationBackupBanner() {
   const { t } = useTranslation();
-  const { load, reload } = usePreMigrationBackups();
+  const can = useCan();
+  const canList = can("database.pre-migration-backups.get");
+  const canDownload = can("database.pre-migration-backups.download.post");
+  const canDelete = can("database.pre-migration-backups.delete");
+  const { load, reload } = usePreMigrationBackups(canList);
   const { downloadPreMigrationBackup, deletePreMigrationBackup } =
     useOfficerApi();
   const [busy, setBusy] = useState(false);
@@ -104,30 +108,34 @@ export function PreMigrationBackupBanner() {
               })}
             </span>
             <span className="flex gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  void download(copy.name);
-                }}
-              >
-                <Download />
-                {t("actions.download")}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  void remove(copy.name);
-                }}
-              >
-                <Trash2 />
-                {t("actions.delete")}
-              </Button>
+              {canDownload && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    void download(copy.name);
+                  }}
+                >
+                  <Download />
+                  {t("actions.download")}
+                </Button>
+              )}
+              {canDelete && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    void remove(copy.name);
+                  }}
+                >
+                  <Trash2 />
+                  {t("actions.delete")}
+                </Button>
+              )}
             </span>
           </li>
         ))}

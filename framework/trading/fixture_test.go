@@ -141,6 +141,9 @@ func (c *fakeConnector) Subscribe(ctx context.Context) (<-chan trading.Event, er
 	if nilEvents {
 		return nil, nil
 	}
+	if hook == nil && c.status != nil {
+		c.status(true, "")
+	}
 	go func() { <-ctx.Done(); c.closeEvents() }()
 	return c.events, nil
 }
@@ -264,7 +267,7 @@ func newFixture(t *testing.T, classes ...bool) *fixture {
 	t.Cleanup(func() { must(t, n.Close()) })
 	realm, err := st.ForRealm(testCtx, domain.DefaultRealm)
 	must(t, err)
-	signer, err := signing.New(realm)
+	signer, err := signing.New(testCtx, realm)
 	must(t, err)
 	svc, err := backend.New(n, nil, signer, engine.LockSettlementPrice)
 	must(t, err)
@@ -273,7 +276,7 @@ func newFixture(t *testing.T, classes ...bool) *fixture {
 	must(t, st.BindExecutionPolicyProviders(f.registry.SupportsExecutionPolicy))
 	f.fund("desk", "1000")
 	// Register the base asset through the node, keeping its engine registry live.
-	_, err = n.CreateAsset(testCtx, domain.Asset{Code: "AAPL"}, testCaller)
+	_, err = n.CreateAsset(testCtx, node.NewMutationKey(), domain.Asset{Code: "AAPL"}, testCaller)
 	must(t, err)
 	class := false
 	if len(classes) != 0 {
@@ -294,7 +297,7 @@ func newFixture(t *testing.T, classes ...bool) *fixture {
 
 func TestFixturesKeepIndependentStores(t *testing.T) {
 	first := newFixture(t)
-	_, err := first.n.CreateAsset(testCtx, domain.Asset{Code: "ISOLATED"}, testCaller)
+	_, err := first.n.CreateAsset(testCtx, node.NewMutationKey(), domain.Asset{Code: "ISOLATED"}, testCaller)
 	must(t, err)
 	second := newFixture(t)
 	if _, exists, err := second.st.GetAsset(testCtx, "ISOLATED"); err != nil || exists {
@@ -310,21 +313,21 @@ func must(t *testing.T, err error) {
 }
 func (f *fixture) fund(account domain.AccountID, amount string) {
 	f.t.Helper()
-	_, err := f.n.CreateAccount(testCtx, domain.Account{Code: account, Currency: "USD"}, testCaller)
+	_, err := f.n.CreateAccount(testCtx, node.NewMutationKey(), domain.Account{Code: account, Currency: "USD"}, testCaller, domain.MissingAssetCreate)
 	must(f.t, err)
 	xid, err := domain.NewExternalID()
 	must(f.t, err)
-	_, err = f.n.ApplyAdjustment(testCtx, account, xid, domain.AdjustmentRequest{
+	_, err = f.n.ApplyAdjustment(testCtx, node.NewMutationKey(), account, xid, domain.AdjustmentRequest{
 		Type:  domain.AdjustmentTypeDeposit,
 		Asset: "USD", AverageEntryPrice: "1", RealizedPnl: "0",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: amount},
-	}, domain.MissingAccountCreate, testCaller)
+	}, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	must(f.t, err)
 }
 func (f *fixture) addConnection(provider, label string, access bool) domain.TradingConnection {
 	f.t.Helper()
 	c, err := f.st.CreateTradingConnection(testCtx, domain.TradingConnection{
-		Provider: provider, Label: label, Mode: domain.TradingModePaper, VenueIdentity: label,
+		Provider: provider, Label: label + "\u3000desk", Mode: domain.TradingModePaper, VenueIdentity: label,
 		Credentials: "{\"key\":\"do-not-log-key\",\"secret\":\"do-not-log-secret\"}", Enabled: true,
 	})
 	must(f.t, err)
@@ -344,7 +347,7 @@ func (f *fixture) sink(ctx context.Context, in domain.ExecutionReportInput) erro
 	return err
 }
 func (f *fixture) adjustmentSink(ctx context.Context, account domain.AccountID, id domain.ExternalID, req domain.AdjustmentRequest) error {
-	record, err := f.svc.ApplyAdjustment(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, id, req, domain.MissingAccountReject)
+	record, err := f.svc.ApplyAdjustment(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, id, req, domain.MissingAccountReject, domain.MissingAssetCreate)
 	if err == nil && record.Rejected != nil {
 		return fmt.Errorf("%s: %w", record.Rejected.Reason, trading.ErrAdjustmentRejected)
 	}
@@ -352,7 +355,11 @@ func (f *fixture) adjustmentSink(ctx context.Context, account domain.AccountID, 
 }
 
 func (f *fixture) feeSkipSink(ctx context.Context, connection domain.ExternalID, feeID, reason string) error {
-	return f.n.RecordVenueFeeSkipped(ctx, connection, feeID, reason, auth.SystemCaller())
+	return f.n.RecordVenueFeeSkipped(ctx, node.NewMutationKey(), connection, feeID, reason, auth.SystemCaller())
+}
+
+func (f *fixture) blockSink(ctx context.Context, account domain.AccountID, reason string) error {
+	return f.svc.BlockAccount(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, reason, domain.MissingAccountReject)
 }
 
 func (f *fixture) start() {
@@ -363,7 +370,7 @@ func (f *fixture) start() {
 
 func (f *fixture) newRuntime() {
 	f.t.Helper()
-	r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+	r, err := trading.NewRuntime(f.registry, f.st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 		slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	must(f.t, err)
 	f.runtime = r
@@ -402,6 +409,15 @@ func (f *fixture) detail(order domain.Order) domain.OrderDetail {
 	detail, err := f.st.GetOrder(testCtx, order.ExternalID)
 	must(f.t, err)
 	return detail
+}
+func (f *fixture) account() domain.Account {
+	f.t.Helper()
+	account, found, err := f.st.GetAccount(testCtx, "desk")
+	must(f.t, err)
+	if !found {
+		f.t.Fatal("account desk is missing")
+	}
+	return account
 }
 func (f *fixture) flush() {
 	f.t.Helper()

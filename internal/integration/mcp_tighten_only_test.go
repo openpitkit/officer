@@ -18,7 +18,10 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -41,6 +44,9 @@ type tightenOnlyEntry struct {
 	// where (file and function), or, for an execution the agent reports, the
 	// owner's decision that leaves its defence to signed trusted ingress.
 	reason string
+	// alwaysRefused says that the core refuses an agent whatever the arguments:
+	// the panel shows such a command as operator only.
+	alwaysRefused bool
 	// proof drives a call the core refuses for an agent through the real MCP
 	// server into a real local service and requires loosening_refused with the
 	// risk state, read back through the service, unchanged. Every command the
@@ -57,11 +63,17 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 	},
 	"add_limit": {
 		reason: "The core refuses a duplicate key, a new barrier looser than the one it " +
-			"overrides, and the first order-size barrier while a rate-limit barrier " +
-			"is configured, as its engine rebuild resets every rate window " +
-			"(framework/node/local_limits.go: checkLimitWrite, guardTightenOnlyOrderSize, " +
-			"guardTightenOnlySpotFundsPnlBounds).",
-		proof: TestUpdateLimitUnrealizedAndTotalPnlBoundsOnControlPlane,
+			"overrides, a new position barrier with maxShort, as it replaces the check " +
+			"of the asset's holdings, and the first order-size barrier while a rate-limit " +
+			"barrier is configured, as its engine rebuild resets every rate window " +
+			"(framework/node/local_limits.go: checkLimitWrite, PutPositionLimit, " +
+			"guardTightenOnlyOrderSize, guardTightenOnlySpotFundsPnlBounds; " +
+			"framework/domain/limits.go: LimitPosition.NoLooserThan).",
+		proof: func(t *testing.T) {
+			t.Parallel()
+			t.Run("P&L bounds", TestUpdateLimitUnrealizedAndTotalPnlBoundsOnControlPlane)
+			t.Run("short ceiling", TestAddLimitRefusesShortCeiling)
+		},
 	},
 	"update_limit": {
 		reason: "The core requires an existing key and refuses a barrier looser than " +
@@ -75,6 +87,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			t.Parallel()
 			t.Run("rate limit", TestUpdateLimitRateOnControlPlane)
 			t.Run("position limit", TestUpdateLimitPositionRefusesLooseningOnControlPlane)
+			t.Run("short ceiling", TestUpdateLimitShortCeiling)
 			t.Run("spot funds limit mode", TestUpdateLimitSpotFundsLimitModeRefusesLooseningOnControlPlane)
 		},
 	},
@@ -84,7 +97,8 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			"P&L history (framework/node/local_autocreate.go: " +
 			"guardTightenOnlyAccountCreation, from framework/node/local_accounts.go: " +
 			"CreateAccount).",
-		proof: agentAccountCreationRefused,
+		alwaysRefused: true,
+		proof:         agentAccountCreationRefused,
 	},
 	"update_account": {
 		reason: "The core refuses an agent's code change of an account that is " +
@@ -94,6 +108,10 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			"UpdateAccount); a title change moves no risk state.",
 		proof: TestBlockedAccountCodeNeverComesBackUnblocked,
 	},
+	"set_account_status": {
+		reason: "Archiving removes an idle account from service. SetAccountArchived refuses agent reactivation before changing any state.",
+		proof:  TestAgentCannotReactivateAccount,
+	},
 	"delete_account": {
 		reason: "The core refuses an agent's delete, with or without force, of an " +
 			"account guardTightenOnlyAccountRelease protects, and of any account " +
@@ -102,17 +120,23 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			"DeleteAccount; framework/node/local.go: guardTightenOnlyRebuild).",
 		proof: TestDeleteAccountToolRefusesBlockedAccount,
 	},
+	"arm_killswitch": {
+		reason: "BlockAccount refuses an unknown account and can only set the block. The agent has no unblock operation.",
+		proof:  TestArmKillswitchOnControlPlane,
+	},
 	"set_account_currency": {
 		reason: "The core changes an account's effective realized P&L currency " +
 			"only while the account is economically empty and no Spot Funds P&L " +
 			"bound applies to it, and refuses it otherwise with " +
-			"currency_change_blocked for every caller " +
-			"(framework/node/local_currency.go: SetAccountCurrency), so no balance, " +
-			"bound or block the account is subject to moves.",
+			"currency_change_blocked for every caller. The change resets the " +
+			"account's realized P&L, so the core refuses an agent the change of an " +
+			"account with a non-zero or stopped one " +
+			"(framework/node/local_currency.go: editCurrency, admitCurrencyEdit).",
+		proof: TestSetAccountCurrencyRefusesPnlResetOnControlPlane,
 	},
 	"apply_adjustment": {
 		reason: "An agent may only lower the balance, held or incoming of the " +
-			"account's own currency: the core refuses another asset, a raise, an " +
+			"account's own currency: the core refuses short proceeds, another asset, a raise, an " +
 			"average entry price or a realized P&L other than the stored one, an " +
 			"account or asset the adjustment would create, and an id in the trading " +
 			"runtime's namespace (framework/node/local_adjustments.go: " +
@@ -121,6 +145,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			"AdjustmentIDOutsideTradingRuntime).",
 		proof: func(t *testing.T) {
 			t.Parallel()
+			t.Run("short proceeds", TestApplyAdjustmentRefusesShortProceeds)
 			t.Run("raising delta", TestApplyAdjustmentOnlyLowersOnControlPlane)
 			t.Run("position, average entry price and realized P&L",
 				TestApplyAdjustmentRefusesPositionAndBooksOnControlPlane)
@@ -130,7 +155,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 	"create_asset": {
 		reason: "A new asset starts with no barrier, balance or block of its own, " +
 			"and an order an agent submits creates the assets it names anyway " +
-			"(framework/node/local_orders.go: ensureAutoCreatedAssets). A code that " +
+			"(framework/node/local_orders.go: submitOrder, submitImmediate). A code that " +
 			"delete_asset or update_asset freed carried no barrier, as the core " +
 			"refuses an agent's release of an asset a barrier references " +
 			"(framework/node/local_assets.go: guardTightenOnlyAssetRelease), and no " +
@@ -246,6 +271,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			"venue is called, as a new connection widens what can be sent " +
 			"(framework/backend/backend_trading.go: " +
 			"Service.CreateTradingConnection).",
+		alwaysRefused: true,
 		proof: agentTradingChangeRefused("create_trading_connection",
 			func(string) map[string]any {
 				return map[string]any{
@@ -290,10 +316,11 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 		reason: "The core refuses every mapping upsert by an agent, as a mapping " +
 			"decides what can be sent and which asset a venue fee is booked in " +
 			"(framework/node/local_trading.go: UpsertTradingInstrument).",
+		alwaysRefused: true,
 		proof: agentTradingChangeRefused("set_trading_instrument",
 			func(connection string) map[string]any {
 				return map[string]any{
-					"connection": connection, "externalSymbol": "MSFT",
+					"missingAsset": "create", "connection": connection, "externalSymbol": "MSFT",
 					"baseAsset": "MSFT", "quoteAsset": "USD", "enabled": true,
 				}
 			}, nil),
@@ -302,6 +329,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 		reason: "The core refuses every mapping delete by an agent, as a removed " +
 			"mapping can leave a venue fee's asset unresolved and the fee skipped " +
 			"(framework/node/local_trading.go: DeleteTradingInstrument).",
+		alwaysRefused: true,
 		proof: agentTradingChangeRefused("delete_trading_instrument",
 			func(connection string) map[string]any {
 				return map[string]any{"connection": connection, "externalSymbol": "AAPL"}
@@ -311,6 +339,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 		reason: "The core refuses every grant by an agent, as a grant widens what " +
 			"its account or group may send to (framework/node/local_trading.go: " +
 			"PutTradingAccess).",
+		alwaysRefused: true,
 		proof: agentTradingChangeRefused("grant_trading_access",
 			func(connection string) map[string]any {
 				return map[string]any{"connection": connection, "account": "other"}
@@ -332,6 +361,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 			"where future venue fees are debited and lets the connection take a " +
 			"group grant or a grant to a second account " +
 			"(framework/node/local_trading.go: SetTradingConnectionFeeAccount).",
+		alwaysRefused: true,
 		proof: agentTradingChangeRefused("set_trading_fee_account",
 			func(connection string) map[string]any {
 				return map[string]any{"connection": connection, "account": "fees"}
@@ -341,6 +371,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 		reason: "The core refuses every fee-account clear by an agent, as it moves " +
 			"where future venue fees are debited (framework/node/local_trading.go: " +
 			"SetTradingConnectionFeeAccount).",
+		alwaysRefused: true,
 		proof: agentTradingChangeRefused("clear_trading_fee_account",
 			func(connection string) map[string]any {
 				return map[string]any{"connection": connection}
@@ -351,7 +382,7 @@ var tightenOnlyClassification = map[string]tightenOnlyEntry{
 func TestUpdateLimitPositionRefusesLooseningOnControlPlane(t *testing.T) {
 	t.Parallel()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}); err != nil {
+	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.CreateAsset(systemCtx(), domain.Asset{Code: "ETH"}); err != nil {
@@ -362,20 +393,20 @@ func TestUpdateLimitPositionRefusesLooseningOnControlPlane(t *testing.T) {
 		Scope: domain.ScopeAccountAsset, Account: "desk", Asset: "ETH", MaxPosition: "5.0000000000000000001",
 	}
 	position.accepts("add_limit", map[string]any{
-		"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH",
+		"policy": "position_limit", "scope": "account_asset", "account": "desk", "missingAsset": "create", "asset": "ETH",
 		"maxPosition": stored.MaxPosition, "missingAccount": "reject",
 	}, "position_limit account_asset added", stored)
 	position.refuses("update_limit", map[string]any{
-		"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH",
+		"policy": "position_limit", "scope": "account_asset", "account": "desk", "missingAsset": "create", "asset": "ETH",
 		"maxPosition": "5.0000000000000000002", "missingAccount": "reject",
 	}, "loosening_refused", stored)
 	stored.MaxPosition = "4.0000000000000000001"
 	position.accepts("update_limit", map[string]any{
-		"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH",
+		"policy": "position_limit", "scope": "account_asset", "account": "desk", "missingAsset": "create", "asset": "ETH",
 		"maxPosition": stored.MaxPosition, "missingAccount": "reject",
 	}, "position_limit account_asset set", stored)
 	position.accepts("update_limit", map[string]any{
-		"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH",
+		"policy": "position_limit", "scope": "account_asset", "account": "desk", "missingAsset": "create", "asset": "ETH",
 		"maxPosition": stored.MaxPosition, "missingAccount": "reject",
 	}, "position_limit account_asset set", stored)
 }
@@ -399,12 +430,30 @@ func operatorSetsFeeAccount(t *testing.T, service *backend.Service, connection d
 // leaves its defence to signed trusted ingress. Whenever the core refuses the
 // command for an agent in some case, its proof drives one such case through
 // the real MCP server into a real local service and requires loosening_refused
-// with the risk state unchanged. The test fails naming every mutating command
-// without an entry, every entry naming a command that is not in the catalogue
-// or does not mutate, and every entry without a reason; it runs every proof as
-// a subtest named after its command.
+// with the risk state unchanged. The commands the core always refuses are
+// exactly those the panel marks operator only, operatorOnly in
+// web/src/lib/mcpCommands.json, and each has a proof. A refusal that becomes
+// partial while the proof's own call stays refused goes unnoticed. The test
+// fails naming every mutating command without an entry, every entry naming a
+// command that is not in the catalogue or does not mutate, every entry without
+// a reason, every entry always refused without a proof, and both lists when
+// the panel's differs; it runs every proof as a subtest named after its
+// command.
 func TestEveryMutatingMCPCommandIsTightenOnlyClassified(t *testing.T) {
 	t.Parallel()
+	panelPath := filepath.Join("..", "..", "web", "src", "lib", "mcpCommands.json")
+	body, err := os.ReadFile(panelPath)
+	if err != nil {
+		t.Fatalf("read panel commands: %v", err)
+	}
+	var panel struct {
+		OperatorOnly []string `json:"operatorOnly"`
+	}
+	if err := json.Unmarshal(body, &panel); err != nil {
+		t.Fatalf("decode panel commands: %v", err)
+	}
+	slices.Sort(panel.OperatorOnly)
+
 	mutating := make(map[string]bool)
 	for _, d := range officerToolRegistry().Descriptors() {
 		mutating[d.Name] = d.Mutating
@@ -415,6 +464,7 @@ func TestEveryMutatingMCPCommandIsTightenOnlyClassified(t *testing.T) {
 				"add its entry to tightenOnlyClassification", name)
 		}
 	}
+	var alwaysRefused []string
 	for _, name := range slices.Sorted(maps.Keys(tightenOnlyClassification)) {
 		entry := tightenOnlyClassification[name]
 		if isMutating, listed := mutating[name]; !listed {
@@ -425,9 +475,19 @@ func TestEveryMutatingMCPCommandIsTightenOnlyClassified(t *testing.T) {
 		if strings.TrimSpace(entry.reason) == "" {
 			t.Errorf("tightenOnlyClassification entry %s has no reason", name)
 		}
+		if entry.alwaysRefused {
+			alwaysRefused = append(alwaysRefused, name)
+			if entry.proof == nil {
+				t.Errorf("tightenOnlyClassification entry %s is always refused but has no proof", name)
+			}
+		}
 		if entry.proof != nil {
 			t.Run(name, entry.proof)
 		}
+	}
+	if !slices.Equal(alwaysRefused, panel.OperatorOnly) {
+		t.Errorf("commands always refused to an agent = %v, but operatorOnly in %s = %v: make them the same",
+			alwaysRefused, panelPath, panel.OperatorOnly)
 	}
 }
 
@@ -519,11 +579,11 @@ func tradingControlPlaneTools(
 		}
 	}
 	for _, code := range []domain.AccountID{"desk", "other", "fees"} {
-		if _, err := service.CreateAccount(ctx, domain.Account{Code: code}); err != nil {
+		if _, err := service.CreateAccount(ctx, domain.Account{Code: code}, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("create account %s: %v", code, err)
 		}
 	}
-	connection, err := target.CreateTradingConnection(ctx, domain.TradingConnection{
+	connection, err := target.CreateTradingConnection(ctx, node.NewMutationKey(), domain.TradingConnection{
 		Provider: "venue", Label: "Paper", Mode: domain.TradingModePaper,
 		VenueIdentity: "venue-1", Enabled: true,
 		Credentials: `{"apiKey":"key-value","apiSecret":"secret-value"}`,
@@ -534,7 +594,7 @@ func tradingControlPlaneTools(
 	if err := service.UpsertTradingInstrument(ctx, domain.TradingInstrument{
 		Connection: connection.ExternalID, ExternalSymbol: "AAPL",
 		BaseAsset: "AAPL", QuoteAsset: "USD", Enabled: true,
-	}); err != nil {
+	}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("map AAPL: %v", err)
 	}
 	if err := service.PutTradingAccess(ctx, domain.TradingAccess{

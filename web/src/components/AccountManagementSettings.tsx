@@ -19,26 +19,48 @@ import { useTranslation } from "react-i18next";
 import { useAccountMode } from "@/api/accountMode";
 import { AccountModePanel } from "@/components/AccountModeChoice";
 import { AccountPnlResetSchedule } from "@/components/AccountPnlReset";
-import { useOfficerApi } from "@/framework";
+import { type RouteId, useCan, useOfficerApi } from "@/framework";
 import { accountScope } from "@/lib/accountScope";
+
+/** Whether the P&L reset schedule section is shown: the host offers the
+ *  reset and the schedule read is allowed (the same checks the section and
+ *  `AccountPnlResetSchedule` use). */
+function showsPnlResetSchedule(can: (routeId: RouteId) => boolean): boolean {
+  return (
+    accountScope().accountPnlReset && can("account-pnl-reset-schedule.get")
+  );
+}
+
+/** Whether the settings view has any section to show; the pages show their
+ *  settings tab by it. */
+// eslint-disable-next-line react-refresh/only-export-components -- Predicate beside the component whose sections it mirrors.
+export function hasAccountSettings(
+  can: (routeId: RouteId) => boolean,
+): boolean {
+  return can("account-mode.get") || showsPnlResetSchedule(can);
+}
 
 /** Account mode and the host's optional daily P&L reset settings. */
 export function AccountManagementSettings() {
   const { t } = useTranslation("service");
-  const poll = useAccountMode();
+  const can = useCan();
+  const canRead = can("account-mode.get");
+  const poll = useAccountMode(canRead);
   const { restartService } = useOfficerApi();
   return (
     <div className="flex w-full max-w-xl flex-col gap-y-6">
-      <section className="flex flex-col gap-y-4">
-        <h2 className="text-sm font-medium">{t("accountMode.title")}</h2>
-        <AccountModePanel
-          poll={poll}
-          restart={restartService}
-          disabled={false}
-          onSaved={poll.reload}
-        />
-      </section>
-      {accountScope().accountPnlReset && <AccountPnlResetSchedule />}
+      {canRead && (
+        <section className="flex flex-col gap-y-4">
+          <h2 className="text-sm font-medium">{t("accountMode.title")}</h2>
+          <AccountModePanel
+            poll={poll}
+            restart={restartService}
+            disabled={false}
+            onSaved={poll.reload}
+          />
+        </section>
+      )}
+      {showsPnlResetSchedule(can) && <AccountPnlResetSchedule />}
     </div>
   );
 }

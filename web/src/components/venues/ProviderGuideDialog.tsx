@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { DetailsLink } from "@/components/DetailsLink";
 import {
   Dialog,
   DialogContent,
@@ -29,6 +30,8 @@ export interface ProviderGuideDialogProps {
   open: boolean;
   title: string;
   description: string;
+  /** The page that explains the choice, linked under the description. */
+  detailsHref?: string;
   providers: VenueProviderOption[];
   onSelect: (provider: VenueProviderOption) => void;
   onOpenChange: (open: boolean) => void;
@@ -39,6 +42,7 @@ export function ProviderGuideDialog({
   open,
   title,
   description,
+  detailsHref,
   providers,
   onSelect,
   onOpenChange,
@@ -49,6 +53,7 @@ export function ProviderGuideDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
+          {detailsHref !== undefined && <DetailsLink href={detailsHref} />}
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
           {providers.map((provider) => (

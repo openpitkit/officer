@@ -15,10 +15,12 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useAssetConfirmation } from "@/components/useAssetConfirmation";
 import {
   settingString,
   isOptionalInt64,
   isOptionalJSONInt64,
+  isPort,
   putIfFilled,
   putNumberIfFilled,
 } from "@/components/venues/providerSettings";
@@ -56,7 +58,10 @@ import {
   StaleState,
   TableSkeleton,
 } from "@/components/PageStates";
+import { ConnectionSettingFields } from "@/components/ConnectionSettingFields";
+import { ibConnectionFields } from "@/components/connectionSettings";
 import { SecretInput } from "@/components/SecretInput";
+import { DecimalsMenu } from "@/components/TableControls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -100,12 +105,23 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { codeLabel } from "@/i18n/codeLabel";
-import { formatCompactDuration, formatDateTime } from "@/i18n/format";
-import { useOfficerApi, type MarketDataSymbolSearchInput } from "@/framework";
+import {
+  formatCompactDuration,
+  formatDateTime,
+  shownDigits,
+  type ShownDecimals,
+} from "@/i18n/format";
+import {
+  useCan,
+  useOfficerApi,
+  type MarketDataSymbolSearchInput,
+} from "@/framework";
 import {
   isDecimalString,
   isOptionalPositiveDecimalString,
 } from "@/lib/numberStep";
+import { articleLink } from "@/lib/siteLinks";
+import { useDisplayPreferences } from "@/theme/display-context";
 
 interface InstanceForm {
   provider: string;
@@ -225,6 +241,7 @@ const BINANCE_PROVIDER = "binance";
 const KRAKEN_PROVIDER = "kraken";
 const COINBASE_PROVIDER = "coinbase";
 const ALPACA_PROVIDER = "alpaca";
+const BITGET_PROVIDER = "bitget";
 const OKX_PROVIDER = "okx";
 const BYBIT_PROVIDER = "bybit";
 const OANDA_PROVIDER = "oanda";
@@ -300,6 +317,7 @@ const PROVIDER_ORDER = [
   COINBASE_PROVIDER,
   ALPACA_PROVIDER,
   OKX_PROVIDER,
+  BITGET_PROVIDER,
   BYBIT_PROVIDER,
   OANDA_PROVIDER,
   FINNHUB_PROVIDER,
@@ -314,6 +332,7 @@ const FALLBACK_PROVIDERS: MarketDataProvider[] = [
   { type: COINBASE_PROVIDER, title: "Coinbase" },
   { type: ALPACA_PROVIDER, title: "Alpaca" },
   { type: OKX_PROVIDER, title: "OKX" },
+  { type: BITGET_PROVIDER, title: "Bitget" },
   { type: BYBIT_PROVIDER, title: "Bybit" },
   { type: OANDA_PROVIDER, title: "OANDA" },
   { type: FINNHUB_PROVIDER, title: "Finnhub" },
@@ -346,6 +365,12 @@ const PROVIDER_LINKS: Record<
     siteUrl: ALPACA_SITE_URL,
     docsUrl: ALPACA_DOCS_URL,
     symbolsUrl: ALPACA_SYMBOLS_URL,
+  },
+  [BITGET_PROVIDER]: {
+    siteUrl: "https://www.bitget.com",
+    symbolsUrl: "https://api.bitget.com/api/v2/spot/public/symbols",
+    docsUrl:
+      "https://www.bitget.com/legacy-docs/classic/spot/websocket/public/Tickers-Channel",
   },
   [OKX_PROVIDER]: {
     siteUrl: OKX_SITE_URL,
@@ -425,8 +450,8 @@ function initialSettingsDraft(
   }
   if (type === OPENALGO_PROVIDER) {
     return {
-      url: settingString(settings, "url"),
-      wsUrl: settingString(settings, "wsUrl"),
+      url: settingString(settings, "url").trim(),
+      wsUrl: settingString(settings, "wsUrl").trim(),
       apiKey: "",
     };
   }
@@ -446,40 +471,37 @@ function providerSettingsReady(
   instance?: MarketDataInstance,
 ): boolean {
   if (type === IB_PROVIDER) {
-    const port = Number(draft.port);
     return (
-      draft.host?.trim() !== "" &&
-      Number.isInteger(port) &&
-      port >= 1 &&
-      port <= 65535 &&
+      draft.host !== "" &&
+      isPort(draft.port) &&
       isOptionalJSONInt64(draft.clientId)
     );
   }
   if (type === ALPACA_PROVIDER) {
     return (
-      (draft.apiKey?.trim() !== "" || hasSecret(instance, "apiKey")) &&
-      (draft.apiSecret?.trim() !== "" || hasSecret(instance, "apiSecret"))
+      (draft.apiKey !== "" || hasSecret(instance, "apiKey")) &&
+      (draft.apiSecret !== "" || hasSecret(instance, "apiSecret"))
     );
   }
   if (type === OANDA_PROVIDER) {
     return (
-      (draft.token?.trim() !== "" || hasSecret(instance, "token")) &&
-      draft.accountID?.trim() !== ""
+      (draft.token !== "" || hasSecret(instance, "token")) &&
+      draft.accountID !== ""
     );
   }
   if (type === FINNHUB_PROVIDER) {
-    return draft.token?.trim() !== "" || hasSecret(instance, "token");
+    return draft.token !== "" || hasSecret(instance, "token");
   }
   if (type === OPENALGO_PROVIDER) {
     return (
-      Boolean(draft.url?.trim()) &&
-      Boolean(draft.wsUrl?.trim()) &&
-      (Boolean(draft.apiKey?.trim()) ||
+      Boolean(draft.url) &&
+      Boolean(draft.wsUrl) &&
+      (Boolean(draft.apiKey) ||
         (hasSecret(instance, "apiKey") &&
           typeof instance?.settings?.url === "string" &&
           typeof instance.settings.wsUrl === "string" &&
-          draft.url?.trim() === instance.settings.url.trim() &&
-          draft.wsUrl?.trim() === instance.settings.wsUrl.trim()))
+          draft.url === instance.settings.url.trim() &&
+          draft.wsUrl === instance.settings.wsUrl.trim()))
     );
   }
   return true;
@@ -560,8 +582,8 @@ function providerTitle(instance: MarketDataInstance): string {
 }
 
 function instrumentPairKey(baseAsset: string, quoteAsset: string): string {
-  const base = baseAsset.trim().toUpperCase();
-  const quote = quoteAsset.trim().toUpperCase();
+  const base = baseAsset.toUpperCase();
+  const quote = quoteAsset.toUpperCase();
   return base && quote ? `${base}/${quote}` : "";
 }
 
@@ -615,6 +637,7 @@ function bestPriceLabel(
 function syntheticPriceLabel(
   quote: MarketDataInstance["instruments"][number]["quote"],
   inverseQuote: MarketDataInstance["instruments"][number]["inverseQuote"],
+  decimals: ShownDecimals,
 ): string {
   if (!quote || !inverseQuote) return "";
   const pairs = [
@@ -623,18 +646,22 @@ function syntheticPriceLabel(
     [quote.ask, inverseQuote.bid],
   ];
   for (const [received, inverse] of pairs) {
-    if (received && inverse) return `${received} -> ${inverse}`;
+    if (received && inverse) {
+      return `${shownDigits(received, decimals)} -> ${shownDigits(inverse, decimals)}`;
+    }
   }
   return "";
 }
 
 function displayedPriceLabel(
   instrument: MarketDataInstance["instruments"][number],
+  decimals: ShownDecimals,
 ): string {
-  const received = bestPriceLabel(instrument.quote);
+  const received = shownDigits(bestPriceLabel(instrument.quote), decimals);
   if (!received || !instrument.syntheticInverse) return received;
   return (
-    syntheticPriceLabel(instrument.quote, instrument.inverseQuote) || received
+    syntheticPriceLabel(instrument.quote, instrument.inverseQuote, decimals) ||
+    received
   );
 }
 
@@ -844,7 +871,7 @@ function IBContractFields({
 }) {
   const { t } = useTranslation("marketData");
   const fields = ibSecTypeFields(contract.secType);
-  const currencyMissing = !contract.currency?.trim();
+  const currencyMissing = !contract.currency;
   const currencyErrorID = `${idPrefix}-currency-error`;
   return (
     <div className="grid gap-3 md:grid-cols-2">
@@ -872,13 +899,13 @@ function IBContractFields({
       <div className="flex flex-col gap-y-2">
         <Label htmlFor={`${idPrefix}-currency`}>{t("settings.currency")}</Label>
         <Input
+          trim={true}
           id={`${idPrefix}-currency`}
           value={contract.currency ?? ""}
-          placeholder="USD"
           required
           aria-describedby={currencyMissing ? currencyErrorID : undefined}
           aria-invalid={currencyMissing}
-          onChange={(e) => onChange({ currency: e.target.value })}
+          onValueChange={(next) => onChange({ currency: next })}
           disabled={busy}
         />
         {currencyMissing && (
@@ -893,9 +920,10 @@ function IBContractFields({
             {t("settings.exchange")}
           </Label>
           <Input
+            trim={true}
             id={`${idPrefix}-exchange`}
             value={contract.exchange ?? ""}
-            onChange={(e) => onChange({ exchange: e.target.value })}
+            onValueChange={(next) => onChange({ exchange: next })}
             disabled={busy}
           />
         </div>
@@ -906,9 +934,10 @@ function IBContractFields({
             {t("settings.primaryExchange")}
           </Label>
           <Input
+            trim={true}
             id={`${idPrefix}-primary-exchange`}
             value={contract.primaryExchange ?? ""}
-            onChange={(e) => onChange({ primaryExchange: e.target.value })}
+            onValueChange={(next) => onChange({ primaryExchange: next })}
             disabled={busy}
           />
         </div>
@@ -919,11 +948,11 @@ function IBContractFields({
             {t("settings.lastTradeDate")}
           </Label>
           <Input
+            trim={true}
             id={`${idPrefix}-last-trade-date`}
             value={contract.lastTradeDateOrContractMonth ?? ""}
-            placeholder="20251219"
-            onChange={(e) =>
-              onChange({ lastTradeDateOrContractMonth: e.target.value })
+            onValueChange={(next) =>
+              onChange({ lastTradeDateOrContractMonth: next })
             }
             disabled={busy}
           />
@@ -978,10 +1007,6 @@ function IBContractIdentityFields({
   onChange: (patch: Partial<IBContract>) => void;
 }) {
   const { t } = useTranslation("marketData");
-  const updateText = (value: string): string | undefined => {
-    const trimmed = value.trim();
-    return trimmed === "" ? undefined : trimmed;
-  };
   return (
     <div className="grid gap-3 md:grid-cols-3">
       <div className="flex flex-col gap-y-2">
@@ -989,9 +1014,10 @@ function IBContractIdentityFields({
           {t("settings.contractSymbol")}
         </Label>
         <Input
+          trim={true}
           id={`${idPrefix}-symbol`}
           value={contract.symbol ?? ""}
-          onChange={(e) => onChange({ symbol: e.target.value })}
+          onValueChange={(next) => onChange({ symbol: next })}
           disabled={busy}
         />
       </div>
@@ -1001,7 +1027,9 @@ function IBContractIdentityFields({
           id={`${idPrefix}-con-id`}
           integerOnly
           value={contract.conId ?? ""}
-          onChange={(value) => onChange({ conId: updateText(value) })}
+          onChange={(value) =>
+            onChange({ conId: value === "" ? undefined : value })
+          }
           disabled={busy}
         />
       </div>
@@ -1010,9 +1038,10 @@ function IBContractIdentityFields({
           {t("settings.localSymbol")}
         </Label>
         <Input
+          trim={true}
           id={`${idPrefix}-local-symbol`}
           value={contract.localSymbol ?? ""}
-          onChange={(e) => onChange({ localSymbol: e.target.value })}
+          onValueChange={(next) => onChange({ localSymbol: next })}
           disabled={busy}
         />
       </div>
@@ -1021,9 +1050,10 @@ function IBContractIdentityFields({
           {t("settings.tradingClass")}
         </Label>
         <Input
+          trim={true}
           id={`${idPrefix}-trading-class`}
           value={contract.tradingClass ?? ""}
-          onChange={(e) => onChange({ tradingClass: e.target.value })}
+          onValueChange={(next) => onChange({ tradingClass: next })}
           disabled={busy}
         />
       </div>
@@ -1032,9 +1062,10 @@ function IBContractIdentityFields({
           {t("settings.multiplier")}
         </Label>
         <Input
+          trim={true}
           id={`${idPrefix}-multiplier`}
           value={contract.multiplier ?? ""}
-          onChange={(e) => onChange({ multiplier: e.target.value })}
+          onValueChange={(next) => onChange({ multiplier: next })}
           disabled={busy}
         />
       </div>
@@ -1103,41 +1134,13 @@ function ProviderSettingsFields({
   if (providerType === IB_PROVIDER) {
     return (
       <div className="flex flex-col gap-y-4">
-        <div className="grid gap-3 md:grid-cols-2">
-          <div className="flex flex-col gap-y-2">
-            <Label htmlFor="md-settings-host">{t("settings.host")}</Label>
-            <Input
-              id="md-settings-host"
-              value={draft.host ?? ""}
-              onChange={(e) => set("host", e.target.value)}
-              disabled={busy}
-            />
-          </div>
-          <div className="flex flex-col gap-y-2">
-            <Label htmlFor="md-settings-port">{t("settings.port")}</Label>
-            <NumberStepper
-              id="md-settings-port"
-              integerOnly
-              min="1"
-              max={65535}
-              value={draft.port ?? ""}
-              onChange={(value) => set("port", value)}
-              disabled={busy}
-            />
-          </div>
-          <div className="flex flex-col gap-y-2">
-            <Label htmlFor="md-settings-client-id">
-              {t("settings.clientId")}
-            </Label>
-            <NumberStepper
-              id="md-settings-client-id"
-              integerOnly
-              value={draft.clientId ?? ""}
-              placeholder={t("settings.autoClientId")}
-              onChange={(value) => set("clientId", value)}
-              disabled={busy}
-            />
-          </div>
+        <ConnectionSettingFields
+          id="md-settings"
+          fields={ibConnectionFields}
+          draft={draft}
+          busy={busy}
+          onChange={onChange}
+        >
           <div className="flex flex-col gap-y-2">
             <Label>{t("settings.marketDataType")}</Label>
             <Select
@@ -1164,7 +1167,7 @@ function ProviderSettingsFields({
               </SelectContent>
             </Select>
           </div>
-        </div>
+        </ConnectionSettingFields>
       </div>
     );
   }
@@ -1184,6 +1187,7 @@ function ProviderSettingsFields({
         </Button>
         <div className="grid gap-3 md:grid-cols-2">
           <SecretInput
+            trim={true}
             id="md-settings-api-key"
             label={t("venues:settings.apiKey")}
             value={draft.apiKey ?? ""}
@@ -1192,6 +1196,7 @@ function ProviderSettingsFields({
             onChange={(value) => set("apiKey", value)}
           />
           <SecretInput
+            trim={true}
             id="md-settings-api-secret"
             label={t("venues:settings.apiSecret")}
             value={draft.apiSecret ?? ""}
@@ -1245,6 +1250,7 @@ function ProviderSettingsFields({
         </Button>
         <div className="grid gap-3 md:grid-cols-2">
           <SecretInput
+            trim={true}
             id="md-settings-token"
             label={t("settings.token")}
             value={draft.token ?? ""}
@@ -1257,9 +1263,10 @@ function ProviderSettingsFields({
               {t("settings.accountID")}
             </Label>
             <Input
+              trim={true}
               id="md-settings-account-id"
               value={draft.accountID ?? ""}
-              onChange={(e) => set("accountID", e.target.value)}
+              onValueChange={(next) => set("accountID", next)}
               disabled={busy}
             />
           </div>
@@ -1297,10 +1304,10 @@ function ProviderSettingsFields({
               {t("trading:settings.openalgo.url")}
             </Label>
             <Input
+              trim={true}
               id="md-settings-openalgo-url"
               value={draft.url}
-              placeholder="http://127.0.0.1:5000"
-              onChange={(e) => set("url", e.target.value)}
+              onValueChange={(next) => set("url", next)}
               disabled={busy}
             />
           </div>
@@ -1309,14 +1316,15 @@ function ProviderSettingsFields({
               {t("trading:settings.openalgo.wsUrl")}
             </Label>
             <Input
+              trim={true}
               id="md-settings-openalgo-ws-url"
               value={draft.wsUrl}
-              placeholder="ws://127.0.0.1:8765"
-              onChange={(e) => set("wsUrl", e.target.value)}
+              onValueChange={(next) => set("wsUrl", next)}
               disabled={busy}
             />
           </div>
           <SecretInput
+            trim={true}
             id="md-settings-openalgo-api-key"
             label={t("venues:settings.apiKey")}
             value={draft.apiKey}
@@ -1343,6 +1351,7 @@ function ProviderSettingsFields({
           </a>
         </Button>
         <SecretInput
+          trim={true}
           id="md-settings-finnhub-token"
           label={t("settings.token")}
           value={draft.token ?? ""}
@@ -1411,7 +1420,7 @@ export function CreateInstanceDialog({
   const [settingsDraft, setSettingsDraft] = useState<ProviderSettingsDraft>(
     provider ? initialSettingsDraft(provider.type) : {},
   );
-  const normalizedLabel = draft.label.trim();
+  const normalizedLabel = draft.label;
   const labelTaken =
     normalizedLabel !== "" &&
     existingLabels.some(
@@ -1486,11 +1495,12 @@ export function CreateInstanceDialog({
               {t("venues:settings.label")}
             </Label>
             <Input
+              trim={true}
               id="md-create-label"
               value={draft.label}
               autoFocus
-              onChange={(e) =>
-                setDraft((prev) => ({ ...prev, label: e.target.value }))
+              onValueChange={(next) =>
+                setDraft((prev) => ({ ...prev, label: next }))
               }
               disabled={busy}
             />
@@ -1620,7 +1630,7 @@ export function InstanceSettingsDialog({
   const [settingsDraft, setSettingsDraft] = useState<ProviderSettingsDraft>(
     instance ? initialSettingsDraft(instance.provider, instance) : {},
   );
-  const normalizedLabel = draft.label.trim();
+  const normalizedLabel = draft.label;
   const labelTaken =
     normalizedLabel !== "" &&
     existingLabels.some(
@@ -1679,11 +1689,12 @@ export function InstanceSettingsDialog({
                 {t("venues:settings.label")}
               </Label>
               <Input
+                trim={true}
                 id="md-edit-label"
                 value={draft.label}
                 autoFocus
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, label: e.target.value }))
+                onValueChange={(next) =>
+                  setDraft((prev) => ({ ...prev, label: next }))
                 }
                 disabled={busy}
               />
@@ -1826,9 +1837,12 @@ export function InstanceCard({
     onSearch: runResolve,
   } = useSymbolSearch((query) => onSearchSymbols(instance, { query }));
   const [instrumentDialogOpen, setInstrumentDialogOpen] = useState(false);
+  const { decimals } = useDisplayPreferences();
 
+  const can = useCan();
   // Some providers cannot verify symbols, so their verify controls are hidden.
-  const canVerify = instance.verifiesSymbols;
+  const canVerify =
+    instance.verifiesSymbols && can("market-data.verify-symbol.post");
 
   // Only the manual (bring-your-own) provider exposes the operator-set mark; for
   // streaming providers the price comes from the source, so the input and column
@@ -1840,7 +1854,18 @@ export function InstanceCard({
   const usesInstrumentDialog = providerUsesCustomInstrumentDialog(
     instance.provider,
   );
-  const canSearch = instance.searchesSymbols;
+  const canUpsert = can("market-data.instruments.upsert.put");
+  // An IB instrument is written, then its contract is written into the
+  // instance settings: both routes are called on that path.
+  const canWriteIBContract = !isIB || can("market-data.instances.settings.put");
+  const canAddInstrument = canUpsert && canWriteIBContract;
+  const canDeleteInstrument = can("market-data.instruments.delete");
+  const canRemoveInstrument = canDeleteInstrument && canWriteIBContract;
+  // A picked match only fills the add form, so searching needs the add form.
+  const canSearch =
+    instance.searchesSymbols &&
+    canAddInstrument &&
+    can("market-data.search-symbols.post");
   const siteUrl = providerSiteUrl(instance.provider);
   const docsUrl =
     instance.references?.docsUrl || providerDocsUrl(instance.provider);
@@ -1853,8 +1878,7 @@ export function InstanceCard({
   );
   const instrumentDraftValid = isInstrumentDraftValid(draft, isManual);
   const ibContractNumericValid = isIBContractNumericValid(contractDraft);
-  const ibContractValid =
-    ibContractNumericValid && !!contractDraft.currency?.trim();
+  const ibContractValid = ibContractNumericValid && !!contractDraft.currency;
 
   const resetDraft = () => {
     setDraft(emptyInstrument);
@@ -1884,7 +1908,7 @@ export function InstanceCard({
     if (!instrumentDraftValid || !ibContractValid) {
       return;
     }
-    const symbol = contractDraft.symbol?.trim() || draft.externalSymbol.trim();
+    const symbol = contractDraft.symbol || draft.externalSymbol;
     const contract: IBContract = { ...contractDraft, symbol };
     if (await onUpsertIBInstrument(instance, draft, contract)) {
       resetDraft();
@@ -2008,40 +2032,45 @@ export function InstanceCard({
         links={{ siteUrl, docsUrl, symbolsUrl }}
         actions={
           <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => onToggleInstance(instance)}
-              disabled={busy}
-            >
-              {instance.enabled
-                ? t("venues:actions.disable")
-                : t("venues:actions.enable")}
-            </Button>
-            {providerHasSettings(instance.provider) && (
+            {can("market-data.instances.enabled.put") && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onToggleInstance(instance)}
+                disabled={busy}
+              >
+                {instance.enabled
+                  ? t("venues:actions.disable")
+                  : t("venues:actions.enable")}
+              </Button>
+            )}
+            {providerHasSettings(instance.provider) &&
+              can("market-data.instances.settings.put") && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("common:actions.editSettings")}
+                  title={t("common:actions.editSettings")}
+                  onClick={() => onEditSettings(instance)}
+                  disabled={busy}
+                >
+                  <Settings />
+                </Button>
+              )}
+            {can("market-data.instances.delete") && (
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label={t("common:actions.editSettings")}
-                title={t("common:actions.editSettings")}
-                onClick={() => onEditSettings(instance)}
+                aria-label={t("actions.deleteInstance")}
+                onClick={() => onDeleteInstance(instance)}
                 disabled={busy}
               >
-                <Settings />
+                <Trash2 />
               </Button>
             )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={t("actions.deleteInstance")}
-              onClick={() => onDeleteInstance(instance)}
-              disabled={busy}
-            >
-              <Trash2 />
-            </Button>
           </>
         }
       />
@@ -2075,7 +2104,7 @@ export function InstanceCard({
             getSearchText={resolvedSymbolSearchText}
           />
         )}
-        {usesInstrumentDialog ? (
+        {!canAddInstrument ? null : usesInstrumentDialog ? (
           <div className="flex justify-end">
             <Button
               type="button"
@@ -2130,13 +2159,13 @@ export function InstanceCard({
           />
         )}
 
-        {isIB && (
+        {isIB && canAddInstrument && (
           <Dialog
             open={instrumentDialogOpen}
             onOpenChange={(next) => {
               if (next) {
                 setInstrumentDialogOpen(true);
-              } else {
+              } else if (!busy) {
                 closeInstrumentDialog();
               }
             }}
@@ -2180,10 +2209,11 @@ export function InstanceCard({
                       {t("venues:instrument.externalSymbol")}
                     </Label>
                     <Input
+                      trim={true}
                       id={`md-add-${instance.id}-external`}
                       value={draft.externalSymbol}
-                      onChange={(e) => {
-                        const externalSymbol = e.target.value;
+                      onValueChange={(next) => {
+                        const externalSymbol = next;
                         setDraft((d) => ({ ...d, externalSymbol }));
                         setDraftVerify(null);
                       }}
@@ -2195,10 +2225,11 @@ export function InstanceCard({
                       {t("venues:instrument.baseAsset")}
                     </Label>
                     <Input
+                      trim={true}
                       id={`md-add-${instance.id}-base`}
                       value={draft.baseAsset}
-                      onChange={(e) =>
-                        setDraft((d) => ({ ...d, baseAsset: e.target.value }))
+                      onValueChange={(next) =>
+                        setDraft((d) => ({ ...d, baseAsset: next }))
                       }
                       disabled={busy}
                     />
@@ -2211,10 +2242,11 @@ export function InstanceCard({
                       <PairUsageWarning usages={draftPairUsages} />
                     </div>
                     <Input
+                      trim={true}
                       id={`md-add-${instance.id}-quote`}
                       value={draft.quoteAsset}
-                      onChange={(e) =>
-                        setDraft((d) => ({ ...d, quoteAsset: e.target.value }))
+                      onValueChange={(next) =>
+                        setDraft((d) => ({ ...d, quoteAsset: next }))
                       }
                       disabled={busy}
                     />
@@ -2305,53 +2337,58 @@ export function InstanceCard({
                     header: t("table.manualPrice"),
                     renderCell: (
                       instrument: MarketDataInstance["instruments"][number],
-                    ) => (
-                      <div className="flex min-w-40 gap-2">
-                        <NumberStepper
-                          value={manualPriceValue(
-                            instrument.externalSymbol,
-                            instrument.manualPrice,
-                          )}
-                          valueType="price"
-                          aria-label={t("instrument.manualPriceFor", {
-                            symbol: instrument.externalSymbol,
-                          })}
-                          onChange={(value) =>
-                            setManualPriceDraft(
+                    ) =>
+                      canUpsert ? (
+                        <div className="flex min-w-40 gap-2">
+                          <NumberStepper
+                            value={manualPriceValue(
                               instrument.externalSymbol,
-                              value,
-                            )
-                          }
-                          onClear={() =>
-                            setManualPriceDraft(instrument.externalSymbol, "")
-                          }
-                          disabled={busy}
-                          className="min-w-0 flex-1"
-                          inputClassName="nums h-8"
-                        />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="icon"
-                          aria-label={t("actions.sendPrice")}
-                          title={t("actions.sendPrice")}
-                          disabled={
-                            busy ||
-                            !isOptionalDecimal(
-                              manualPriceValue(
+                              instrument.manualPrice,
+                            )}
+                            valueType="price"
+                            aria-label={t("instrument.manualPriceFor", {
+                              symbol: instrument.externalSymbol,
+                            })}
+                            onChange={(value) =>
+                              setManualPriceDraft(
                                 instrument.externalSymbol,
-                                instrument.manualPrice,
-                              ),
-                            )
-                          }
-                          onClick={() => {
-                            void submitManualPrice(instrument);
-                          }}
-                        >
-                          <Send />
-                        </Button>
-                      </div>
-                    ),
+                                value,
+                              )
+                            }
+                            onClear={() =>
+                              setManualPriceDraft(instrument.externalSymbol, "")
+                            }
+                            disabled={busy}
+                            className="min-w-0 flex-1"
+                            inputClassName="nums h-8"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            aria-label={t("actions.sendPrice")}
+                            title={t("actions.sendPrice")}
+                            disabled={
+                              busy ||
+                              !isOptionalDecimal(
+                                manualPriceValue(
+                                  instrument.externalSymbol,
+                                  instrument.manualPrice,
+                                ),
+                              )
+                            }
+                            onClick={() => {
+                              void submitManualPrice(instrument);
+                            }}
+                          >
+                            <Send />
+                          </Button>
+                        </div>
+                      ) : (
+                        <span className="nums text-text">
+                          {shownDigits(instrument.manualPrice, decimals) || "-"}
+                        </span>
+                      ),
                   },
                 ]
               : []),
@@ -2360,7 +2397,7 @@ export function InstanceCard({
               header: t("table.price"),
               cellClassName: "nums text-text",
               renderCell: (instrument) =>
-                displayedPriceLabel(instrument) || "-",
+                displayedPriceLabel(instrument, decimals) || "-",
             },
             {
               id: "asOf",
@@ -2402,12 +2439,15 @@ export function InstanceCard({
               />
             </>
           )}
-          onToggle={(instrument) =>
-            onToggleInstrument(
-              instance,
-              instrument.externalSymbol,
-              !instrument.enabled,
-            )
+          onToggle={
+            can("market-data.instruments.enabled.put")
+              ? (instrument) =>
+                  onToggleInstrument(
+                    instance,
+                    instrument.externalSymbol,
+                    !instrument.enabled,
+                  )
+              : undefined
           }
           onVerify={
             canVerify
@@ -2417,10 +2457,13 @@ export function InstanceCard({
               : undefined
           }
           isVerifying={isVerifying}
-          onDelete={(instrument) =>
-            isIB
-              ? onDeleteIBInstrument(instance, instrument.externalSymbol)
-              : onDeleteInstrument(instance, instrument.externalSymbol)
+          onDelete={
+            canRemoveInstrument
+              ? (instrument) =>
+                  isIB
+                    ? onDeleteIBInstrument(instance, instrument.externalSymbol)
+                    : onDeleteInstrument(instance, instrument.externalSymbol)
+              : undefined
           }
         />
 
@@ -2428,9 +2471,11 @@ export function InstanceCard({
           items={instance.diagnostics}
           references={instance.references}
           busy={busy}
-          onRestart={onRestart}
-          onRemoveInstrument={(externalSymbol) =>
-            onDeleteInstrument(instance, externalSymbol)
+          onRestart={can("market-data.restart.post") ? onRestart : undefined}
+          onRemoveInstrument={
+            canDeleteInstrument
+              ? (externalSymbol) => onDeleteInstrument(instance, externalSymbol)
+              : undefined
           }
         />
       </CardContent>
@@ -2469,10 +2514,18 @@ export function MarketData() {
   const [expandedInstanceId, setExpandedInstanceId] = useState<string | null>(
     null,
   );
-  const { t } = useTranslation("marketData");
+  const { t, i18n } = useTranslation("marketData");
   const { t: tc } = useTranslation();
-  const { load, reload } = useMarketData();
-  const { load: credentialStorage } = useCredentialStorage();
+  const can = useCan();
+  const canList = can("market-data.list.get");
+  // The add dialog takes its provider catalogue and taken labels from the
+  // list, so adding a source needs that read too.
+  const canCreate = canList && can("market-data.instances.create.post");
+  const canRestart = can("market-data.restart.post");
+  const { load, reload } = useMarketData(canList);
+  const { load: credentialStorage } = useCredentialStorage(
+    can("credential-storage.get"),
+  );
   const {
     createMarketDataInstance,
     deleteMarketDataInstance,
@@ -2508,14 +2561,20 @@ export function MarketData() {
   const pairUsageMap =
     load.state === "ready" ? buildPairUsageMap(load.data.instances) : {};
 
+  const registration = useAssetConfirmation();
+  const saveInstrument = (id: string, draft: InstrumentDraft) =>
+    registration.instrument(draft, (policy) =>
+      upsertMarketDataInstrument(id, draft, policy),
+    );
+
   const run = async (
-    fn: () => Promise<void>,
+    fn: () => Promise<void | boolean>,
     options: { reload?: boolean } = {},
   ): Promise<boolean> => {
     setBusy(true);
     setMutationError("");
     try {
-      await fn();
+      if ((await fn()) === false) return false;
       if (options.reload !== false) {
         reload();
       }
@@ -2590,14 +2649,15 @@ export function MarketData() {
     contract: IBContract,
   ) =>
     run(async () => {
-      const externalSymbol = draft.externalSymbol.trim();
-      await upsertMarketDataInstrument(instance.id, {
+      const externalSymbol = draft.externalSymbol;
+      const saved = await saveInstrument(instance.id, {
         externalSymbol,
-        baseAsset: draft.baseAsset.trim(),
-        quoteAsset: draft.quoteAsset.trim(),
+        baseAsset: draft.baseAsset,
+        quoteAsset: draft.quoteAsset,
         manualPrice: "",
         enabled: draft.enabled,
       });
+      if (!saved) return false;
       const contracts = {
         ...readIBContractsFromInstance(instance),
         [externalSymbol]: contract,
@@ -2674,37 +2734,55 @@ export function MarketData() {
       title={t("title")}
       actions={
         <>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={restart}
-            disabled={busy}
-          >
-            <RotateCcw />
-            {tc("actions.restartFeeds")}
-          </Button>
-          <Button type="button" variant="ghost" size="sm" onClick={reload}>
-            <RefreshCw />
-            {tc("actions.refresh")}
-          </Button>
+          {canRestart && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={restart}
+              disabled={busy}
+            >
+              <RotateCcw />
+              {tc("actions.restartFeeds")}
+            </Button>
+          )}
+          {canList && (
+            <Button type="button" variant="ghost" size="sm" onClick={reload}>
+              <RefreshCw />
+              {tc("actions.refresh")}
+            </Button>
+          )}
         </>
       }
     >
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <AddProviderButton
-            label={t("providers.addSource")}
-            providerTypes={providerOptions.map((provider) => provider.type)}
-            onClick={() => setGuideOpen(true)}
-          />
+      {registration.dialog}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 grow basis-136 items-center gap-2">
+          <div className="min-w-0 flex-1">
+            {canCreate && (
+              <AddProviderButton
+                label={t("providers.addSource")}
+                providerTypes={providerOptions.map((provider) => provider.type)}
+                onClick={() => setGuideOpen(true)}
+              />
+            )}
+          </div>
+          {!guidePlaque && <VideoGuideButton video="prices" />}
         </div>
-        {!guidePlaque && <VideoGuideButton video="prices" />}
+        {load.state === "ready" && load.data.instances.length > 0 && (
+          <div className="ml-auto">
+            <DecimalsMenu />
+          </div>
+        )}
       </div>
       <ProviderGuideDialog
         open={guideOpen}
         title={t("instances.title")}
         description={t("providers.guideTitle")}
+        detailsHref={articleLink(i18n.language, {
+          slug: "prices",
+          section: "where-from",
+        })}
         providers={providerOptions.map((provider) => ({
           type: provider.type,
           title: t(`providers.${provider.type}.title`, {
@@ -2758,7 +2836,9 @@ export function MarketData() {
 
       {mutationError && <ErrorBanner message={mutationError} />}
 
-      {load.state === "loading" && <TableSkeleton rows={3} cols={5} />}
+      {canList && load.state === "loading" && (
+        <TableSkeleton rows={3} cols={5} />
+      )}
       <StaleState load={load} reload={reload} />
       {load.state === "error" && (
         <ErrorState message={load.error} onRetry={reload} />
@@ -2797,11 +2877,7 @@ export function MarketData() {
                 setDeleteInstanceTarget(target);
               }}
               onUpsertInstrument={(target, draft, options) =>
-                run(
-                  () =>
-                    upsertMarketDataInstrument(target.id, draft).then(() => {}),
-                  options,
-                )
+                run(() => saveInstrument(target.id, draft), options)
               }
               onUpsertIBInstrument={upsertIBInstrument}
               onToggleInstrument={(target, externalSymbol, enabled) =>

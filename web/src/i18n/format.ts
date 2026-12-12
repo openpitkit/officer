@@ -16,17 +16,17 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import i18n from "@/i18n";
+import { decimalParts } from "@/lib/numberStep";
 
 // Locale-aware rendering helpers bound to the active UI language. Use these
 // instead of raw `toLocale*` / `new Date()` so dates and counts follow the
 // language the operator selected, and so the formatting locale changes live
 // with the switcher.
 //
-// IMPORTANT: `formatNumber` is for counts and derived numbers only. API
-// decimals (prices, quantities, P&L) arrive as strings to preserve precision
-// and MUST NOT be re-parsed through `Number(...)` here - that would lose
-// precision. Render those strings as-is (optionally grouped on the string
-// side), never via this helper.
+// Render API decimals through `formatDecimal`: narrow no-break space digit
+// groups, a `.` decimal point, and unchanged digits in every locale. Only a
+// table passes `decimals`, the operator's choice of the digits it shows. Never
+// pass these precision-preserving strings through `Number`.
 
 /** The active UI locale code, e.g. "en". */
 function activeLocale(): string {
@@ -46,9 +46,10 @@ export function formatTime(iso: string): string {
   // Explicit component fields (not `timeStyle`): `Intl.DateTimeFormat` throws
   // if a style shorthand is combined with `timeZoneName`.
   return new Intl.DateTimeFormat(activeLocale(), {
-    hour: "numeric",
+    hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
+    hourCycle: "h23",
     timeZoneName: "short",
   }).format(new Date(iso));
 }
@@ -63,8 +64,10 @@ export function formatDateTime(iso: string): string {
     year: "numeric",
     month: "short",
     day: "numeric",
-    hour: "numeric",
+    hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
     timeZoneName: "short",
   }).format(new Date(iso));
 }
@@ -76,6 +79,62 @@ export function formatNumber(
   opts?: Intl.NumberFormatOptions,
 ): string {
   return new Intl.NumberFormat(activeLocale(), opts).format(value);
+}
+
+/** The most digits an API decimal carries after the point. */
+export const MAX_DECIMAL_PLACES = 28;
+
+/** Which digits of a decimal a table shows after the point: how many of them,
+ *  or null for all, and whether zeros at their end are left out. */
+export interface ShownDecimals {
+  places: number | null;
+  hideZeros: boolean;
+}
+
+/** Every digit as received. */
+export const ALL_DECIMALS: ShownDecimals = { places: null, hideZeros: false };
+
+const DECIMAL = /^([+-]?)([0-9]+)(?:\.([0-9]+))?$/;
+
+/** Cut or pad a decimal to the digits a table shows. Nothing is rounded, and a
+ *  sign stays with a value cut to zero. A value with nothing to cut or hide
+ *  while every digit is shown, and a text that is not a plain decimal, come
+ *  back as they are. */
+export function shownDigits(
+  value: string,
+  { places, hideZeros }: ShownDecimals,
+): string {
+  // Officer stores a typed decimal as written, `10_000.5` and `.5` included;
+  // a separator is one only behind a digit.
+  const parts = decimalParts(value.replace(/([0-9])_+/g, "$1"));
+  if (!parts) return value;
+
+  const { sign, integer, fraction } = parts;
+  const cut =
+    places === null ? fraction : fraction.slice(0, places).padEnd(places, "0");
+  const shown = hideZeros ? cut.replace(/0+$/, "") : cut;
+  if (places === null && shown === fraction) return value;
+  return `${sign}${integer || "0"}${shown && `.${shown}`}`;
+}
+
+/** Format a decimal for display: every fractional digit as received, or the
+ *  ones a table shows when `decimals` is given. */
+export function formatDecimal(
+  value: string,
+  options?: { signed?: boolean; decimals?: ShownDecimals },
+): string {
+  const match = DECIMAL.exec(
+    options?.decimals ? shownDigits(value, options.decimals) : value,
+  );
+  if (!match) return value;
+
+  const [, explicitSign, integer, fraction] = match;
+  const grouped = integer.replace(/\B(?=(?:[0-9]{3})+$)/g, "\u202f");
+  const sign =
+    explicitSign || (options?.signed && /[1-9]/.test(value) ? "+" : "");
+  return fraction === undefined
+    ? sign + grouped
+    : `${sign}${grouped}.${fraction}`;
 }
 
 /** Format a fixed duration (milliseconds) compactly, choosing the largest

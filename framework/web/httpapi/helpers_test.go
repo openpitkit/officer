@@ -255,11 +255,11 @@ func TestWriteErrSentinelCodes(t *testing.T) {
 	}{
 		{"non_release_archive", domain.ErrNonReleaseArchive, 422},
 		{"non_release_confirmation_required", domain.ErrNonReleaseConfirmation, 403},
+		{"trading_mapping_pending", domain.ErrTradingMappingPending, 409},
 		{"trading_mode_mismatch", domain.ErrTradingModeMismatch, 409},
 		{"fee_account_required", domain.ErrFeeAccountRequired, 409},
 		{"venue_order_managed", domain.ErrVenueOrderManaged, 409},
 		{"no_destination", domain.ErrNoDestination, 409},
-		{"destination_ambiguous", domain.ErrDestinationAmbiguous, 409},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			generic := domain.ErrConflict
@@ -536,15 +536,15 @@ func TestWriteErrDestinationCandidates(t *testing.T) {
 		t.Fatalf("candidates=%v", candidates)
 	}
 	first := candidates[0].(map[string]any)
-	if len(first) != 7 || first["connection"] != "connection-1" || first["label"] != "Paper" || first["provider"] != "alpaca" || first["mode"] != "paper" || first["enabled"] != true || first["venueAccount"] != "sub-1" || first["state"] != "running" {
+	if len(first) != 8 || first["volumeOrders"] != false || first["connection"] != "connection-1" || first["label"] != "Paper" || first["provider"] != "alpaca" || first["mode"] != "paper" || first["enabled"] != true || first["venueAccount"] != "sub-1" || first["state"] != "running" {
 		t.Fatalf("candidate=%v", first)
 	}
 	second := candidates[1].(map[string]any)
-	if len(second) != 8 || second["error"] != "keys unavailable" {
+	if len(second) != 9 || second["error"] != "keys unavailable" {
 		t.Fatalf("candidate=%v", second)
 	}
 	third := candidates[2].(map[string]any)
-	if len(third) != 8 || third["state"] != "degraded" || third["error"] != "stream refused" {
+	if len(third) != 9 || third["state"] != "degraded" || third["error"] != "stream refused" {
 		t.Fatalf("candidate=%v", third)
 	}
 }
@@ -561,7 +561,7 @@ func TestWriteErrUpstreamNeutralMessage(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Error.Code != "upstream" || body.Error.Message != "The provider couldn't complete the request. Check your provider access and the request, then try again." {
+	if body.Error.Code != "upstream" || body.Error.Message != "The provider couldn't complete the request." {
 		t.Fatalf("body=%s", rec.Body)
 	}
 }
@@ -974,6 +974,8 @@ func TestPathAccountIDDoesNotDecodeChiParamTwice(t *testing.T) {
 func TestWriteErrCurrencyChangeIncludesExactReasons(t *testing.T) {
 	reasons := []domain.CurrencyChangeReason{
 		{Account: "acc-1", Kind: "held", Asset: "USD", Value: "10.000000000000000001"},
+		{Account: "acc-1", Kind: "short_proceeds", Asset: "X", Currency: "EUR", Value: "2.00"},
+		{Account: "acc-1", Kind: "short_proceeds", Asset: "X", Currency: "USD", Value: "5"},
 		{Account: "acc-2", Kind: "active_order", Order: "order-1", Status: "submitted"},
 	}
 	err := domain.CurrencyChangeBlockedError{
@@ -1304,5 +1306,19 @@ func TestValidationProblemAuthority(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestIncompleteStructuredErrorsAreInternal(t *testing.T) {
+	for _, err := range []error{
+		domain.ErrAccountMissing, domain.ErrHasDependents, domain.ErrDestinationAmbiguous,
+		domain.CurrencyChangeBlockedError{Scope: "unknown", TargetID: "acc", Cause: domain.ErrConflict},
+	} {
+		rec := httptest.NewRecorder()
+		WriteErr(rec, fmt.Errorf("private: %w", err))
+		if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "private") ||
+			!strings.Contains(rec.Body.String(), "\"code\":\"internal\"") {
+			t.Fatalf("incomplete %T: %d %s", err, rec.Code, rec.Body.String())
+		}
 	}
 }

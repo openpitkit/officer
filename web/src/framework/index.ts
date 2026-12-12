@@ -34,25 +34,38 @@ export { AuthProvider } from "./auth/AuthProvider";
 export { allowAllAuth } from "./auth/defaultAuth";
 export {
   useAuth,
+  entryPermitted,
+  type AccountVisibility,
+  type EntryAccountScope,
+  type EntryPermissions,
+  useCan,
   useHasPermission,
   useUser,
   type AuthContextValue,
   type Permission,
+  type RouteId,
   type User,
 } from "./auth/auth-context";
+export {
+  openReferencePageFeatures,
+  ReferencePageContext,
+  type ReferencePageFeature,
+  type ReferencePageFeatureRule,
+  type ReferencePageFeatures,
+} from "../lib/referencePageFeatures";
 export {
   createOfficerApi,
   normalizeSigningKeysStatus,
   serviceLogsDownloadUrl,
   type CancelOrderBody,
   type CreateOrderBody,
-  type CreateOrderResult,
   type SubmittedOrder,
   type AuditFilter,
   type ExecutionReportBody,
   type GlobalAdjustmentsFilter,
   type MarketDataSymbolSearchInput,
   type MissingAccountPolicy,
+  type MissingAssetPolicy,
   type OfficerApi,
   type TradesFilter,
 } from "./api/officerApi";
@@ -72,8 +85,21 @@ export {
 export { Notice, type NoticeProps } from "../components/Notice";
 export { PageFrame, type PageFrameProps } from "../components/PageFrame";
 export { ErrorBanner } from "../components/PageStates";
+export {
+  DependentsDeleteDialog,
+  type DependentsDeleteDialogProps,
+} from "../components/DependentsDeleteDialog";
 export { AuthScreen } from "../components/AuthScreen";
 export { StandaloneTopBar } from "../components/StandaloneTopBar";
+export { PasswordPairFields } from "../components/PasswordPairFields";
+export { SecretInput } from "../components/SecretInput";
+export { SecretTextarea } from "../components/SecretTextarea";
+export {
+  passwordIssues,
+  type PasswordIssue,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_MAX_LENGTH,
+} from "./password";
 export { TextField } from "../components/TextField";
 export { AssetCodeField } from "../components/AssetCodeField";
 export {
@@ -289,6 +315,7 @@ export {
   kindHint,
   policyCatalogDescription,
   policyCatalogLabel,
+  policyDetailsHref,
   policyFieldHint,
   registerPolicy,
   registerScope,
@@ -318,6 +345,12 @@ export {
   registerLocaleResources,
   resetLocales,
   unregisterLocale,
+  unregisterLocaleResources,
 } from "../i18n";
+export { LocaleProvider } from "../i18n/LocaleProvider";
+export {
+  ShellErrorBoundary,
+  type ShellErrorBoundaryProps,
+} from "./ShellErrorBoundary";
 export { policyFieldLabel, policyLabel, scopeLabel } from "../i18n/codeLabel";
-export type * from "../api/types";
+export * from "../api/types";

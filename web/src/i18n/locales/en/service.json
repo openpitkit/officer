@@ -46,6 +46,7 @@
       "multi": "Several accounts"
     },
     "singleAccount": "One account: {{account}}",
+    "archivedAccount": "Account {{account}} is archived. Reactivate it before choosing single-account mode.",
     "onlyAccount": "Officer acts on the account {{account}} only.",
     "createsAccount": "No account exists yet: Officer creates the account {{account}} and acts on it only.",
     "otherAccounts": {
@@ -191,9 +192,7 @@
       "new": "New panel password",
       "repeat": "Repeat the new password",
       "generate": "Generate",
-      "hint": "At least {{min}} characters. Keep it in your password manager.",
-      "tooShort": "Too short: {{length}} of {{min}} characters.",
-      "tooLong": "Too long: {{length}} characters, at most {{max}}."
+      "hint": "At least {{min}} characters, including a letter and a digit. No spaces."
     },
     "facts": {
       "session": "The panel asks for it once per browser and keeps you logged in for up to 30 days. A week without visits, or logging out, ends the session.",
@@ -203,12 +202,7 @@
     },
     "warning": {
       "title": "Without a token, Officer is open to everything on this computer",
-      "who": "Who can use it:",
-      "programs": "any program on this computer;",
-      "containers": "any container on Docker's default network;",
-      "agents": "any AI agent with a terminal here - it calls the REST API directly and steps around the limits you set for it in MCP.",
-      "what": "What they can do: read everything, change and remove limits, unblock accounts, turn on agent commands, delete all data, send orders through your trading connections.",
-      "pages": "Web pages open in your browser stay locked out in both modes.",
+      "consequence": "Any program on this computer, any container on Docker's default network and any AI agent with a terminal here, through the REST API and past the limits you set for it in MCP, can read everything, change and remove limits, unblock accounts, turn on agent commands, delete all data and send orders through your trading connections; only web pages in your browser stay locked out.",
       "close": "To close it, choose Token and password and set a panel password. Officer switches at once, without a restart.",
       "acknowledge": "I understand: any software on this computer can control Officer."
     }

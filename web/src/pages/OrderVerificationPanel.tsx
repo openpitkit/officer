@@ -20,7 +20,7 @@ import type { ReactElement, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyRound, ShieldCheck } from "lucide-react";
 
-import { ApiError, useOfficerApi } from "@/framework";
+import { ApiError, useCan, useOfficerApi } from "@/framework";
 import type {
   EventReproduction,
   EventReproductionResponse,
@@ -36,10 +36,7 @@ import {
 import { formatDateTime } from "@/i18n/format";
 import { accountScope } from "@/lib/accountScope";
 import {
-  base64urlToBytes,
-  extractApprovalJsonSubstring,
-  parseApprovalFields,
-  parseEnvelopeApproval,
+  decodeApprovalEnvelope,
   verifyEd25519,
   type ParsedApproval,
   type ParsedApprovalCommission,
@@ -632,6 +629,8 @@ function ReproductionMode({
 }): ReactElement {
   const { t } = useTranslation("orders");
   const { fetchEventReproduction, fetchPublicKeyById } = useOfficerApi();
+  const can = useCan();
+  const canReadKey = can("signing.keys.public.get");
 
   const [state, setState] = useState<ReproState>({ phase: "loading" });
   const [verifyState, setVerifyState] = useState<VerifyState>({
@@ -655,18 +654,24 @@ function ReproductionMode({
           return;
         }
         setState({ phase: "ready", bundle });
-        const keyId =
-          bundle.attestation?.keyId || bundle.publicKey?.keyId || "";
-        if (bundle.eSign.alg === "ed25519" && keyId) {
+        const keyId = bundle.attestation?.keyId;
+        if (
+          bundle.eSign.alg === "ed25519" &&
+          bundle.canonicalApproval &&
+          bundle.signature &&
+          keyId &&
+          canReadKey
+        ) {
           fetchPublicKeyById(keyId, "raw-base64", controller.signal)
             .then((material) => {
               if (!controller.signal.aborted) {
                 setRawKey(material.key);
               }
             })
-            .catch(() => {
-              // A missing raw key only disables the copyable snippets and the
-              // live verify falls back to its own fetch; the bundle stays shown.
+            .catch((err: unknown) => {
+              if (!controller.signal.aborted) {
+                setVerifyState({ phase: "error", message: errMessage(err) });
+              }
             });
         }
       })
@@ -676,7 +681,13 @@ function ReproductionMode({
         }
       });
     return () => controller.abort();
-  }, [fetchEventReproduction, fetchPublicKeyById, orderExternalId, eventId]);
+  }, [
+    canReadKey,
+    fetchEventReproduction,
+    fetchPublicKeyById,
+    orderExternalId,
+    eventId,
+  ]);
 
   if (state.phase === "loading") {
     return (
@@ -705,7 +716,7 @@ function ReproductionMode({
       setVerifyState({ phase: "unsigned" });
       return;
     }
-    if (!b.canonicalApproval || !b.signature) {
+    if (!b.canonicalApproval || !b.signature || !rawKey) {
       setVerifyState({
         phase: "error",
         message: t("verify.missingArtifacts"),
@@ -714,13 +725,19 @@ function ReproductionMode({
     }
     setVerifyState({ phase: "verifying" });
     try {
-      // Verify against the ATTESTATION's keyId public key (rotation-safe), in raw
-      // form for WebCrypto import. Reuse the key already fetched on load, else
-      // resolve it by the attestation's keyId now.
-      const keyId = b.attestation.keyId || b.publicKey?.keyId || "";
-      const key = rawKey ?? (await fetchPublicKeyById(keyId, "raw-base64")).key;
+      const keyId = b.attestation.keyId;
+      const decoded = decodeApprovalEnvelope(b.attestation.signedEnvelope);
+      if (
+        !decoded ||
+        decoded.canonical !== b.canonicalApproval ||
+        decoded.signature !== b.signature ||
+        decoded.fields.keyId !== keyId
+      ) {
+        setVerifyState({ phase: "invalid" });
+        return;
+      }
       const canonical = new TextEncoder().encode(b.canonicalApproval);
-      const ok = await verifyEd25519(canonical, b.signature, key);
+      const ok = await verifyEd25519(canonical, b.signature, rawKey);
       setVerifyState(ok ? { phase: "valid" } : { phase: "invalid" });
     } catch (err) {
       setVerifyState({ phase: "error", message: errMessage(err) });
@@ -753,7 +770,7 @@ function ReproductionMode({
   }
 
   const unsigned = bundle.eSign.alg === "none";
-  const parsed = parseEnvelopeApproval(attestation.signedEnvelope);
+  const parsed = decodeApprovalEnvelope(attestation.signedEnvelope)?.fields;
   const facet = presentResponseFacet(bundle.response);
 
   return (
@@ -768,6 +785,15 @@ function ReproductionMode({
       <LedgerBlock label={t("repro.tokenLabel")} note={t("repro.tokenNote")}>
         <CopyableSnippet text={attestation.signedEnvelope} rows={3} />
       </LedgerBlock>
+
+      {bundle.reason ? (
+        <p
+          role="alert"
+          className="rounded-card border border-[var(--danger)] bg-[var(--danger-dim)] px-3 py-2 text-xs text-[var(--danger)]"
+        >
+          {bundle.reason}
+        </p>
+      ) : null}
 
       {bundle.request ? (
         <LedgerBlock
@@ -833,59 +859,62 @@ function ReproductionMode({
         </LedgerBlock>
       ) : null}
 
-      <LedgerBlock label={t("verify.label")} note={t("verify.note")}>
-        <div className="flex flex-wrap items-center gap-3">
-          {verifyBadge(t, verifyState)}
-          {!unsigned ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                void runVerify();
-              }}
-              disabled={verifyState.phase === "verifying"}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {verifyState.phase === "verifying"
-                ? t("verify.verifying")
-                : t("verify.button")}
-            </Button>
-          ) : (
-            <span className="text-[0.6875rem] text-muted-lt">
-              {t("verify.unsignedNote")}
-            </span>
-          )}
-        </div>
-        <div className="mt-2">
-          <VerifyResultLine state={verifyState} />
-        </div>
-
-        {!unsigned && bundle.canonicalApproval && rawKey ? (
-          <div className="mt-3 flex flex-col gap-y-2">
-            <CopyableSnippet
-              label={t("verify.jsSnippetLabel")}
-              text={jsVerifySnippet(
-                bundle.canonicalApproval,
-                bundle.signature,
-                rawKey,
-              )}
-              rows={8}
-            />
-            <CopyableSnippet
-              label={t("verify.goSnippetLabel")}
-              text={goVerifySnippet(
-                bundle.canonicalApproval,
-                bundle.signature,
-                rawKey,
-              )}
-              rows={9}
-            />
-            <p className="text-[0.625rem] text-muted-lt">
-              {t("verify.snippetKeyNote")}
-            </p>
+      {unsigned ||
+      (canReadKey && bundle.canonicalApproval && bundle.signature) ? (
+        <LedgerBlock label={t("verify.label")} note={t("verify.note")}>
+          <div className="flex flex-wrap items-center gap-3">
+            {verifyBadge(t, verifyState)}
+            {!unsigned ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void runVerify();
+                }}
+                disabled={rawKey === null || verifyState.phase === "verifying"}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {verifyState.phase === "verifying"
+                  ? t("verify.verifying")
+                  : t("verify.button")}
+              </Button>
+            ) : (
+              <span className="text-[0.6875rem] text-muted-lt">
+                {t("verify.unsignedNote")}
+              </span>
+            )}
           </div>
-        ) : null}
-      </LedgerBlock>
+          <div className="mt-2">
+            <VerifyResultLine state={verifyState} />
+          </div>
+
+          {!unsigned && bundle.canonicalApproval && rawKey ? (
+            <div className="mt-3 flex flex-col gap-y-2">
+              <CopyableSnippet
+                label={t("verify.jsSnippetLabel")}
+                text={jsVerifySnippet(
+                  bundle.canonicalApproval,
+                  bundle.signature,
+                  rawKey,
+                )}
+                rows={8}
+              />
+              <CopyableSnippet
+                label={t("verify.goSnippetLabel")}
+                text={goVerifySnippet(
+                  bundle.canonicalApproval,
+                  bundle.signature,
+                  rawKey,
+                )}
+                rows={9}
+              />
+              <p className="text-[0.625rem] text-muted-lt">
+                {t("verify.snippetKeyNote")}
+              </p>
+            </div>
+          ) : null}
+        </LedgerBlock>
+      ) : null}
 
       {parsed ? <ApprovalBreakdown fields={parsed} /> : null}
     </div>
@@ -914,37 +943,22 @@ function VerifyEnvelopeMode(): ReactElement {
 
   async function runVerify() {
     setResult(null);
-    const trimmed = envelope.trim();
-    if (!trimmed) {
+    if (!envelope) {
       setVerifyState({ phase: "error", message: t("verify.pasteEmpty") });
       return;
     }
     setVerifyState({ phase: "verifying" });
     try {
-      const envJson = new TextDecoder().decode(base64urlToBytes(trimmed));
-      const env = JSON.parse(envJson) as {
-        alg?: string;
-        signature?: string;
-        keyId?: string;
-        approval?: Record<string, unknown>;
-      };
-      if (!env.approval || typeof env.approval !== "object") {
+      const decoded = decodeApprovalEnvelope(envelope);
+      if (!decoded) {
         setVerifyState({ phase: "error", message: t("verify.pasteMalformed") });
         return;
       }
-      const fields = parseApprovalFields(env.approval);
-      // The signed bytes are the EXACT approval substring, never a re-stringify.
-      const canonical = extractApprovalJsonSubstring(envJson);
-      const keyId = fields.keyId || env.keyId || "";
-
-      const alg = fields.alg || env.alg || "";
+      const { fields, canonical, signature } = decoded;
+      const { keyId, alg } = fields;
       if (alg === "none") {
         setResult({ parsed: fields, canonical, keyId });
         setVerifyState({ phase: "unsigned" });
-        return;
-      }
-      if (!keyId) {
-        setVerifyState({ phase: "error", message: t("verify.pasteNoKeyId") });
         return;
       }
       let material: PublicKeyMaterial;
@@ -963,7 +977,7 @@ function VerifyEnvelopeMode(): ReactElement {
       }
       const ok = await verifyEd25519(
         new TextEncoder().encode(canonical),
-        env.signature ?? "",
+        signature,
         material.key,
       );
       setResult({ parsed: fields, canonical, keyId });
@@ -977,10 +991,16 @@ function VerifyEnvelopeMode(): ReactElement {
     <div className="flex flex-col gap-y-3">
       <LedgerBlock label={t("paste.label")} note={t("paste.note")}>
         <Textarea
+          trim={true}
           value={envelope}
           spellCheck={false}
           rows={4}
-          onChange={(e) => setEnvelope(e.target.value)}
+          readOnly={verifyState.phase === "verifying"}
+          onValueChange={(next) => {
+            setEnvelope(next);
+            setResult(null);
+            setVerifyState({ phase: "idle" });
+          }}
           placeholder={t("paste.placeholder")}
           aria-label={t("paste.label")}
           className="resize-none font-mono text-[0.6875rem]"
@@ -1122,12 +1142,25 @@ export function OrderVerificationPanel({
   initialMode?: PanelMode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-}): ReactElement {
+}): ReactElement | null {
   const { t } = useTranslation("orders");
+  const can = useCan();
   const hasEvent = orderExternalId !== null && eventId !== null;
+  // Each tab is offered only when the read it depends on is allowed:
+  // reproduction loads the event bundle, verification fetches the public key.
+  const reproductionAllowed = hasEvent && can("orders.events.reproduction.get");
+  const modeAllowed: Record<PanelMode, boolean> = {
+    reproduction: reproductionAllowed,
+    verify: can("signing.keys.public.get"),
+  };
   const [mode, setMode] = useState<PanelMode>(
     hasEvent ? initialMode : "verify",
   );
+  const shownMode: PanelMode = modeAllowed[mode]
+    ? mode
+    : modeAllowed.reproduction
+      ? "reproduction"
+      : "verify";
 
   // Re-seed the mode each time the panel opens so a reopened panel starts on the
   // requested tab rather than the last-viewed one.
@@ -1137,6 +1170,10 @@ export function OrderVerificationPanel({
       setMode(hasEvent ? initialMode : "verify");
     }
   }, [open, hasEvent, initialMode]);
+
+  if (!modeAllowed.reproduction && !modeAllowed.verify) {
+    return null;
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1149,35 +1186,40 @@ export function OrderVerificationPanel({
         </DialogHeader>
 
         <Tabs
-          value={mode}
+          value={shownMode}
           onValueChange={(value) => setMode(value as typeof mode)}
           className="flex flex-col gap-y-4"
         >
           <TabsList aria-label={t("panel.title")}>
-            {hasEvent ? (
+            {reproductionAllowed ? (
               <TabsTrigger value="reproduction">
                 {t("panel.tabReproduction")}
               </TabsTrigger>
             ) : null}
-            <TabsTrigger value="verify">{t("panel.tabVerify")}</TabsTrigger>
+            {modeAllowed.verify ? (
+              <TabsTrigger value="verify">{t("panel.tabVerify")}</TabsTrigger>
+            ) : null}
           </TabsList>
-          {hasEvent ? (
+          {reproductionAllowed ? (
             <TabsContent
               value="reproduction"
               className="max-h-[62vh] overflow-y-auto pr-1"
             >
               <ReproductionMode
+                key={JSON.stringify([orderExternalId, eventId])}
                 orderExternalId={orderExternalId}
                 eventId={eventId}
               />
             </TabsContent>
           ) : null}
-          <TabsContent
-            value="verify"
-            className="max-h-[62vh] overflow-y-auto pr-1"
-          >
-            <VerifyEnvelopeMode />
-          </TabsContent>
+          {modeAllowed.verify ? (
+            <TabsContent
+              value="verify"
+              className="max-h-[62vh] overflow-y-auto pr-1"
+            >
+              <VerifyEnvelopeMode />
+            </TabsContent>
+          ) : null}
         </Tabs>
       </DialogContent>
     </Dialog>

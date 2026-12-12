@@ -16,15 +16,37 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 // Package backoff holds the one reconnect-delay formula and the one
-// cancellable wait that market-data and trading stream connectors share; each
-// connector's run loop keeps its own policy for when to grow or reset the
-// attempt count.
+// cancellable wait that market-data and trading stream connectors share.
 package backoff
 
 import (
 	"context"
 	"time"
 )
+
+// RunStream reconnects a dropped feed. Only delivery resets the failure
+// count. A successful handshake followed by an immediate close still backs off.
+func RunStream(
+	ctx context.Context, minDelay, maxDelay time.Duration,
+	sleep func(context.Context, time.Duration) error,
+	stream func() (bool, error), report func(error),
+) {
+	attempt := 0
+	for ctx.Err() == nil {
+		delivered, err := stream()
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		if delivered {
+			attempt = 0
+		}
+		report(err)
+		attempt++
+		if sleep(ctx, Delay(attempt, minDelay, maxDelay)) != nil {
+			return
+		}
+	}
+}
 
 // Delay returns the wait before reconnect attempt attempt: minDelay when
 // attempt <= 0, otherwise minDelay doubled attempt-1 times, capped at

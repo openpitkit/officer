@@ -21,6 +21,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import type { TradingAccessGrant, TradingAccessSubject } from "@/api/types";
+import { useCan } from "@/framework";
 import {
   EmptyState,
   ErrorBanner,
@@ -47,6 +48,7 @@ import { AccessBlockedHint } from "./AccessBlockedHint";
 import type { AccessGrantBlock } from "./accessGrantBlock";
 import { LinkButton } from "./LinkButton";
 import { ProviderIcon } from "./ProviderIcon";
+import { canGrantVenueAccess, canRevokeVenueAccess } from "./venueAccessRights";
 import { WarnHint } from "./WarnHint";
 
 /** One trading connection as it stands for the dialog's subject: editable,
@@ -167,6 +169,8 @@ function AccessCells({
   row,
   connectionsHref,
   busy,
+  canGrant,
+  canRevoke,
   onGrant,
   onRevoke,
 }: {
@@ -175,6 +179,8 @@ function AccessCells({
   row: VenueAccessDialogEditableRow;
   connectionsHref: string;
   busy: boolean;
+  canGrant: boolean;
+  canRevoke: boolean;
   onGrant: (connectionId: string) => void;
   onRevoke: (connectionId: string) => void;
 }) {
@@ -223,33 +229,36 @@ function AccessCells({
           />
         )}
       </TableCell>
-      <TableCell className="text-right align-top">
-        {row.ownGrant === null ? (
-          <Button
-            size="sm"
-            disabled={
-              busy ||
-              membershipUnknown ||
-              row.grantBlock !== null ||
-              groupVenueAccount !== ""
-            }
-            onClick={() => onGrant(row.id)}
-          >
-            {t("actions.grantAccess")}
-          </Button>
-        ) : (
-          row.ownGrant.venueAccount === "" && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => onRevoke(row.id)}
-            >
-              {t("actions.revokeAccess")}
-            </Button>
-          )
-        )}
-      </TableCell>
+      {(canGrant || canRevoke) && (
+        <TableCell className="text-right align-top">
+          {row.ownGrant === null
+            ? canGrant && (
+                <Button
+                  size="sm"
+                  disabled={
+                    busy ||
+                    membershipUnknown ||
+                    row.grantBlock !== null ||
+                    groupVenueAccount !== ""
+                  }
+                  onClick={() => onGrant(row.id)}
+                >
+                  {t("actions.grantAccess")}
+                </Button>
+              )
+            : canRevoke &&
+              row.ownGrant.venueAccount === "" && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => onRevoke(row.id)}
+                >
+                  {t("actions.revokeAccess")}
+                </Button>
+              )}
+        </TableCell>
+      )}
     </>
   );
 }
@@ -271,6 +280,12 @@ export function VenueAccessDialog({
   onRevoke,
 }: VenueAccessDialogProps) {
   const { t } = useTranslation("venues");
+  const can = useCan();
+  const canGrant = canGrantVenueAccess(
+    subject.accountGroup !== undefined ? "group" : "account",
+    can,
+  );
+  const canRevoke = canRevokeVenueAccess(can);
   return (
     <Dialog
       open={open}
@@ -315,9 +330,11 @@ export function VenueAccessDialog({
               <TableRow>
                 <TableHead>{t("accessDialog.columns.connection")}</TableHead>
                 <TableHead>{t("accessDialog.columns.access")}</TableHead>
-                <TableHead className="text-right">
-                  {t("table.actions")}
-                </TableHead>
+                {(canGrant || canRevoke) && (
+                  <TableHead className="text-right">
+                    {t("table.actions")}
+                  </TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -334,7 +351,10 @@ export function VenueAccessDialog({
                     </div>
                   </TableCell>
                   {row.unavailable !== undefined ? (
-                    <TableCell colSpan={2} className="align-top">
+                    <TableCell
+                      colSpan={canGrant || canRevoke ? 2 : 1}
+                      className="align-top"
+                    >
                       <ErrorBanner message={row.unavailable} />
                     </TableCell>
                   ) : (
@@ -344,6 +364,8 @@ export function VenueAccessDialog({
                       row={row}
                       connectionsHref={connectionsHref}
                       busy={busy}
+                      canGrant={canGrant}
+                      canRevoke={canRevoke}
                       onGrant={onGrant}
                       onRevoke={onRevoke}
                     />

@@ -58,7 +58,7 @@ type alpacaConnector struct {
 	reconnectMax time.Duration
 	readTimeout  time.Duration
 	credentials  alpaca.Credentials
-	redact       *strings.Replacer
+	redact       *secret.Redactor
 	dataClient   *alpaca.Client
 
 	cancel context.CancelFunc
@@ -176,7 +176,7 @@ func (c *alpacaConnector) SetDiagnosticReporter(report health.DiagnosticReporter
 
 func (c *alpacaConnector) reportDiag(diag health.Diagnostic) {
 	if c.diagReport != nil {
-		c.diagReport(diag)
+		c.diagReport(health.Redact(diag, c.redact.Replace))
 	}
 }
 
@@ -234,21 +234,10 @@ func (c *alpacaConnector) Subscribe(
 func (c *alpacaConnector) run(
 	ctx context.Context, subs []alpacaSubscription, out chan<- fwmarketdata.QuoteUpdate,
 ) {
-	attempt := 0
-	for {
-		delivered, err := c.stream(ctx, subs, out)
-		if err == nil || errors.Is(err, context.Canceled) {
-			return
-		}
-		if delivered {
-			attempt = 0
-		}
-		c.reportStatus(false, "stream error: "+err.Error())
-		attempt++
-		if err := c.sleep(ctx, backoff.Delay(attempt, c.reconnectMin, c.reconnectMax)); err != nil {
-			return
-		}
-	}
+	backoff.RunStream(ctx, c.reconnectMin, c.reconnectMax, c.sleep,
+		func() (bool, error) { return c.stream(ctx, subs, out) },
+		func(err error) { c.reportStatus(false, "stream error: "+err.Error()) },
+	)
 }
 
 func (c *alpacaConnector) stream(
@@ -258,7 +247,7 @@ func (c *alpacaConnector) stream(
 	if err != nil {
 		return false, err
 	}
-	defer closeStream("alpaca", conn)
+	defer closeStream("alpaca", conn, func(err error) error { return errors.New(c.redact.Replace(err.Error())) })
 
 	if err := alpaca.WriteStreamAuth(ctx, conn, c.credentials); err != nil {
 		return false, err

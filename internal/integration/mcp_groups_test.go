@@ -34,7 +34,7 @@ type groupsSource struct {
 	stored domain.AccountGroup
 }
 
-func (s *groupsSource) CreateGroup(_ context.Context, group domain.AccountGroup) (domain.AccountGroup, error) {
+func (s *groupsSource) CreateGroup(_ context.Context, group domain.AccountGroup, missingAsset domain.MissingAssetPolicy) (domain.AccountGroup, error) {
 	return s.stored, s.record("create", group)
 }
 
@@ -58,7 +58,7 @@ func groupsFixture() *groupsSource {
 
 // storedGroupBody is the REST group body of groupsFixture's stored row.
 const storedGroupBody = `{"group":{"code":"traders","title":"Traders","currency":"EUR",` +
-	`"notes":"night shift","accountCount":0,"positionCount":0,"blockReason":"desk halt",` +
+	`"notes":"night shift","blockReason":"desk halt",` +
 	`"blocked":true}}`
 
 // groupToolInputs holds one valid input per group tool.

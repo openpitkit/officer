@@ -36,9 +36,11 @@ export function useOrders(
   return usePolling(fetcher, 5000, JSON.stringify({ account, source, limit }));
 }
 
-/** Poll GET /orders with server-side total. */
+/** Poll GET /orders with server-side total; not requested while `enabled`
+ *  is false. */
 export function useOrdersPage(
   filters?: OrderListFilters,
+  enabled = true,
 ): PollingResult<PagedResult<Order>> {
   const api = useOfficerApi();
   const filterKey = useMemo(() => JSON.stringify(filters ?? {}), [filters]);
@@ -46,5 +48,5 @@ export function useOrdersPage(
     (signal: AbortSignal) => api.fetchOrdersPage(filters, signal),
     [api, filters],
   );
-  return usePolling(fetcher, 5000, filterKey);
+  return usePolling(fetcher, 5000, filterKey, enabled);
 }

@@ -32,11 +32,12 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/secret"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 const testKey = "test-key-marker"
 
-func testRedactor(t *testing.T) *strings.Replacer {
+func testRedactor(t *testing.T) *secret.Redactor {
 	t.Helper()
 	_, redactor, err := secret.CredentialRedactor(`{"apiKey":"` + testKey + `"}`)
 	if err != nil {
@@ -319,8 +320,8 @@ func TestAPIErrorModes(t *testing.T) {
 		{"null", `{"status":"error","message":"Order not found","mode":null}`, "", "Order not found", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client := testClient(t, http.StatusNotFound, tc.payload, "orderstatus", map[string]string{"orderid": "123"})
-			_, err := client.OrderStatus(context.Background(), "123")
+			client := testClient(t, http.StatusNotFound, tc.payload, "orderstatus", map[string]string{"orderid": "123", "strategy": "Pit Officer"})
+			_, err := client.OrderStatus(context.Background(), "123", "Pit Officer")
 			var apiErr *APIError
 			if !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {
 				t.Fatal("HTTP status or API error type lost")
@@ -486,9 +487,9 @@ func TestOrderIdentifiers(t *testing.T) {
 		},
 		{
 			"orderstatus", `{"status":"success","data":{"quantity":1`, `}}`,
-			map[string]string{"orderid": "requested"},
+			map[string]string{"orderid": "requested", "strategy": "Pit Officer"},
 			func(c *Client) (Identifier, error) {
-				result, err := c.OrderStatus(context.Background(), "requested")
+				result, err := c.OrderStatus(context.Background(), "requested", "Pit Officer")
 				return result.OrderID, err
 			},
 		},
@@ -603,8 +604,8 @@ func TestRequiredResponseData(t *testing.T) {
 		fields map[string]string
 		call   func(*Client) error
 	}{
-		{"orderstatus", map[string]string{"orderid": "requested"}, func(c *Client) error {
-			_, err := c.OrderStatus(context.Background(), "requested")
+		{"orderstatus", map[string]string{"orderid": "requested", "strategy": "Pit Officer"}, func(c *Client) error {
+			_, err := c.OrderStatus(context.Background(), "requested", "Pit Officer")
 			return err
 		}},
 		{"tradebook", nil, func(c *Client) error {
@@ -679,8 +680,8 @@ func TestNullResponseRows(t *testing.T) {
 
 func TestOrderStatusTradeBookAndSymbols(t *testing.T) {
 	ctx := context.Background()
-	client := testClient(t, 200, `{"status":"success","data":{"orderid":"order-test-key-marker","symbol":"RELIANCE-test-key-marker","exchange":"NSE-test-key-marker","action":"BUY-test-key-marker","quantity":"002","price":120.0500,"average_price":"120.0400","order_status":"expired-test-key-marker","ignored":true}}`, "orderstatus", map[string]string{"orderid": "order-1"})
-	order, err := client.OrderStatus(ctx, "order-1")
+	client := testClient(t, 200, `{"status":"success","data":{"orderid":"order-test-key-marker","symbol":"RELIANCE-test-key-marker","exchange":"NSE-test-key-marker","action":"BUY-test-key-marker","quantity":"002","price":120.0500,"average_price":"120.0400","order_status":"expired-test-key-marker","ignored":true}}`, "orderstatus", map[string]string{"orderid": "order-1", "strategy": "Pit Officer"})
+	order, err := client.OrderStatus(ctx, "order-1", "Pit Officer")
 	if err != nil || order != (OrderStatus{"", "order-[redacted]", "RELIANCE-[redacted]", "NSE-[redacted]", "BUY-[redacted]", "002", "120.0500", "120.0400", "expired-[redacted]"}) {
 		t.Fatal("order status fields or decimals changed")
 	}
@@ -717,8 +718,8 @@ func TestOrderStatusAndTradeBookModes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Run("orderstatus", func(t *testing.T) {
 				body := `{"status":"success"` + tc.member + `,"data":{"orderid":"123","mode":"ignored"}}`
-				client := testClient(t, 200, body, "orderstatus", map[string]string{"orderid": "123"})
-				result, err := client.OrderStatus(context.Background(), "123")
+				client := testClient(t, 200, body, "orderstatus", map[string]string{"orderid": "123", "strategy": "Pit Officer"})
+				result, err := client.OrderStatus(context.Background(), "123", "Pit Officer")
 				if err != nil || result.Mode != tc.want {
 					t.Fatal("orderstatus did not preserve and redact the top-level mode")
 				}
@@ -823,5 +824,23 @@ func TestHTTPRedirectRefused(t *testing.T) {
 	}
 	if original.CheckRedirect != nil {
 		t.Fatal("caller's HTTP client was modified")
+	}
+}
+
+func TestHTTP200ErrorMessageBound(t *testing.T) {
+	for _, message := range []string{testKey, strings.Repeat("x", vendorhttp.ErrorBodyLimit+1)} {
+		body, err := json.Marshal(map[string]string{"status": "error", "message": message})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := testClient(t, 200, string(body), "orderstatus", map[string]string{"orderid": "123", "strategy": "Pit Officer"})
+		_, err = c.OrderStatus(t.Context(), "123", "Pit Officer")
+		if err == nil || len(err.Error()) > 1024 {
+			t.Fatal("unbounded response error")
+		}
+		assertNoKey(t, err.Error())
+		if len(message) > vendorhttp.ErrorBodyLimit && !strings.Contains(err.Error(), vendorhttp.ErrTruncated.Error()) {
+			t.Fatal("missing truncation marker")
+		}
 	}
 }

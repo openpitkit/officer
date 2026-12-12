@@ -17,6 +17,16 @@
 
 package sqlite
 
+func ScanBalanceRow() (Balance, error) {
+	// ruleid: stored-row-invalid-input
+	return Balance{}, domain.ErrInvalid
+}
+
+func DecodePositionLimit(limit LimitPosition) (LimitPosition, error) {
+	// ruleid: stored-row-invalid-input
+	return limit, fmt.Errorf("corrupt ceiling: %w", domain.ErrInvalid)
+}
+
 func scanAlert(row interface{ Scan(...any) error }) (Alert, error) {
 	var alert Alert
 	var payload string

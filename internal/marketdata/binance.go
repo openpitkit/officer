@@ -20,7 +20,6 @@ package marketdata
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,10 +29,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"go.openpit.dev/officer/framework/health"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/backoff"
 	"go.openpit.dev/officer/internal/binance"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 const (
@@ -126,7 +127,7 @@ func NewBinanceConnector() *binanceConnector {
 }
 
 func dialBinance(ctx context.Context, streamURL string) (binanceConn, error) {
-	conn, _, err := websocket.Dial(ctx, streamURL, nil)
+	conn, err := vendorhttp.DialStream(ctx, "binance", streamURL)
 	if err != nil {
 		return nil, err
 	}
@@ -288,24 +289,10 @@ func (c *binanceConnector) run(
 		return
 	}
 
-	attempt := 0
-	for {
-		delivered, err := c.stream(ctx, subs, out)
-		if err == nil || errors.Is(err, context.Canceled) {
-			return
-		}
-		if delivered {
-			attempt = 0
-		}
-
-		// A real failure (dial/stream): surface it before backing off; clean
-		// shutdown took the context.Canceled branch above and is not reported.
-		c.reportStatus(false, "stream error: "+err.Error())
-		attempt++
-		if err := c.sleep(ctx, backoff.Delay(attempt, c.reconnectMin, c.reconnectMax)); err != nil {
-			return
-		}
-	}
+	backoff.RunStream(ctx, c.reconnectMin, c.reconnectMax, c.sleep,
+		func() (bool, error) { return c.stream(ctx, subs, out) },
+		func(err error) { c.reportStatus(false, "stream error: "+err.Error()) },
+	)
 }
 
 // validateSymbols fetches the Binance symbol list once (bounded by

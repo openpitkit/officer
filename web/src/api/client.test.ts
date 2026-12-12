@@ -17,11 +17,13 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createInstance } from "i18next";
+import { readFileSync } from "node:fs";
 
 import { normalizeSigningKeysStatus } from "@/api/client";
 import type {
   BackupArchive,
   FrameworkCredentialStorage,
+  Limit,
   LimitTarget,
   TradingAccessSubject,
   TradingSnapshot,
@@ -48,6 +50,13 @@ describe("currency change diagnostics", () => {
         interpolation: { escapeValue: false },
       });
       const reasons = [
+        {
+          kind: "short_proceeds",
+          account: "default",
+          asset: "AAPL",
+          currency: "EUR",
+          value: "17.000000000000000001",
+        },
         ...[
           "available",
           "held",
@@ -111,7 +120,7 @@ describe("currency change diagnostics", () => {
         }),
       );
       const error = await client
-        .setAccountCurrency("default", "USD")
+        .setAccountCurrency("default", "USD", "reject")
         .catch((err: unknown) => err);
       expect(error).toBeInstanceOf(ApiError);
       const decoded = error as ApiError;
@@ -122,6 +131,10 @@ describe("currency change diagnostics", () => {
       expect(decoded.message).not.toContain("undefined");
       expect(decoded.message).toContain("1000.000000000000000001");
       expect(decoded.message).toContain("order-1");
+      const proceeds = decoded.message.split("\n")[1];
+      expect(proceeds).toContain("AAPL");
+      expect(proceeds).toContain("EUR");
+      expect(proceeds).toContain("17.000000000000000001");
       expect(decoded.message).toContain("-10.000000000000000001");
       expect(decoded.message.split("\n")).toHaveLength(reasons.length + 1);
       if (locale === "ru") {
@@ -138,6 +151,36 @@ describe("currency change diagnostics", () => {
       }
     },
   );
+
+  it("formats short proceeds without a translator", async () => {
+    const reasons = [
+      {
+        account: "desk",
+        kind: "short_proceeds",
+        asset: "AAPL",
+        currency: "EUR",
+        value: "9.000000000000000007",
+      },
+    ];
+    const client = createOfficerApi(
+      createApiClient({
+        baseUrl: "/api/v1",
+        fetch: vi
+          .fn()
+          .mockResolvedValue(
+            jsonResponse(
+              { error: { code: "currency_change_blocked", reasons } },
+              409,
+            ),
+          ),
+      }),
+    );
+    await expect(
+      client.setAccountCurrency("desk", "USD", "reject"),
+    ).rejects.toThrow(
+      "Account desk: short proceeds for AAPL = 9.000000000000000007 EUR.",
+    );
+  });
 
   it("formats framework diagnostics in English without a supplied translator", async () => {
     const fetch = vi.fn().mockResolvedValue(
@@ -162,14 +205,31 @@ describe("currency change diagnostics", () => {
     const client = createOfficerApi(
       createApiClient({ baseUrl: "/api/v1", fetch }),
     );
-    await expect(client.setAccountCurrency("default", "USD")).rejects.toThrow(
-      "Account default: available USD balance = 1.25.",
-    );
+    await expect(
+      client.setAccountCurrency("default", "USD", "reject"),
+    ).rejects.toThrow("Account default: available USD balance = 1.25.");
   });
 
   it.each([
     [{ account: "default", kind: "available", value: "1" }],
     [{ account: "default", kind: "unknown_kind" }],
+    [
+      {
+        account: "default",
+        kind: "short_proceeds",
+        asset: "X",
+        currency: "EUR",
+      },
+    ],
+    [{ account: "default", kind: "short_proceeds", asset: "X", value: "1" }],
+    [
+      {
+        account: "default",
+        kind: "short_proceeds",
+        currency: "EUR",
+        value: "1",
+      },
+    ],
     [{ account: "default", kind: "available", asset: "USD", value: 1000 }],
   ])(
     "rejects malformed diagnostic facts instead of guessing their meaning",
@@ -185,9 +245,9 @@ describe("currency change diagnostics", () => {
       const client = createOfficerApi(
         createApiClient({ baseUrl: "/api/v1", fetch }),
       );
-      await expect(client.setAccountCurrency("default", "USD")).rejects.toThrow(
-        "invalid currency-change diagnostics",
-      );
+      await expect(
+        client.setAccountCurrency("default", "USD", "reject"),
+      ).rejects.toThrow("invalid currency-change diagnostics");
     },
   );
 });
@@ -352,6 +412,10 @@ describe("test execution policy client", () => {
     { ...state, rules: [{ ...policy.rules[0], fills: 4 }] },
     { ...state, rules: [{ ...policy.rules[1], priceVariant: "normal" }] },
     { ...state, rules: [{ ...policy.rules[1], wait: { kind: "finite" } }] },
+    { ...state, rules: [{ ...policy.rules[0], commissionPercent: 0.1 }] },
+    { ...state, rules: [{ ...policy.rules[0], commissionPercent: null }] },
+    { ...state, rules: [{ ...policy.rules[0], commissionPercent: "" }] },
+    { ...state, rules: [{ ...policy.rules[1], commissionPercent: "0.1" }] },
   ])(
     "rejects malformed policy state instead of supplying defaults: %j",
     async (body) => {
@@ -361,6 +425,15 @@ describe("test execution policy client", () => {
       );
     },
   );
+
+  it("keeps a rule's commission as the text the server sent", async () => {
+    const charged = {
+      ...state,
+      rules: [{ ...policy.rules[0], commissionPercent: "0.10" }],
+    };
+    vi.mocked(fetch).mockResolvedValue(jsonResponse(charged));
+    expect(await api().fetchTestExecutionPolicy(id)).toEqual(charged);
+  });
 
   it("decodes an explicitly empty rule list", async () => {
     const empty = { connection: id, revision: "1", rules: [] };
@@ -437,15 +510,15 @@ describe("trading client", () => {
     async (code, status) => {
       const message =
         code === "trading_access_notification_failed"
-          ? "access change was saved, but its mixed paper/live warning could not be published or delivered; review current access and alerts before retrying"
+          ? "access change was saved, but its trading access warning could not be published or delivered; review current access and alerts before retrying"
           : "access change was saved, but operation completion failed; review current access, alerts and service status before retrying";
       vi.mocked(fetch).mockResolvedValue(
         jsonResponse({ error: { code, message } }, status),
       );
       await expect(
         api().createTradingConnection({
-          provider: "test",
-          label: "Test",
+          provider: "execution",
+          label: "Execution",
           mode: "paper",
           credentials: {},
           enabled: false,
@@ -500,6 +573,7 @@ describe("trading client", () => {
   const trading: TradingSnapshot = {
     providers: [
       {
+        volumeOrders: false,
         executionPolicy: false,
         type: "alpaca",
         title: "Alpaca",
@@ -1006,11 +1080,11 @@ describe("trading client", () => {
     const body = connection.instruments[0];
     vi.mocked(fetch).mockResolvedValue(jsonResponse({ trading }));
 
-    expect(await api().upsertTradingInstrument(connection.id, body)).toEqual(
-      trading,
-    );
+    expect(
+      await api().upsertTradingInstrument(connection.id, body, "reject"),
+    ).toEqual(trading);
     expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/trading/connections/paper%2Fdesk%20%231/instruments",
+      "/app/api/v1/trading/connections/paper%2Fdesk%20%231/instruments?missingAsset=reject",
       expect.objectContaining({ method: "PUT", body: JSON.stringify(body) }),
     );
   });
@@ -1160,7 +1234,11 @@ describe("trading client", () => {
     [
       "upsertTradingInstrument",
       () =>
-        api().upsertTradingInstrument(connection.id, connection.instruments[0]),
+        api().upsertTradingInstrument(
+          connection.id,
+          connection.instruments[0],
+          "reject",
+        ),
     ],
     [
       "grantTradingAccess",
@@ -1245,6 +1323,7 @@ describe("trading client", () => {
       {
         connection: connection.id,
         label: connection.label,
+        volumeOrders: false,
         provider: "alpaca",
         mode: "paper",
         enabled: false,
@@ -1269,7 +1348,12 @@ describe("trading client", () => {
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({
         destinations: [
-          { ...connection, connection: connection.id, mode: "unknown" },
+          {
+            ...connection,
+            connection: connection.id,
+            volumeOrders: false,
+            mode: "unknown",
+          },
         ],
       }),
     );
@@ -1284,6 +1368,7 @@ describe("trading client", () => {
     const destination = {
       connection: connection.id,
       label: connection.label,
+      volumeOrders: false,
       provider: "alpaca",
       mode: "paper",
       enabled: true,
@@ -1341,6 +1426,34 @@ describe("trading client", () => {
     });
   });
 
+  it.each([
+    { Level: "error" },
+    { level: "critical" },
+    { level: "" },
+    { level: "error", actions: [{ Type: "open_docs" }] },
+  ])(
+    "refuses malformed diagnostics without substituting fields",
+    async (fields) => {
+      const diagnostic = {
+        code: "connection_error",
+        kind: "provider",
+        title: "Refused",
+        detail: "No access",
+        at: "2026-10-13T08:00:00Z",
+        ...fields,
+      };
+      vi.mocked(fetch).mockResolvedValue(
+        jsonResponse({
+          trading: {
+            providers: [],
+            connections: [{ ...connection, diagnostics: [diagnostic] }],
+          },
+        }),
+      );
+      await expect(api().fetchTrading()).rejects.toThrow(/diagnostic/i);
+    },
+  );
+
   it("normalizes a degraded connection with its error and diagnostics", async () => {
     const diagnostic = {
       level: "error",
@@ -1374,7 +1487,14 @@ describe("trading client", () => {
       const linkedOrder = { ...venueOrder, sendAttempted };
       vi.mocked(fetch).mockResolvedValue(
         jsonResponse({
-          order: { id: "order/1", leavesQuantity: "2.5" },
+          order: {
+            source: "api",
+            signed: false,
+            dropCopy: false,
+            id: "order/1",
+            leavesQuantity: "2.5",
+            amountKind: "quantity",
+          },
           events: [],
           trades: [],
           venueOrder: linkedOrder,
@@ -1399,7 +1519,14 @@ describe("trading client", () => {
     async (route) => {
       vi.mocked(fetch).mockResolvedValue(
         jsonResponse({
-          order: { id: "order-1", leavesQuantity: "0" },
+          order: {
+            source: "api",
+            signed: false,
+            dropCopy: false,
+            id: "order-1",
+            leavesQuantity: "0",
+            amountKind: "quantity",
+          },
           events: [],
           trades: [],
           venueOrder: { ...venueOrder, route },
@@ -1418,7 +1545,14 @@ describe("trading client", () => {
     async (sendAttempted) => {
       vi.mocked(fetch).mockResolvedValue(
         jsonResponse({
-          order: { id: "order-1", leavesQuantity: "0" },
+          order: {
+            source: "api",
+            signed: false,
+            dropCopy: false,
+            id: "order-1",
+            leavesQuantity: "0",
+            amountKind: "quantity",
+          },
           events: [],
           trades: [],
           venueOrder: { ...venueOrder, sendAttempted },
@@ -1435,7 +1569,14 @@ describe("trading client", () => {
   it("keeps venueOrder absent for an ordinary order detail", async () => {
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({
-        order: { id: "order-1", leavesQuantity: "0" },
+        order: {
+          source: "api",
+          signed: false,
+          dropCopy: false,
+          id: "order-1",
+          leavesQuantity: "0",
+          amountKind: "quantity",
+        },
         events: [],
         trades: [],
       }),
@@ -1549,6 +1690,7 @@ describe("trading client", () => {
           scope: "account",
           policy: "position",
           reason: "Too large",
+          details: "",
         },
       ],
     };
@@ -1635,6 +1777,11 @@ describe("trading client", () => {
   });
 
   it.each([
+    [
+      "trading_mapping_pending",
+      409,
+      "The instrument mapping cannot change until the venue order outcome is known.",
+    ],
     ["fee_account_required", 409, "A fee account is required."],
     [
       "trading_mode_mismatch",
@@ -1809,12 +1956,68 @@ const backupArchive: BackupArchive = {
   data: { accounts: [] },
 };
 
+const unblocked = {
+  venueAccess: false,
+  status: "active",
+  positionCount: 0,
+  blocked: false,
+  blockSource: "none",
+  blockReason: "",
+  accountBlocked: false,
+  accountBlockReason: "",
+  groupBlocked: false,
+  groupBlockReason: "",
+};
+
 describe("accounts and groups client", () => {
+  it.each([
+    {},
+    { ...unblocked, blockSource: "other" },
+    { ...unblocked, blocked: "false" },
+    { ...unblocked, blocked: true },
+    { ...unblocked, groupBlocked: true, blocked: true, blockSource: "account" },
+  ])("rejects missing or inconsistent block state %o", async (state) => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({ accounts: [{ code: "desk", ...state }] }),
+    );
+    await expect(fetchAccounts()).rejects.toMatchObject({ code: "internal" });
+  });
+
+  it.each([undefined, null, 0, "false"])(
+    "rejects an invalid group block flag %s",
+    async (blocked) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({ groups: [{ code: "desk", blocked, blockReason: "" }] }),
+      );
+      await expect(fetchGroups()).rejects.toMatchObject({
+        code: "internal",
+        message: "Invalid or missing blocked in the API response",
+      });
+    },
+  );
+
+  it("preserves both tiers of a blocked account", async () => {
+    const state = {
+      ...unblocked,
+      blocked: true,
+      accountBlocked: true,
+      groupBlocked: true,
+      blockSource: "account",
+      blockReason: "account",
+      accountBlockReason: "account",
+      groupBlockReason: "group",
+    };
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({ accounts: [{ code: "desk", ...state }] }),
+    );
+    expect((await fetchAccounts())[0]).toMatchObject(state);
+  });
   it("builds account list filter query and normalizes position count", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
         accounts: [
           {
+            ...unblocked,
             code: "acc-alpha",
             title: "Alpha",
             group: "",
@@ -1846,7 +2049,49 @@ describe("accounts and groups client", () => {
     expect(result[0]).toMatchObject({ code: "acc-alpha", positionCount: 2 });
   });
 
-  describe.each(["accounts", "groups"] as const)("%s venue access", (list) => {
+  it("keeps a measured zero distinct from an absent position count", async () => {
+    const { positionCount, ...member } = { ...unblocked, code: "member" };
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({
+        group: {
+          code: "desk",
+          blocked: false,
+          blockReason: "",
+          accountCount: 1,
+        },
+        accounts: [member],
+      }),
+    );
+    const result = await api().fetchGroupState("desk");
+    expect(result.group.accountCount).toBe(1);
+    expect(result.group).not.toHaveProperty("positionCount");
+    expect(result.accounts[0]).not.toHaveProperty("positionCount");
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({
+        accounts: [{ ...member, positionCount, venueAccess: false }],
+      }),
+    );
+    expect((await fetchAccounts())[0].positionCount).toBe(0);
+  });
+
+  it("rejects a group count inconsistent with its members", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({
+        group: {
+          code: "desk",
+          blocked: false,
+          blockReason: "",
+          accountCount: 0,
+        },
+        accounts: [unblocked],
+      }),
+    );
+    await expect(api().fetchGroupState("desk")).rejects.toThrow(
+      "Inconsistent group member count",
+    );
+  });
+
+  describe.each(["accounts", "groups"] as const)("%s list fields", (list) => {
     const fetchList = (filters?: { venue?: string }) =>
       list === "accounts" ? fetchAccounts(filters) : fetchGroups(filters);
 
@@ -1874,13 +2119,38 @@ describe("accounts and groups client", () => {
       );
     });
 
-    it("keeps venueAccess of list rows and omits it when absent", async () => {
+    it.each([undefined, null, "2", -1, 0.5, Number.MAX_SAFE_INTEGER + 1])(
+      "rejects a position count of %s",
+      async (positionCount) => {
+        vi.mocked(fetch).mockResolvedValueOnce(
+          jsonResponse({
+            [list]: [
+              { ...unblocked, code: "test", accountCount: 0, positionCount },
+            ],
+          }),
+        );
+        await expect(fetchList()).rejects.toThrow(
+          "Invalid or missing positionCount",
+        );
+      },
+    );
+
+    it("keeps venueAccess of list rows", async () => {
       vi.mocked(fetch).mockResolvedValueOnce(
         jsonResponse({
           [list]: [
-            { code: "granted", venueAccess: true },
-            { code: "plain", venueAccess: false },
-            { code: "single" },
+            {
+              ...unblocked,
+              accountCount: 0,
+              code: "granted",
+              venueAccess: true,
+            },
+            {
+              ...unblocked,
+              accountCount: 0,
+              code: "plain",
+              venueAccess: false,
+            },
           ],
         }),
       );
@@ -1888,26 +2158,54 @@ describe("accounts and groups client", () => {
 
       expect(result[0]).toHaveProperty("venueAccess", true);
       expect(result[1]).toHaveProperty("venueAccess", false);
-      expect(result[2]).not.toHaveProperty("venueAccess");
     });
 
-    it.each(["yes", null, 1])("rejects a venueAccess of %s", async (value) => {
-      vi.mocked(fetch).mockResolvedValueOnce(
-        jsonResponse({ [list]: [{ code: "malformed", venueAccess: value }] }),
-      );
+    it.each([undefined, "yes", null, 1])(
+      "rejects a venueAccess of %s",
+      async (value) => {
+        vi.mocked(fetch).mockResolvedValueOnce(
+          jsonResponse({
+            [list]: [
+              {
+                ...unblocked,
+                accountCount: 0,
+                code: "malformed",
+                venueAccess: value,
+              },
+            ],
+          }),
+        );
 
-      await expect(fetchList()).rejects.toMatchObject({
-        code: "internal",
-        message: `Invalid ${list === "accounts" ? "account" : "group"} venueAccess in the API response`,
-      });
-    });
+        await expect(fetchList()).rejects.toMatchObject({
+          code: "internal",
+          message:
+            value === undefined
+              ? "Invalid or missing venueAccess in the API response"
+              : `Invalid ${list === "accounts" ? "account" : "group"} venueAccess in the API response`,
+        });
+      },
+    );
   });
 
+  it.each([undefined, "inactive", " active "])(
+    "rejects account status %s",
+    async (status) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({ accounts: [{ code: "desk", status }] }),
+      );
+      await expect(fetchAccounts()).rejects.toMatchObject({
+        code: "internal",
+        message: "Invalid account status in the API response",
+      });
+    },
+  );
   it("normalizes account currency fields across response casings", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
         accounts: [
           {
+            ...unblocked,
+            status: "archived",
             code: "acc-camel",
             title: "Camel",
             currency: "EUR",
@@ -1921,6 +2219,7 @@ describe("accounts and groups client", () => {
             },
           },
           {
+            ...unblocked,
             Code: "acc-pascal",
             Title: "Pascal",
             Currency: "CHF",
@@ -1934,6 +2233,7 @@ describe("accounts and groups client", () => {
             },
           },
           {
+            ...unblocked,
             code: "acc-snake",
             title: "Snake",
             currency: "GBP",
@@ -1954,6 +2254,7 @@ describe("accounts and groups client", () => {
 
     expect(result).toEqual([
       expect.objectContaining({
+        status: "archived",
         code: "acc-camel",
         currency: "EUR",
         effectiveCurrency: "USD",
@@ -1997,11 +2298,12 @@ describe("accounts and groups client", () => {
       jsonResponse({
         accounts: [
           {
+            ...unblocked,
             code: "account-empty",
             pnl: "",
             PnlHaltReason: "missing_initial_pnl",
           },
-          { code: "account-number", pnl: 12.5 },
+          { ...unblocked, code: "account-number", pnl: 12.5 },
         ],
       }),
     );
@@ -2024,6 +2326,7 @@ describe("accounts and groups client", () => {
         groups: [
           {
             code: "desk-alpha",
+            venueAccess: false,
             title: "Desk alpha",
             notes: "",
             blocked: false,
@@ -2062,6 +2365,7 @@ describe("accounts and groups client", () => {
         groups: [
           {
             code: "the-code-of-group-withoit-title",
+            venueAccess: false,
             title: "",
             notes: "",
             blocked: false,
@@ -2085,7 +2389,7 @@ describe("accounts and groups client", () => {
     // A fresh Response per call: Response bodies are one-shot streams, and a
     // single shared mockResolvedValue would fail res.json() on the 2nd/3rd call.
     vi.mocked(fetch).mockImplementation(async () =>
-      jsonResponse({ account: { code: "acc-1" } }),
+      jsonResponse({ account: { ...unblocked, code: "acc-1" } }),
     );
 
     const client = api();
@@ -2171,12 +2475,18 @@ describe("balances client", () => {
           {
             account: "desk-alpha",
             asset: "AAPL",
-            available: "10",
+            shortProceeds: [
+              { currency: "CHF", amount: "1", costBasis: "0" },
+              { currency: "EUR", amount: "5.00", costBasis: "-2500.10" },
+              { currency: "GBP", amount: "2", costBasis: "" },
+            ],
+            available: "-10",
             held: "0",
             incoming: "0",
-            averageEntryPrice: "100",
+            averageEntryPrice: "",
             realizedPnl: "0.000",
             realized_pnl_halt_reason: "missing_cost_basis",
+            accountArchived: true,
             updatedAt: "2026-06-24T00:00:00Z",
           },
         ],
@@ -2208,11 +2518,85 @@ describe("balances client", () => {
         {
           account: "desk-alpha",
           asset: "AAPL",
+          available: "-10",
+          held: "0",
+          incoming: "0",
           realizedPnl: "0.000",
+          shortProceeds: [
+            { currency: "CHF", amount: "1", costBasis: "0" },
+            { currency: "EUR", amount: "5.00", costBasis: "-2500.10" },
+            { currency: "GBP", amount: "2", costBasis: "" },
+          ],
           realizedPnlHaltReason: "missing_cost_basis",
+          accountArchived: true,
         },
       ],
     });
+  });
+
+  it("normalizes the unrealized P&L value and halt reason on balance list rows", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({
+        balances: [
+          {
+            account: "desk-alpha",
+            asset: "AAPL",
+            shortProceeds: [],
+            available: "5",
+            held: "0",
+            incoming: "0",
+            averageEntryPrice: "100",
+            accountCurrency: "USD",
+            accountArchived: false,
+            unrealizedPnl: "12.50",
+          },
+          {
+            account: "desk-alpha",
+            asset: "MSFT",
+            shortProceeds: [],
+            accountArchived: false,
+            unrealizedPnlHaltReason: "missing_fx",
+            unrealizedPnlMissingQuotes: ["MSFT", "EUR"],
+          },
+        ],
+        total: 2,
+      }),
+    );
+
+    const result = await fetchBalancesPage();
+    expect(result.items).toMatchObject([
+      {
+        unrealizedPnl: "12.50",
+        unrealizedPnlHaltReason: "",
+        unrealizedPnlMissingQuotes: [],
+      },
+      {
+        unrealizedPnl: "",
+        unrealizedPnlHaltReason: "missing_fx",
+        unrealizedPnlMissingQuotes: ["MSFT", "EUR"],
+      },
+    ]);
+  });
+
+  it("normalizes omitted unrealized P&L fields to empty strings", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({
+        balances: [
+          {
+            account: "desk-alpha",
+            asset: "USD",
+            shortProceeds: [],
+            accountArchived: false,
+          },
+        ],
+        total: 1,
+      }),
+    );
+
+    const result = await fetchBalancesPage();
+    expect(result.items).toMatchObject([
+      { shortProceeds: [], unrealizedPnl: "", unrealizedPnlHaltReason: "" },
+    ]);
   });
 
   it("sets realized PnL through the balance record endpoint", async () => {
@@ -2221,11 +2605,13 @@ describe("balances client", () => {
         balance: {
           account: "desk-alpha",
           asset: "USD",
+          shortProceeds: [],
           available: "1000",
           held: "0",
           incoming: "0",
           averageEntryPrice: "",
           realizedPnl: "-12.50",
+          accountArchived: false,
           updatedAt: "2026-06-24T00:00:00Z",
         },
       }),
@@ -2238,10 +2624,11 @@ describe("balances client", () => {
         realizedPnl: "-12.50",
       },
       "reject",
+      "reject",
     );
 
     expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/accounts/desk-alpha/balances/realized-pnl?missingAccount=reject",
+      "/app/api/v1/accounts/desk-alpha/balances/realized-pnl?missingAccount=reject&missingAsset=reject",
       expect.objectContaining({
         method: "PUT",
         body: JSON.stringify({
@@ -2256,6 +2643,63 @@ describe("balances client", () => {
       realizedPnl: "-12.50",
     });
   });
+
+  const entry = { currency: "USD", amount: "1", costBasis: "1" };
+  it.each([
+    { shortProceeds: undefined },
+    { shortProceeds: null },
+    { shortProceeds: {} },
+    { shortProceeds: 3 },
+    { shortProceeds: [null] },
+    { shortProceeds: [{ ...entry, currency: "" }] },
+    { shortProceeds: [{ ...entry, currency: 1 }] },
+    { shortProceeds: [{ ...entry, amount: "" }] },
+    { shortProceeds: [{ ...entry, amount: 1 }] },
+    { shortProceeds: [{ currency: "USD", amount: "1" }] },
+    { shortProceeds: [{ ...entry, costBasis: null }] },
+    { shortProceeds: [{ ...entry, costBasis: 1 }] },
+    { shortProceeds: [entry, entry] },
+  ])("rejects invalid short proceeds %j", async (fields) => {
+    const row = { accountArchived: false, ...fields };
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({ balances: [row], total: 1 }),
+    );
+    await expect(fetchBalancesPage()).rejects.toBeInstanceOf(ApiError);
+  });
+
+  const missingFx = { unrealizedPnlHaltReason: "missing_fx" };
+  it.each([
+    missingFx,
+    { ...missingFx, unrealizedPnlMissingQuotes: null },
+    { ...missingFx, unrealizedPnlMissingQuotes: "AAPL" },
+    { ...missingFx, unrealizedPnlMissingQuotes: [] },
+    { ...missingFx, unrealizedPnlMissingQuotes: [""] },
+    { ...missingFx, unrealizedPnlMissingQuotes: ["AAPL", 1] },
+    { unrealizedPnl: "1", unrealizedPnlMissingQuotes: ["AAPL"] },
+    {
+      unrealizedPnlHaltReason: "missing_cost_basis",
+      unrealizedPnlMissingQuotes: ["AAPL"],
+    },
+  ])("rejects inconsistent missing quotes %j", async (fields) => {
+    const row = { shortProceeds: [], accountArchived: false, ...fields };
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({ balances: [row], total: 1 }),
+    );
+    await expect(fetchBalancesPage()).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it.each([{}, { accountArchived: null }, { accountArchived: "false" }])(
+    "rejects a balance that does not say whether its account is archived %j",
+    async (fields) => {
+      const row = { shortProceeds: [], ...fields };
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({ balances: [row], total: 1 }),
+      );
+      await expect(fetchBalancesPage()).rejects.toThrow(
+        "Invalid or missing accountArchived in the API response",
+      );
+    },
+  );
 });
 
 describe("business CSV client", () => {
@@ -2435,6 +2879,7 @@ describe("limits client", () => {
           values: { max_quantity: "10" },
         },
         "reject",
+        "reject",
       );
       await expect(result).rejects.toBeInstanceOf(ApiError);
       await expect(result).rejects.toMatchObject({
@@ -2450,7 +2895,7 @@ describe("limits client", () => {
     async (mode) => {
       vi.mocked(fetch).mockResolvedValue(
         jsonResponse({
-          account: { code: "desk-alpha" },
+          account: { ...unblocked, code: "desk-alpha" },
           limits: {
             rateLimits: [],
             orderSizeLimits: [{ ...orderSizeBarrier, mode }],
@@ -2483,6 +2928,7 @@ describe("limits client", () => {
           asset: "",
           values: { max_quantity: "10" },
         },
+        "reject",
         "reject",
       );
       await expect(result).rejects.toThrow(ApiError);
@@ -2534,7 +2980,7 @@ describe("limits client", () => {
       };
       vi.mocked(fetch).mockResolvedValueOnce(
         jsonResponse({
-          account: { code: "desk-alpha" },
+          account: { ...unblocked, code: "desk-alpha" },
           limits: {
             rateLimits: [],
             orderSizeLimits: [row],
@@ -2552,7 +2998,9 @@ describe("limits client", () => {
         vi.mocked(fetch).mockResolvedValueOnce(
           jsonResponse({ orderSizeLimit: row }),
         );
-        expect(await api()[method](expected, "reject")).toEqual(expected);
+        expect(await api()[method](expected, "reject", "reject")).toEqual(
+          expected,
+        );
         const request = vi.mocked(fetch).mock.lastCall![1] as RequestInit;
         expect(request.method).toBe(method === "putLimit" ? "PUT" : "POST");
         expect(JSON.parse(String(request.body))).toEqual(row);
@@ -2755,6 +3203,33 @@ describe("limits client", () => {
       },
       "Position ceiling is missing from the API response",
     ],
+    [
+      "maxShort",
+      {
+        positionLimit: {
+          mode: "reject",
+          scope: "account_asset",
+          account: "desk-alpha",
+          asset: "AAPL",
+          maxPosition: "10",
+        },
+      },
+      "Short position ceiling is missing from the API response",
+    ],
+    [
+      "either ceiling",
+      {
+        positionLimit: {
+          mode: "reject",
+          scope: "account_asset",
+          account: "desk-alpha",
+          asset: "AAPL",
+          maxPosition: "",
+          maxShort: "",
+        },
+      },
+      "Position limit has neither ceiling in the API response",
+    ],
   ])(
     "rejects a position PUT answer without %s",
     async (_field, body, message) => {
@@ -2771,6 +3246,7 @@ describe("limits client", () => {
           values: { max_position: "10" },
         },
         "reject",
+        "reject",
       );
       await expect(result).rejects.toThrow(ApiError);
       await expect(result).rejects.toMatchObject({ message, code: "internal" });
@@ -2783,6 +3259,16 @@ describe("limits client", () => {
       "maxPosition",
       { position: {} },
       "Position ceiling is missing from the API response",
+    ],
+    [
+      "maxShort",
+      { position: { maxPosition: "10" } },
+      "Short position ceiling is missing from the API response",
+    ],
+    [
+      "either ceiling",
+      { position: { maxPosition: "", maxShort: "" } },
+      "Position limit has neither ceiling in the API response",
     ],
   ])(
     "rejects a position policy row without %s",
@@ -2815,7 +3301,7 @@ describe("limits client", () => {
     ["non-array", { positionLimits: {} }],
   ])("rejects account state with %s positionLimits", async (_case, limits) => {
     vi.mocked(fetch).mockResolvedValue(
-      jsonResponse({ account: { code: "desk-alpha" }, limits }),
+      jsonResponse({ account: { ...unblocked, code: "desk-alpha" }, limits }),
     );
     const { fetchAccountState } = api();
     const result = fetchAccountState("desk-alpha");
@@ -2827,7 +3313,7 @@ describe("limits client", () => {
     });
   });
 
-  it("upserts a position ceiling with the exact string and review mode", async () => {
+  it("upserts position ceilings with the exact strings and review mode", async () => {
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({
         positionLimit: {
@@ -2836,6 +3322,7 @@ describe("limits client", () => {
           account: "desk-alpha",
           asset: "AAPL",
           maxPosition: "10.00000001",
+          maxShort: "0.5",
         },
       }),
     );
@@ -2848,13 +3335,14 @@ describe("limits client", () => {
         account: "desk-alpha",
         accountGroup: "",
         asset: "AAPL",
-        values: { max_position: "+10.000000010" },
+        values: { max_position: "+10.000000010", max_short: ".50" },
       },
+      "reject",
       "reject",
     );
 
     expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/limits/position?missingAccount=reject",
+      "/app/api/v1/limits/position?missingAccount=reject&missingAsset=reject",
       expect.objectContaining({
         method: "PUT",
         body: JSON.stringify({
@@ -2862,6 +3350,7 @@ describe("limits client", () => {
           account: "desk-alpha",
           asset: "AAPL",
           maxPosition: "+10.000000010",
+          maxShort: ".50",
           mode: "review_with_hold",
         }),
       }),
@@ -2873,8 +3362,51 @@ describe("limits client", () => {
       account: "desk-alpha",
       accountGroup: "",
       asset: "AAPL",
-      values: { max_position: "10.00000001" },
+      values: { max_position: "10.00000001", max_short: "0.5" },
     });
+  });
+
+  it.each([
+    [{ max_position: "7" }, { maxPosition: "7", maxShort: "" }],
+    [{ max_short: "0" }, { maxPosition: "", maxShort: "0" }],
+  ])("sends the unset ceiling of %j empty", async (values, body) => {
+    vi.mocked(fetch).mockImplementation(async () =>
+      jsonResponse({
+        positionLimit: {
+          mode: "reject",
+          scope: "account_asset",
+          account: "desk-alpha",
+          asset: "AAPL",
+          ...body,
+        },
+      }),
+    );
+    const limit: Limit = {
+      policy: "position_limit",
+      mode: "reject",
+      scope: "account_asset",
+      account: "desk-alpha",
+      accountGroup: "",
+      asset: "AAPL",
+      values,
+    };
+    const { addLimit, putLimit } = api();
+    for (const write of [addLimit, putLimit]) {
+      const stored = await write(limit, "reject", "reject");
+      expect(stored.values).toEqual({
+        max_position: body.maxPosition,
+        max_short: body.maxShort,
+      });
+      expect(
+        JSON.parse(String(vi.mocked(fetch).mock.lastCall?.[1]?.body)),
+      ).toEqual({
+        scope: "account_asset",
+        account: "desk-alpha",
+        asset: "AAPL",
+        ...body,
+        mode: "reject",
+      });
+    }
   });
 
   it("reads a position review row and serializes its policy, mode and sort filters", async () => {
@@ -2887,7 +3419,7 @@ describe("limits client", () => {
             scope: "account_asset",
             account: "desk-alpha",
             asset: "AAPL",
-            values: { position: { maxPosition: "10.00000001" } },
+            values: { position: { maxPosition: "10.00000001", maxShort: "" } },
           },
         ],
         total: 1,
@@ -2918,7 +3450,7 @@ describe("limits client", () => {
         account: "desk-alpha",
         accountGroup: "",
         asset: "AAPL",
-        values: { max_position: "10.00000001" },
+        values: { max_position: "10.00000001", max_short: "" },
       },
     ]);
   });
@@ -2926,7 +3458,7 @@ describe("limits client", () => {
   it("keeps review modes on typed rate, position and P&L rows from account state", async () => {
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({
-        account: { code: "desk-alpha" },
+        account: { ...unblocked, code: "desk-alpha" },
         limits: {
           rateLimits: [
             {
@@ -2944,7 +3476,8 @@ describe("limits client", () => {
               scope: "account_asset",
               account: "desk-alpha",
               asset: "AAPL",
-              maxPosition: "0",
+              maxPosition: "",
+              maxShort: "0",
             },
           ],
           spotFundsPnlBoundsLimits: [
@@ -2974,7 +3507,7 @@ describe("limits client", () => {
         account: "desk-alpha",
         accountGroup: "",
         asset: "AAPL",
-        values: { max_position: "0" },
+        values: { max_position: "", max_short: "0" },
       },
       expect.objectContaining({
         policy: "spot_funds_pnl_bounds_kill_switch",
@@ -3186,6 +3719,7 @@ describe("limits client", () => {
           values: { max_orders: "20", window: "1m" },
         },
         "reject",
+        "reject",
       );
 
       expect(fetch).toHaveBeenCalledExactlyOnceWith(
@@ -3234,6 +3768,7 @@ describe("limits client", () => {
           values: { max_orders: "20", window: "1m" },
         },
         "reject",
+        "reject",
       ),
     ).rejects.toMatchObject({
       name: "ApiError",
@@ -3273,6 +3808,7 @@ describe("limits client", () => {
         values: { max_orders: "20", window: "1m" },
       },
       "create",
+      "reject",
     );
 
     expect(fetch).toHaveBeenCalledWith(
@@ -3281,48 +3817,52 @@ describe("limits client", () => {
     );
   });
 
-  it("omits missingAccount for a limit scope without an account axis", async () => {
-    vi.mocked(fetch).mockResolvedValue(
-      jsonResponse({
-        orderSizeLimit: {
+  it.each(["", "   "])(
+    "omits missingAccount for an empty account %j without changing the body",
+    async (account) => {
+      vi.mocked(fetch).mockResolvedValue(
+        jsonResponse({
+          orderSizeLimit: {
+            mode: "reject",
+            scope: "underlying_asset",
+            account,
+            asset: "AAPL",
+            maxQuantity: "10",
+            maxNotional: "",
+          },
+        }),
+      );
+
+      const { putLimit } = api();
+      await putLimit(
+        {
+          policy: "order_size_limit",
           mode: "reject",
           scope: "underlying_asset",
-          account: "",
+          account,
+          accountGroup: "",
           asset: "AAPL",
-          maxQuantity: "10",
-          maxNotional: "",
+          values: { max_quantity: "10" },
         },
-      }),
-    );
+        "reject",
+        "reject",
+      );
 
-    const { putLimit } = api();
-    await putLimit(
-      {
-        policy: "order_size_limit",
-        mode: "reject",
+      expect(fetch).toHaveBeenCalledWith(
+        "/app/api/v1/limits/order-size?missingAsset=reject",
+        expect.any(Object),
+      );
+      const request = vi.mocked(fetch).mock.calls[0][1] as RequestInit;
+      expect(JSON.parse(String(request.body))).toEqual({
         scope: "underlying_asset",
-        account: "",
-        accountGroup: "",
+        mode: "reject",
+        account,
         asset: "AAPL",
-        values: { max_quantity: "10" },
-      },
-      "reject",
-    );
-
-    expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/limits/order-size",
-      expect.any(Object),
-    );
-    const request = vi.mocked(fetch).mock.calls[0][1] as RequestInit;
-    expect(JSON.parse(String(request.body))).toEqual({
-      scope: "underlying_asset",
-      mode: "reject",
-      account: "",
-      asset: "AAPL",
-      maxQuantity: "10",
-      maxNotional: "",
-    });
-  });
+        maxQuantity: "10",
+        maxNotional: "",
+      });
+    },
+  );
 
   it("omits missingAccount for a self-computed PnL bound scoped to an account group", async () => {
     vi.mocked(fetch).mockResolvedValue(
@@ -3351,6 +3891,7 @@ describe("limits client", () => {
         values: { currency: "USD", lower_bound: "-1000", upper_bound: "" },
       },
       "reject",
+      "reject",
     );
 
     expect(fetch).toHaveBeenCalledWith(
@@ -3373,6 +3914,7 @@ describe("limits client", () => {
           asset: "",
           values: { max_orders: "", window: "1m" },
         },
+        "reject",
         "reject",
       ),
     ).rejects.toThrow(
@@ -3410,6 +3952,7 @@ describe("limits client", () => {
           upper_bound: "500",
         },
       },
+      "reject",
       "reject",
     );
 
@@ -3481,6 +4024,7 @@ describe("limits client", () => {
           asset: "",
           values: { currency: "USD", lower_bound: "-1000", upper_bound: "" },
         },
+        "reject",
         "reject",
       );
 
@@ -3620,6 +4164,7 @@ describe("limits client", () => {
             values: { mode: "track_only" },
           },
           "reject",
+          "reject",
         ),
       ).rejects.toThrow(
         "Spot Funds limit mode has no add operation; change it with putLimit.",
@@ -3646,6 +4191,7 @@ describe("limits client", () => {
           values: { mode: "track_only" },
         },
         "create",
+        "reject",
       );
 
       const [url, init] = vi.mocked(fetch).mock.calls[0] as [
@@ -3687,6 +4233,7 @@ describe("limits client", () => {
             values,
           },
           "reject",
+          "reject",
         ),
       ).rejects.toThrow(
         "Spot Funds limit mode must be one of: enforce, review_without_hold, review_with_hold, track_only",
@@ -3726,6 +4273,7 @@ describe("limits client", () => {
             asset: "",
             values: { mode: "enforce" },
           },
+          "reject",
           "reject",
         ),
       ).rejects.toThrow(message);
@@ -3811,8 +4359,12 @@ describe("append-only list clients", () => {
         jsonResponse({
           [list]: [
             {
+              source: "api",
               id: "row-1",
+              signed: false,
+              dropCopy: false,
               leavesQuantity: "0",
+              amountKind: "quantity",
               venueConnection: "desk:primary",
             },
           ],
@@ -3835,8 +4387,12 @@ describe("append-only list clients", () => {
           jsonResponse({
             [list]: [
               {
+                source: "api",
                 id: "row-1",
+                signed: false,
+                dropCopy: false,
                 leavesQuantity: "0",
+                amountKind: "quantity",
                 ...(venueConnection === undefined ? {} : { venueConnection }),
               },
             ],
@@ -3853,6 +4409,38 @@ describe("append-only list clients", () => {
       },
     );
   });
+
+  it.each([
+    { status: "unknown", outcome: { accepted: {} } },
+    {
+      status: "accepted",
+      outcome: { rejected: { code: "invalid", reason: "invalid" } },
+    },
+    { status: "rejected", outcome: { accepted: {} } },
+    { status: "accepted", outcome: { accepted: { realizedPnlResult: "0" } } },
+    { status: "accepted", outcome: { accepted: {}, rejected: {} } },
+  ])(
+    "rejects a malformed adjustment instead of reporting success %o",
+    async (fields) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({
+          adjustments: [
+            {
+              id: "adj-1",
+              account: "desk",
+              at: "2026-01-01T00:00:00Z",
+              source: "api",
+              request: { type: "deposit", asset: "USD" },
+              ...fields,
+            },
+          ],
+        }),
+      );
+      await expect(api().fetchAdjustmentsPage()).rejects.toMatchObject({
+        code: "internal",
+      });
+    },
+  );
 
   it("normalizes adjustments, trades, and audit keyset envelopes", async () => {
     const officerApi = api();
@@ -3874,8 +4462,15 @@ describe("append-only list clients", () => {
               },
               outcome: {
                 accepted: {
+                  shortProceeds: [],
                   realizedPnlResult: { delta: "-12.50", result: "-12.50" },
-                  RealizedPnlHaltReason: "arithmetic_overflow",
+                  balanceDelta: "0",
+                  balanceResult: "0",
+                  heldDelta: "0",
+                  heldResult: "0",
+                  incomingDelta: "0",
+                  incomingResult: "0",
+                  realizedPnlHaltReason: "arithmetic_overflow",
                 },
               },
             },
@@ -3900,6 +4495,7 @@ describe("append-only list clients", () => {
               lockPrice: "99",
             },
             {
+              source: "api",
               id: "trd-legacy-order-alias",
               orderExternalId: "ord-legacy",
             },
@@ -4000,7 +4596,10 @@ describe("append-only list clients", () => {
     });
     expect(trades).toMatchObject({
       total: 4,
-      items: [{ id: "trd-1" }, { id: "trd-legacy-order-alias", order: "" }],
+      items: [
+        { id: "trd-1" },
+        { source: "api", id: "trd-legacy-order-alias", order: "" },
+      ],
     });
     expect(audit).toMatchObject({
       total: 5,
@@ -4058,11 +4657,12 @@ describe("append-only list clients", () => {
       "desk-alpha",
       { type: "deposit", asset: "USD" },
       "reject",
+      "reject",
     );
 
     expect(result).toBeNull();
     expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/accounts/desk-alpha/adjustments?missingAccount=reject",
+      "/app/api/v1/accounts/desk-alpha/adjustments?missingAccount=reject&missingAsset=reject",
       expect.objectContaining({ method: "POST" }),
     );
   });
@@ -4082,15 +4682,31 @@ describe("append-only list clients", () => {
           source: "panel",
           status: "accepted",
           request: body,
-          outcome: { accepted: { balanceDelta: "-25", balanceResult: "75" } },
+          outcome: {
+            accepted: {
+              shortProceeds: [],
+              balanceDelta: "-25",
+              balanceResult: "75",
+              heldDelta: "0",
+              heldResult: "0",
+              incomingDelta: "0",
+              incomingResult: "0",
+              realizedPnlResult: { delta: "0", result: "0" },
+            },
+          },
         },
       }),
     );
 
-    const result = await api().createAdjustment("desk-alpha", body, "reject");
+    const result = await api().createAdjustment(
+      "desk-alpha",
+      body,
+      "reject",
+      "reject",
+    );
 
     expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/accounts/desk-alpha/adjustments?missingAccount=reject",
+      "/app/api/v1/accounts/desk-alpha/adjustments?missingAccount=reject&missingAsset=reject",
       expect.objectContaining({ method: "POST", body: JSON.stringify(body) }),
     );
     expect(result?.request).toMatchObject({ type: "withdrawal", asset: "USD" });
@@ -4134,10 +4750,11 @@ describe("append-only list clients", () => {
       "desk-alpha",
       { type: "deposit", asset: "USD" },
       "create",
+      "reject",
     );
 
     expect(fetch).toHaveBeenCalledWith(
-      "/app/api/v1/accounts/desk-alpha/adjustments?missingAccount=create",
+      "/app/api/v1/accounts/desk-alpha/adjustments?missingAccount=create&missingAsset=reject",
       expect.objectContaining({ method: "POST" }),
     );
   });
@@ -4160,6 +4777,7 @@ describe("append-only list clients", () => {
       api().createAdjustment(
         "acc-1",
         { type: "deposit", asset: "USD" },
+        "reject",
         "reject",
       ),
     ).rejects.toMatchObject({
@@ -4185,12 +4803,16 @@ describe("append-only list clients", () => {
     );
 
     await expect(
-      api().upsertTradingInstrument("alpaca-1", {
-        externalSymbol: "BTC/USDT",
-        baseAsset: "BTC",
-        quoteAsset: "USDT",
-        enabled: true,
-      }),
+      api().upsertTradingInstrument(
+        "alpaca-1",
+        {
+          externalSymbol: "BTC/USDT",
+          baseAsset: "BTC",
+          quoteAsset: "USDT",
+          enabled: true,
+        },
+        "reject",
+      ),
     ).rejects.toMatchObject({
       name: "ApiError",
       code: "asset_missing",
@@ -4733,8 +5355,34 @@ describe("backup client", () => {
   });
 });
 
+describe("MCP command permissions", () => {
+  it.each(["mutating", "protective", "implemented", "enabled"])(
+    "refuses a command without %s",
+    async (key) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({
+          commands: [
+            {
+              name: "submit_order",
+              mutating: true,
+              protective: false,
+              implemented: true,
+              enabled: true,
+              [key]: undefined,
+            },
+          ],
+        }),
+      );
+      await expect(api().getMcpCommands()).rejects.toMatchObject({
+        code: "internal",
+        message: `Invalid or missing ${key} in the API response`,
+      });
+    },
+  );
+});
+
 describe("market-data client settings payloads", () => {
-  it("normalizes the synthetic inverse flag to a required boolean", async () => {
+  it("rejects an unknown market-data diagnostic level", async () => {
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse({
         marketData: {
@@ -4745,12 +5393,86 @@ describe("market-data client settings payloads", () => {
               provider: "ib",
               label: "IB Gateway",
               enabled: true,
+              verifiesSymbols: false,
+              searchesSymbols: false,
+              instruments: [],
+              diagnostics: [
+                {
+                  level: "critical",
+                  code: "feed",
+                  kind: "provider",
+                  title: "Unavailable",
+                  detail: "No access",
+                  at: "2026-10-13T08:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    await expect(api().fetchMarketData()).rejects.toThrow(/diagnostic/i);
+  });
+
+  it.each([undefined, null, 0, "false"])(
+    "rejects an invalid quote stale flag %s",
+    async (stale) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({
+          marketData: {
+            restartRequired: false,
+            instances: [
+              {
+                enabled: true,
+                verifiesSymbols: true,
+                searchesSymbols: true,
+                instruments: [
+                  {
+                    externalSymbol: "EURUSD",
+                    enabled: true,
+                    syntheticInverse: false,
+                    stale,
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+      await expect(api().fetchMarketData()).rejects.toMatchObject({
+        code: "internal",
+        message: "Invalid or missing stale in the API response",
+      });
+    },
+  );
+
+  it("keeps the explicit synthetic inverse and stale flags", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({
+        marketData: {
+          restartRequired: false,
+          providers: [],
+          instances: [
+            {
+              id: "ib-1",
+              provider: "ib",
+              label: "IB Gateway",
+              enabled: true,
+              verifiesSymbols: true,
+              searchesSymbols: true,
               instruments: [
                 {
                   externalSymbol: "EURUSD",
+                  enabled: true,
+                  stale: true,
                   syntheticInverse: true,
                 },
-                { externalSymbol: "AAPL" },
+                {
+                  externalSymbol: "AAPL",
+                  enabled: true,
+                  stale: false,
+                  syntheticInverse: false,
+                },
               ],
             },
           ],
@@ -4761,8 +5483,8 @@ describe("market-data client settings payloads", () => {
     const result = await api().fetchMarketData();
 
     expect(result.instances[0]?.instruments).toMatchObject([
-      { externalSymbol: "EURUSD", syntheticInverse: true },
-      { externalSymbol: "AAPL", syntheticInverse: false },
+      { externalSymbol: "EURUSD", syntheticInverse: true, stale: true },
+      { externalSymbol: "AAPL", syntheticInverse: false, stale: false },
     ]);
   });
 
@@ -5122,6 +5844,7 @@ describe("normalizeSigningKeysStatus", () => {
       keys: [
         {
           keyId: "key-1",
+          alg: "ed25519",
           fingerprint: "aa:bb",
           createdAt: "2026-01-01T00:00:00Z",
           active: true,
@@ -5135,43 +5858,24 @@ describe("normalizeSigningKeysStatus", () => {
     expect(result.eSignEnabled).toBe(true);
   });
 
-  it("normalizes snake_case wire shape", () => {
-    const result = normalizeSigningKeysStatus({
-      keys: [
-        {
-          key_id: "key-2",
-          fingerprint: "cc:dd",
-          created_at: "2026-02-01T00:00:00Z",
-          active: false,
-        },
-      ],
-      config: { no_esign: "1" },
+  it("keeps explicitly disabled signing distinct from missing configuration", () => {
+    expect(
+      normalizeSigningKeysStatus({ keys: [], config: { noESign: true } }),
+    ).toEqual({
+      keys: [],
+      eSignEnabled: false,
     });
-    expect(result.keys[0].keyId).toBe("key-2");
-    expect(result.keys[0].active).toBe(false);
-    expect(result.eSignEnabled).toBe(false);
   });
 
-  it("returns empty keys and eSignEnabled=true for empty input", () => {
-    const result = normalizeSigningKeysStatus({});
-    expect(result.keys).toHaveLength(0);
-    expect(result.eSignEnabled).toBe(true);
-  });
-
-  it("tolerates PascalCase wire shape", () => {
-    const result = normalizeSigningKeysStatus({
-      keys: [
-        {
-          KeyId: "key-3",
-          Fingerprint: "ee:ff",
-          CreatedAt: "2026-03-01T00:00:00Z",
-          Active: true,
-        },
-      ],
-      config: { NoESign: false },
-    });
-    expect(result.keys[0].keyId).toBe("key-3");
-    expect(result.eSignEnabled).toBe(true);
+  it.each([
+    {},
+    { keys: [] },
+    { keys: [], config: { noESign: "0" } },
+    { keys: [], config: { no_esign: "1" } },
+    { keys: [{}], config: { noESign: false } },
+    { Keys: [], Config: { NoESign: false } },
+  ])("rejects malformed signing state %o", (value) => {
+    expect(() => normalizeSigningKeysStatus(value)).toThrow(ApiError);
   });
 });
 
@@ -5186,6 +5890,7 @@ describe("signing-keys HTTP calls", () => {
         keys: [
           {
             keyId: "k1",
+            alg: "ed25519",
             fingerprint: "11:22",
             createdAt: "2026-01-01T00:00:00Z",
             active: true,
@@ -5208,11 +5913,11 @@ describe("signing-keys HTTP calls", () => {
       JSON.stringify({
         key: {
           keyId: "new-key",
+          alg: "ed25519",
           fingerprint: "33:44",
           createdAt: "2026-01-01T00:00:00Z",
           active: true,
         },
-        publicKey: "-----BEGIN PUBLIC KEY-----\ntest\n-----END PUBLIC KEY-----",
       }),
       { status: 200, headers: { "Content-Type": "application/json" } },
     );
@@ -5243,7 +5948,7 @@ describe("signing-keys HTTP calls", () => {
       expect.objectContaining({ method: "POST" }),
     );
     expect(result.key.keyId).toBe("new-key");
-    expect(result.publicKey).toContain("BEGIN PUBLIC KEY");
+    expect(result.key.alg).toBe("ed25519");
   });
 
   it("importSigningKey calls POST /signing/keys/import with key and format", async () => {
@@ -5415,9 +6120,37 @@ describe("event reproduction client", () => {
     });
   });
 
-  it("decodes a snake_case signed envelope", async () => {
+  it("preserves a blank stored envelope and its decode reason", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
+        event: { id: "evt-1", order: "ord-1", source: "api", signed: true },
+        attestation: {
+          signedEnvelope: "",
+          keyId: "key-1",
+          alg: "ed25519",
+          signed: true,
+          requestType: "submit",
+          mode: "hold",
+          issuedAt: "",
+        },
+        eSign: { alg: "ed25519", noESign: false, signed: true },
+        request: null,
+        response: null,
+        canonicalApproval: null,
+        publicKey: null,
+        signature: "",
+        reason: "stored envelope cannot be decoded",
+      }),
+    );
+    const result = await fetchEventReproduction("ord-1", "evt-1");
+    expect(result.attestation?.signedEnvelope).toBe("");
+    expect(result.reason).toBe("stored envelope cannot be decoded");
+  });
+
+  it("rejects a snake_case signed envelope", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({
+        event: { id: "evt-1", source: "api" },
         attestation: {
           signed_envelope: "env-snake-envelope",
           mode: "hold",
@@ -5425,9 +6158,9 @@ describe("event reproduction client", () => {
       }),
     );
 
-    const result = await fetchEventReproduction("ord-1", "evt-1");
-
-    expect(result.attestation?.signedEnvelope).toBe("env-snake-envelope");
+    await expect(
+      fetchEventReproduction("ord-1", "evt-1"),
+    ).rejects.toBeInstanceOf(ApiError);
   });
 
   it("rejects an attestation with an unknown submit mode", async () => {
@@ -5463,9 +6196,75 @@ describe("event reproduction client", () => {
     });
   });
 
-  it("decodes a snake_case signed approval response", async () => {
+  it.each([
+    { name: "without details", details: {}, valid: true },
+    {
+      name: "with a review mark",
+      details: {
+        reviews: [
+          {
+            policy: "order-size",
+            scope: "order",
+            code: "max_order_size",
+            mode: "review_without_hold",
+            reason: "order too large",
+            details: "qty=100",
+          },
+        ],
+      },
+      valid: false,
+    },
+  ])(
+    "reads the submitted event's empty verdict $name",
+    async ({ details, valid }) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({
+          event: {
+            id: "evt-1",
+            source: "api",
+            type: "submitted",
+            signed: false,
+          },
+          attestation: null,
+          publicKey: null,
+          eSign: { alg: "", noESign: false, signed: false },
+          response: {
+            submitResponse: {
+              signedApproval: "env-submitted",
+              keyId: "key-1",
+              id: "ord-1",
+              verdict: "",
+              ...details,
+            },
+          },
+        }),
+      );
+
+      const result = fetchEventReproduction("ord-1", "evt-1");
+      if (valid) {
+        expect((await result).response?.submitResponse).toEqual({
+          signedApproval: "env-submitted",
+          keyId: "key-1",
+          id: "ord-1",
+          verdict: "",
+          reasons: [],
+          reviews: [],
+        });
+      } else {
+        await expect(result).rejects.toMatchObject({
+          message: "Inconsistent order verdict in the API response",
+        });
+      }
+    },
+  );
+
+  it("refuses a noncanonical signed approval response", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
+        event: { id: "evt-1", source: "api" },
+        attestation: null,
+        publicKey: null,
+        eSign: { alg: "", noESign: false, signed: false },
         response: {
           submitResponse: {
             signed_approval: "env-snake-response",
@@ -5477,20 +6276,23 @@ describe("event reproduction client", () => {
       }),
     );
 
-    const result = await fetchEventReproduction("ord-1", "evt-1");
-
-    expect(result.response?.submitResponse?.signedApproval).toBe(
-      "env-snake-response",
-    );
+    await expect(
+      fetchEventReproduction("ord-1", "evt-1"),
+    ).rejects.toMatchObject({ code: "internal" });
   });
 
   it("fetchEventReproduction ignores legacy order aliases", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
         event: {
+          source: "api",
           id: "evt-legacy-order-alias",
+          signed: false,
           orderExternalId: "ord-legacy",
         },
+        eSign: { alg: "", noESign: false, signed: false },
+        attestation: null,
+        publicKey: null,
       }),
     );
 
@@ -5571,6 +6373,7 @@ describe("event reproduction client", () => {
         },
         response: {
           executionReport: {
+            id: "report-1",
             result: {
               blocks: [
                 {
@@ -5581,17 +6384,7 @@ describe("event reproduction client", () => {
                   details: "limit=-1000",
                 },
               ],
-              outcomes: [
-                {
-                  asset: "AAPL",
-                  balanceDelta: "10",
-                  balanceResult: "10",
-                  heldDelta: "0",
-                  heldResult: "0",
-                  incomingDelta: "0",
-                  incomingResult: "0",
-                },
-              ],
+              outcomes: [],
             },
             signedAttestation: "env-fill",
             attestationKeyId: "key-1",
@@ -5624,21 +6417,7 @@ describe("event reproduction client", () => {
     expect(result.response?.executionReport?.signedAttestation).toBe(
       "env-fill",
     );
-    // The per-asset outcomes surface through the reproduction facet verbatim.
-    expect(result.response?.executionReport?.outcomes).toEqual([
-      {
-        asset: "AAPL",
-        balanceDelta: "10",
-        balanceResult: "10",
-        heldDelta: "0",
-        heldResult: "0",
-        incomingDelta: "0",
-        incomingResult: "0",
-        realizedPnlDelta: "",
-        realizedPnlResult: "",
-        averageEntryPrice: "",
-      },
-    ]);
+    expect(result.response?.executionReport?.outcomes).toEqual([]);
     expect(result.request?.result?.orderStatus).toBe("filled");
     expect(result.request?.executionReport).toMatchObject({
       lockPrice: "149.75",
@@ -5672,7 +6451,7 @@ describe("event reproduction client", () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
         requestType: "",
-        event: { id: "evt-bare", signed: false },
+        event: { source: "api", id: "evt-bare", signed: false },
         attestation: null,
         request: null,
         response: null,
@@ -5690,6 +6469,20 @@ describe("event reproduction client", () => {
     expect(result.canonicalApproval).toBeNull();
     expect(result.publicKey).toBeNull();
     expect(result.reason).toBe("event has no persisted attestation envelope");
+  });
+
+  it.each([
+    null,
+    { keyId: "other", alg: "ed25519", key: "key", format: "raw-base64" },
+    { keyId: "key-9", alg: "unknown", key: "key", format: "raw-base64" },
+    { keyId: "key-9", alg: "ed25519", key: "", format: "raw-base64" },
+    { keyId: "key-9", alg: "ed25519", key: "key", format: "openssh" },
+    { keyId: "key-9", alg: "ed25519", key: "key", format: "unknown" },
+  ])("rejects missing or unexpected public material %o", async (value) => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(value));
+    await expect(
+      fetchPublicKeyById("key-9", "raw-base64"),
+    ).rejects.toBeInstanceOf(ApiError);
   });
 
   it("fetchPublicKeyById requests the per-key endpoint with format", async () => {
@@ -5736,8 +6529,18 @@ describe("order check client", () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
         check: {
+          verdict: "reject",
+          held: false,
           passed: false,
-          rejects: [],
+          rejects: [
+            {
+              code: "pnl_bound_breached",
+              scope: "account",
+              policy: "spot_funds_pnl_bounds_kill_switch",
+              reason: "lower bound breached",
+              details: "realized=-1500,lower=-1000",
+            },
+          ],
           wouldDisplayPrice: "",
           wouldBlock: {
             account: "acc-1",
@@ -5777,483 +6580,192 @@ describe("order check client", () => {
 // Orders - submit creates a signed approval envelope and addresses by external id
 // ---------------------------------------------------------------------------
 
-describe("Orders createOrder submit lifecycle", () => {
-  function approvalResponse(
-    orderExternalId = "ord_alpha_0000000001",
-  ): Response {
-    return new Response(
-      JSON.stringify({
-        signedApproval: "approval-envelope",
-        keyId: "key-1",
-        id: orderExternalId,
-        verdict: "accept",
-      }),
-      { status: 201, headers: { "Content-Type": "application/json" } },
-    );
-  }
+describe("Orders submit lifecycle", () => {
+  const request = {
+    account: "desk-alpha",
+    baseAsset: "AAPL",
+    quoteAsset: "USD",
+    side: "buy",
+    amountKind: "volume",
+    amountValue: "100",
+    id: "ord_supplied_000001",
+    mode: "hold",
+  } as const;
+  const approval = {
+    id: request.id,
+    signedApproval: "approval-envelope",
+    keyId: "key-1",
+    verdict: "accept",
+  };
+  const reason = {
+    code: "max_order_size",
+    scope: "order",
+    policy: "order-size",
+    reason: "order too large",
+    details: "qty=100",
+  };
+  const mark = { ...reason, mode: "review_with_hold" };
 
-  function wrappedApprovalResponse(
-    orderExternalId = "ord_alpha_0000000001",
-  ): Response {
-    return new Response(
-      JSON.stringify({
-        approval: {
-          signedApproval: "approval-envelope",
-          keyId: "key-1",
-          id: orderExternalId,
-          verdict: "accept",
-        },
-      }),
-      { status: 201, headers: { "Content-Type": "application/json" } },
+  it("preserves a whitespace order id", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({ ...approval, id: " " }),
     );
-  }
-
-  function orderResponse(
-    orderExternalId = "ord_alpha_0000000001",
-    dropCopy = false,
-  ): Response {
-    return new Response(
-      JSON.stringify({
-        order: {
-          id: orderExternalId,
-          account: "desk-alpha",
-          at: "2026-01-01T00:00:00Z",
-          source: "panel",
-          baseAsset: "AAPL",
-          quoteAsset: "USD",
-          side: "buy",
-          amountKind: "quantity",
-          amountValue: "100",
-          leavesQuantity: "100",
-          price: "0",
-          status: "accepted",
-          displayPrice: "",
-          dropCopy,
-        },
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } },
-    );
-  }
-
-  it("submits through /orders/submit and fetches the created external id", async () => {
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(approvalResponse())
-      .mockResolvedValueOnce(orderResponse());
-    const { createOrder } = api();
-    const result = await createOrder(
-      {
-        account: "desk-alpha",
-        baseAsset: "AAPL",
-        quoteAsset: "USD",
-        side: "buy",
-        amountKind: "quantity",
-        amountValue: "100",
-      },
-      "reject",
-    );
-    expect(result.approval).toMatchObject({
-      signedApproval: "approval-envelope",
-      keyId: "key-1",
-      id: "ord_alpha_0000000001",
-      verdict: "accept",
-      reasons: [],
-    });
-    expect(fetch).toHaveBeenNthCalledWith(
-      1,
-      "/app/api/v1/orders/submit?missingAccount=reject",
-      expect.objectContaining({
-        body: JSON.stringify({
-          account: "desk-alpha",
-          baseAsset: "AAPL",
-          quoteAsset: "USD",
-          side: "buy",
-          amountKind: "quantity",
-          amountValue: "100",
-        }),
-      }),
-    );
-    expect(fetch).toHaveBeenNthCalledWith(
-      2,
-      "/app/api/v1/orders/ord_alpha_0000000001",
-      expect.any(Object),
-    );
+    const result = await api().submitOrder(request, "reject");
+    expect(result.id).toBe(" ");
   });
 
-  it("decodes a snake_case signed approval", async () => {
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            signed_approval: "approval-envelope-snake",
-            keyId: "key-1",
-            id: "ord_alpha_0000000001",
-            verdict: "accept",
-          }),
-          { status: 201, headers: { "Content-Type": "application/json" } },
-        ),
-      )
-      .mockResolvedValueOnce(orderResponse());
-
-    const { createOrder } = api();
-    const result = await createOrder(
-      {
-        account: "desk-alpha",
-        baseAsset: "AAPL",
-        quoteAsset: "USD",
-        side: "buy",
-        amountKind: "quantity",
-        amountValue: "100",
-      },
-      "reject",
-    );
-
-    expect(result.approval?.signedApproval).toBe("approval-envelope-snake");
-  });
-
-  it("routes drop-copy orders through the distinct endpoint", async () => {
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            id: "ord_drop_copy_000001",
-            status: "committed",
-          }),
-          { status: 201, headers: { "Content-Type": "application/json" } },
-        ),
-      )
-      .mockResolvedValueOnce(orderResponse("ord_drop_copy_000001", true));
-    const { createOrder } = api();
-
-    const result = await createOrder(
-      {
-        account: "desk-alpha",
-        baseAsset: "AAPL",
-        quoteAsset: "USD",
-        side: "buy",
-        amountKind: "quantity",
-        amountValue: "100",
-        id: "ord_drop_copy_000001",
-        mode: "drop_copy",
-      },
-      "create",
-    );
-
-    expect(result.order.dropCopy).toBe(true);
-    expect(fetch).toHaveBeenNthCalledWith(
-      1,
-      "/app/api/v1/orders/drop-copy/submit?missingAccount=create",
-      expect.objectContaining({
-        body: JSON.stringify({
-          account: "desk-alpha",
-          baseAsset: "AAPL",
-          quoteAsset: "USD",
-          side: "buy",
-          amountKind: "quantity",
-          amountValue: "100",
-          id: "ord_drop_copy_000001",
-        }),
-      }),
-    );
-    expect(result.approval).toBeUndefined();
-  });
-
-  it("keeps the drop-copy status when detail enrichment fails", async () => {
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            id: "ord_drop_copy_fallback",
-            status: "committed",
-          }),
-          { status: 201, headers: { "Content-Type": "application/json" } },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: { message: "store down" } }), {
-          status: 500,
-          headers: { "Content-Type": "application/json" },
+  it.each([undefined, null, "", "unknown"])(
+    "rejects invalid amount kind %s",
+    async (amountKind) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({
+          orders: [
+            { id: request.id, source: "api", leavesQuantity: "1", amountKind },
+          ],
         }),
       );
-    const { createOrder } = api();
-
-    const result = await createOrder(
-      {
-        account: "desk-alpha",
-        baseAsset: "AAPL",
-        quoteAsset: "USD",
-        side: "buy",
-        amountKind: "quantity",
-        amountValue: "100",
-        price: "10",
-        id: "ord_drop_copy_fallback",
-        mode: "drop_copy",
-      },
-      "create",
-    );
-
-    expect(result.order).toMatchObject({
-      id: "ord_drop_copy_fallback",
-      status: "committed",
-      source: "panel",
-      leavesQuantity: "100",
-      dropCopy: true,
-      signed: false,
-    });
-    expect(result.approval).toBeUndefined();
-    expect(result.warning).toContain(
-      "Order was created, but detail enrichment failed",
-    );
-  });
-
-  it("sends caller-supplied id and hold mode", async () => {
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(approvalResponse("ord_supplied_000001"))
-      .mockResolvedValueOnce(orderResponse("ord_supplied_000001"));
-    const controller = new AbortController();
-    const { createOrder } = api();
-    await createOrder(
-      {
-        id: "ord_supplied_000001",
-        account: "desk-alpha",
-        baseAsset: "AAPL",
-        quoteAsset: "USD",
-        side: "buy",
-        amountKind: "quantity",
-        amountValue: "100",
-        mode: "hold",
-      },
-      "reject",
-      controller.signal,
-    );
-    expect(fetch).toHaveBeenNthCalledWith(
-      1,
-      "/app/api/v1/orders/submit?missingAccount=reject",
-      expect.objectContaining({
-        body: JSON.stringify({
-          id: "ord_supplied_000001",
-          account: "desk-alpha",
-          baseAsset: "AAPL",
-          quoteAsset: "USD",
-          side: "buy",
-          amountKind: "quantity",
-          amountValue: "100",
-          mode: "hold",
-        }),
-        signal: controller.signal,
-      }),
-    );
-    expect(fetch).toHaveBeenNthCalledWith(
-      2,
-      "/app/api/v1/orders/ord_supplied_000001",
-      expect.objectContaining({
-        signal: controller.signal,
-      }),
-    );
-  });
-
-  it("normalizes wrapped approval envelopes", async () => {
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(wrappedApprovalResponse("ord_wrapped_0000001"))
-      .mockResolvedValueOnce(orderResponse("ord_wrapped_0000001"));
-    const { createOrder } = api();
-    const result = await createOrder(
-      {
-        account: "desk-alpha",
-        baseAsset: "AAPL",
-        quoteAsset: "USD",
-        side: "buy",
-        amountKind: "quantity",
-        amountValue: "100",
-      },
-      "reject",
-    );
-    expect(result.order.id).toBe("ord_wrapped_0000001");
-    expect(fetch).toHaveBeenNthCalledWith(
-      2,
-      "/app/api/v1/orders/ord_wrapped_0000001",
-      expect.any(Object),
-    );
-  });
-
-  it.each(["reject", "review"])(
-    "normalizes submitResponse %s verdict and reasons",
-    async (verdict) => {
-      vi.mocked(fetch)
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({
-              order: { id: "ord_rejected_0000001" },
-              submitResponse: {
-                signedApproval: "reject-envelope",
-                keyId: "key-1",
-                id: "ord_rejected_0000001",
-                verdict,
-                reasons: [
-                  {
-                    code: "max_order_size",
-                    scope: "order",
-                    policy: "order-size",
-                    reason: "order too large",
-                    details: "qty=100",
-                  },
-                ],
-              },
-            }),
-            { status: 201, headers: { "Content-Type": "application/json" } },
-          ),
-        )
-        .mockResolvedValueOnce(orderResponse("ord_rejected_0000001"));
-      const { createOrder } = api();
-      const result = await createOrder(
-        {
-          account: "desk-alpha",
-          baseAsset: "AAPL",
-          quoteAsset: "USD",
-          side: "buy",
-          amountKind: "quantity",
-          amountValue: "100",
-        },
-        "reject",
-      );
-      expect(result.approval).toEqual({
-        signedApproval: "reject-envelope",
-        reviews: [],
-        keyId: "key-1",
-        id: "ord_rejected_0000001",
-        verdict,
-        reasons: [
-          {
-            code: "max_order_size",
-            scope: "order",
-            policy: "order-size",
-            reason: "order too large",
-            details: "qty=100",
-          },
-        ],
+      await expect(api().fetchOrders()).rejects.toMatchObject({
+        code: "internal",
+        message: "Invalid order amount kind in the API response",
       });
     },
   );
 
   it.each([
-    ["defer", '"defer"'],
-    [undefined, "undefined"],
-    ["", '""'],
+    approval,
+    { ...approval, verdict: "review", reviews: [mark] },
+    { ...approval, verdict: "reject", reasons: [reason] },
   ])(
-    "reports an invalid submitResponse verdict %j",
-    async (verdict, received) => {
-      vi.mocked(fetch)
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify({
-              order: { id: "ord_invalid_0000001" },
-              submitResponse: {
-                signedApproval: "order-envelope",
-                keyId: "key-1",
-                id: "ord_invalid_0000001",
-                verdict,
-              },
-            }),
-            { status: 201, headers: { "Content-Type": "application/json" } },
-          ),
-        )
-        .mockResolvedValueOnce(orderResponse("ord_invalid_0000001"));
-      const { createOrder } = api();
-      const result = createOrder(
-        {
-          account: "desk-alpha",
-          baseAsset: "AAPL",
-          quoteAsset: "USD",
-          side: "buy",
-          amountKind: "quantity",
-          amountValue: "100",
-        },
-        "reject",
+    "returns the server decision without creating a local order or reading it back: %j",
+    async (response) => {
+      vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(response));
+      const signal = new AbortController().signal;
+      const result = await api().submitOrder(request, "reject", signal);
+      expect(result).toEqual({
+        id: approval.id,
+        approval: { reviews: [], reasons: [], ...response },
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledWith(
+        "/app/api/v1/orders/submit?missingAccount=reject",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify(request),
+          signal,
+        }),
       );
-      await expect(result).rejects.toBeInstanceOf(ApiError);
-      await expect(result).rejects.toMatchObject({
+    },
+  );
+
+  it("returns the drop-copy status from its own endpoint", async () => {
+    const response = { id: request.id, status: "committed" };
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(response));
+    const result = await api().submitOrder(
+      { ...request, mode: "drop_copy" },
+      "create",
+    );
+    expect(result).toEqual(response);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(
+      "/app/api/v1/orders/drop-copy/submit?missingAccount=create",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ ...request, mode: undefined }),
+      }),
+    );
+  });
+
+  it.each([
+    { approval },
+    { submitResponse: approval },
+    { ...approval, signedApproval: undefined, signed_approval: "wrong" },
+    { ...approval, id: "" },
+    { ...approval, signedApproval: "" },
+    { ...approval, id: undefined },
+    { ...approval, verdict: "defer" },
+    { ...approval, verdict: "" },
+    { ...approval, verdict: undefined },
+    { ...approval, verdict: "review" },
+    { ...approval, verdict: "reject" },
+    { ...approval, reviews: [mark] },
+    { ...approval, reasons: {} },
+  ])(
+    "rejects malformed or contradictory submit results %j",
+    async (response) => {
+      vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(response));
+      await expect(api().submitOrder(request, "reject")).rejects.toMatchObject({
         code: "internal",
-        message: expect.stringContaining(received),
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([undefined, null, "", "unknown"])(
+    "rejects unknown order source %s",
+    async (source) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({
+          orders: [
+            {
+              id: request.id,
+              leavesQuantity: "1",
+              amountKind: "quantity",
+              source,
+            },
+          ],
+        }),
+      );
+      await expect(api().fetchOrders()).rejects.toMatchObject({
+        code: "internal",
+        message: "Invalid record source in the API response",
       });
     },
   );
 
-  it("normalizes displayPrice from the fetched order", async () => {
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(approvalResponse())
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            order: {
-              id: "ord_alpha_0000000001",
-              account: "desk-alpha",
-              at: "2026-01-01T00:00:00Z",
-              source: "panel",
-              baseAsset: "AAPL",
-              quoteAsset: "USD",
-              side: "buy",
+  it.each(["dropCopy", "signed"])(
+    "rejects an incomplete order without %s",
+    async (key) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({
+          orders: [
+            {
+              id: request.id,
+              leavesQuantity: "1",
               amountKind: "quantity",
-              amountValue: "100",
-              leavesQuantity: "100",
-              price: "0",
-              status: "accepted",
-              displayPrice: "101.20",
+              source: "api",
+              dropCopy: false,
+              signed: true,
+              [key]: undefined,
             },
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-      );
-    const { createOrder } = api();
-    const result = await createOrder(
-      {
-        account: "desk-alpha",
-        baseAsset: "AAPL",
-        quoteAsset: "USD",
-        side: "buy",
-        amountKind: "quantity",
-        amountValue: "100",
-      },
-      "reject",
-    );
-    expect(result.order.displayPrice).toBe("101.20");
-    expect(result.warning).toBeUndefined();
-  });
-
-  it("returns a created-order warning when detail enrichment fails", async () => {
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(approvalResponse())
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: { message: "store down" } }), {
-          status: 500,
-          headers: { "Content-Type": "application/json" },
+          ],
         }),
       );
-    const { createOrder } = api();
-    const result = await createOrder(
-      {
-        account: "desk-alpha",
-        baseAsset: "AAPL",
-        quoteAsset: "USD",
-        side: "buy",
-        amountKind: "quantity",
-        amountValue: "100",
-      },
-      "reject",
-    );
+      await expect(api().fetchOrders()).rejects.toMatchObject({
+        code: "internal",
+        message: `Invalid or missing ${key} in the API response`,
+      });
+    },
+  );
 
-    expect(result.order).toMatchObject({
-      id: "ord_alpha_0000000001",
-      account: "desk-alpha",
-      baseAsset: "AAPL",
-      quoteAsset: "USD",
-      side: "buy",
-      amountKind: "quantity",
-      amountValue: "100",
-      leavesQuantity: "100",
-      price: "0",
-      status: "submitted",
-    });
-    expect(result.warning).toContain(
-      "Order was created, but detail enrichment failed",
+  it("keeps the display price returned by order detail", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({
+        order: {
+          id: request.id,
+          source: "api",
+          signed: false,
+          dropCopy: false,
+          status: "committed",
+          displayPrice: "101.20",
+          leavesQuantity: "1",
+          amountKind: "quantity",
+        },
+        events: [],
+        trades: [],
+      }),
+    );
+    expect((await api().fetchOrderDetail(request.id)).order.displayPrice).toBe(
+      "101.20",
     );
   });
 
@@ -6287,6 +6799,50 @@ describe("Orders createOrder submit lifecycle", () => {
 });
 
 describe("Orders submitExecutionReport", () => {
+  const receipt = {
+    id: "report-1",
+    signed: false,
+    result: { blocks: [], outcomes: [] },
+  };
+  it("preserves a whitespace execution report id", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({ ...receipt, id: " " }),
+    );
+    const result = await submitExecutionReport("order", {
+      status: "submitted",
+    });
+    expect(result.id).toBe(" ");
+  });
+  it.each([
+    null,
+    {},
+    { ...receipt, id: "" },
+    { ...receipt, signed: true },
+    { ...receipt, signed: "false" },
+    { ...receipt, result: { blocks: [] } },
+    { ...receipt, result: { outcomes: [] } },
+    { ...receipt, result: { outcomes: [{}], blocks: [] } },
+    { ...receipt, result: { outcomes: [], blocks: [null] } },
+  ])("rejects incomplete execution receipts %o", async (response) => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(response));
+    await expect(
+      submitExecutionReport("order", { status: "submitted" }),
+    ).rejects.toMatchObject({ code: "internal" });
+  });
+  it("accepts an unattested drop-copy receipt with explicit empty arrays", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(receipt));
+    await expect(
+      submitExecutionReport("order", { status: "submitted" }),
+    ).resolves.toEqual({
+      id: "report-1",
+      signed: false,
+      signedAttestation: "",
+      attestationKeyId: "",
+      blocks: [],
+      outcomes: [],
+    });
+  });
+
   it("surfaces blocks, per-asset outcomes, and the attestation", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
@@ -6310,7 +6866,9 @@ describe("Orders submitExecutionReport", () => {
               heldResult: "0",
               incomingDelta: "0",
               incomingResult: "0",
-              realized_pnl_halt_reason: "missing_cost_basis",
+              realizedPnlDelta: "",
+              realizedPnlResult: "",
+              realizedPnlHaltReason: "missing_cost_basis",
             },
             {
               asset: "USD",
@@ -6320,6 +6878,8 @@ describe("Orders submitExecutionReport", () => {
               heldResult: "0",
               incomingDelta: "0",
               incomingResult: "0",
+              realizedPnlDelta: "",
+              realizedPnlResult: "",
               realizedPnlHaltReason: "missing_initial_pnl",
             },
           ],
@@ -6362,7 +6922,6 @@ describe("Orders submitExecutionReport", () => {
         realizedPnlDelta: "",
         realizedPnlResult: "",
         realizedPnlHaltReason: "missing_cost_basis",
-        averageEntryPrice: "",
       },
       {
         asset: "USD",
@@ -6375,7 +6934,6 @@ describe("Orders submitExecutionReport", () => {
         realizedPnlDelta: "",
         realizedPnlResult: "",
         realizedPnlHaltReason: "missing_initial_pnl",
-        averageEntryPrice: "",
       },
     ]);
     expect(result.signedAttestation).toBe("env-report");
@@ -6402,6 +6960,8 @@ describe("Orders confirmOrder and cancelOrder", () => {
           leavesQuantity: "0",
           price: "150.25",
           status: "filled",
+          signed: true,
+          dropCopy: false,
           displayPrice: "",
         },
         signedAttestation: "env-confirm",
@@ -6496,6 +7056,8 @@ describe("Order review client", () => {
       };
       const response = {
         id: order.id,
+        signedApproval: "approval-envelope",
+        keyId: "",
         verdict: "review",
         reviews: [mark],
         order,
@@ -6507,6 +7069,8 @@ describe("Order review client", () => {
           signed: true,
         },
         signed: true,
+        signedAttestation: "cancel-envelope",
+        attestationKeyId: "key",
       };
       for (const step of [undefined, "publish", "close"] as const) {
         const alertFailure = step
@@ -6545,27 +7109,13 @@ describe("Order review client", () => {
     },
   );
 
-  it("preserves alertFailure when enriching a created order fails", async () => {
-    const alertFailure = {
-      step: "publish",
-      message: "alert service unavailable",
-    };
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(
-        jsonResponse({ id: order.id, verdict: "review", alertFailure }),
-      )
-      .mockRejectedValueOnce(new Error("detail unavailable"));
-    const result = await api().createOrder(
-      { ...input, mode: "hold" },
-      "reject",
-    );
-    expect(result.approval?.alertFailure).toEqual(alertFailure);
-    expect(result.warning).toContain("detail unavailable");
-  });
-
   const order = {
+    source: "api",
     id: "order/1",
+    signed: true,
+    dropCopy: false,
     leavesQuantity: "10",
+    amountKind: "quantity",
     status: "awaiting_review",
   };
   const mark = {
@@ -6578,7 +7128,7 @@ describe("Order review client", () => {
   };
   const review = {
     held: true,
-    marks: [mark],
+    marks: [{ ...mark, mode: "review_with_hold" }],
     lastConfirm: {
       verdict: "reject",
       reasons: [{ ...mark, mode: undefined }],
@@ -6609,32 +7159,61 @@ describe("Order review client", () => {
     amountValue: "10",
   };
 
-  it.each([undefined, [mark]])(
-    "normalizes check reviews %j",
-    async (reviews) => {
-      vi.mocked(fetch).mockResolvedValueOnce(
-        jsonResponse({
-          check: {
-            passed: true,
-            rejects: [],
-            ...(reviews === undefined ? {} : { reviews }),
-          },
-        }),
-      );
-      expect((await api().checkOrder(input)).reviews).toEqual(reviews ?? []);
+  const pass = {
+    verdict: "accept",
+    held: false,
+    passed: true,
+    rejects: [],
+    wouldDisplayPrice: "100",
+    wouldBlock: null,
+  };
+  const noHold = {
+    ...pass,
+    verdict: "review",
+    reviews: [mark],
+    wouldDisplayPrice: "",
+  };
+  const held = {
+    ...pass,
+    verdict: "review",
+    reviews: [{ ...mark, mode: "review_with_hold" }],
+    held: true,
+  };
+  it.each([
+    pass,
+    noHold,
+    held,
+    { ...noHold, reviews: [...held.reviews, mark] },
+  ])(
+    "preserves the engine decision and reservation on check %j",
+    async (check) => {
+      vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ check }));
+      expect(await api().checkOrder(input)).toEqual({ reviews: [], ...check });
     },
   );
 
   it.each([
+    undefined,
     null,
     {},
-    "marks",
-    [{ ...mark, mode: "unknown" }],
-    [{ ...mark, mode: "reject" }],
-  ])("refuses invalid check reviews %j", async (reviews) => {
-    vi.mocked(fetch).mockResolvedValueOnce(
-      jsonResponse({ check: { passed: true, reviews } }),
-    );
+    { ...pass, verdict: "unknown" },
+    { ...pass, verdict: undefined },
+    { ...pass, passed: false },
+    { ...pass, held: undefined },
+    { ...pass, rejects: null },
+    { ...pass, wouldBlock: {} },
+    { ...pass, wouldDisplayPrice: "" },
+    { ...pass, reviews: [mark] },
+    { ...noHold, reviews: null },
+    { ...noHold, reviews: {} },
+    { ...noHold, reviews: "marks" },
+    { ...noHold, reviews: [{ ...mark, mode: "unknown" }] },
+    { ...noHold, reviews: [{ ...mark, mode: "reject" }] },
+    { ...noHold, held: true },
+    { ...held, held: false },
+    { ...noHold, reviews: [] },
+  ])("refuses an invalid order check %j", async (check) => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ check }));
     await expect(api().checkOrder(input)).rejects.toMatchObject({
       code: "internal",
     });
@@ -6642,7 +7221,13 @@ describe("Order review client", () => {
 
   it("preserves review marks on a submit", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
-      jsonResponse({ id: order.id, verdict: "review", reviews: [mark] }),
+      jsonResponse({
+        id: order.id,
+        signedApproval: "approval-envelope",
+        keyId: "",
+        verdict: "review",
+        reviews: [mark],
+      }),
     );
     const result = await api().submitOrder(
       { ...input, mode: "hold" },
@@ -6658,7 +7243,13 @@ describe("Order review client", () => {
     "preserves review marks on a manual %s send",
     async (mode) => {
       vi.mocked(fetch).mockResolvedValueOnce(
-        jsonResponse({ id: order.id, verdict: "review", reviews: [mark] }),
+        jsonResponse({
+          id: order.id,
+          signedApproval: "approval-envelope",
+          keyId: "",
+          verdict: "review",
+          reviews: [mark],
+        }),
       );
       const send =
         mode === "paper" ? api().sendPaperOrder : api().sendLiveOrder;
@@ -6670,6 +7261,25 @@ describe("Order review client", () => {
       expect(result).not.toHaveProperty("venueSend");
     },
   );
+
+  const reviewArtifacts = {
+    attestation: {
+      signedEnvelope: "review-envelope",
+      keyId: "key-1",
+      alg: "ed25519",
+      requestType: "review_confirm",
+      mode: "hold",
+      issuedAt: "",
+      signed: true,
+    },
+    publicKey: {
+      keyId: "key-1",
+      alg: "ed25519",
+      format: "pem-pkcs8",
+      key: "PEM",
+    },
+    eSign: { alg: "ed25519", noESign: true, signed: true },
+  };
 
   it.each(["reviewConfirm", "reviewCancel", "reviewForce"] as const)(
     "normalizes the %s reproduction facet",
@@ -6689,7 +7299,8 @@ describe("Order review client", () => {
       };
       vi.mocked(fetch).mockResolvedValueOnce(
         jsonResponse({
-          event: { id: "event-1" },
+          event: { id: "event-1", source: "api", signed: true },
+          ...reviewArtifacts,
           response: { [facet]: facet !== "reviewCancel" ? decision : cancel },
         }),
       );
@@ -6706,7 +7317,8 @@ describe("Order review client", () => {
   it("rejects an invalid reviewForce reproduction verdict", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
-        event: { id: "event-1" },
+        event: { id: "event-1", source: "api", signed: true },
+        ...reviewArtifacts,
         response: { reviewForce: { verdict: "bogus" } },
       }),
     );
@@ -6866,7 +7478,13 @@ describe("Order review client", () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
         order,
-        decision: { verdict: "accept", reasons: [] },
+        decision: {
+          verdict: "accept",
+          reasons: [],
+          keyId: "key",
+          signedApproval: "approval",
+          signed: true,
+        },
         venueSend: { status: "made_up" },
       }),
     );
@@ -6880,6 +7498,16 @@ describe("Order review client", () => {
     [
       "missing held",
       { ...review, held: undefined },
+      "Invalid order review in the API response",
+    ],
+    [
+      "hold conflicts with review mode",
+      { ...review, marks: [mark] },
+      "Invalid order review in the API response",
+    ],
+    [
+      "empty marks",
+      { ...review, marks: [] },
       "Invalid order review in the API response",
     ],
     [
@@ -6955,7 +7583,13 @@ describe("Order review client", () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       jsonResponse({
         order,
-        decision: { verdict: "reject", reasons: [] },
+        decision: {
+          verdict: "reject",
+          reasons: [mark],
+          keyId: "key",
+          signedApproval: "approval",
+          signed: true,
+        },
         venueSend: { status: "acknowledged", venueOrder },
       }),
     );
@@ -7148,8 +7782,56 @@ describe("access error decode", () => {
     },
   );
 
+  it("recognizes every documented error code in every locale", async () => {
+    const openapi = readFileSync("../httpapi/openapi.yaml", "utf8");
+    const description = openapi.match(
+      /\n {4}Error:\n[\s\S]*?Machine-readable code:([\s\S]*?)\n {14}example:/,
+    );
+    expect(description).not.toBeNull();
+    const codes = Array.from(
+      description![1].matchAll(/`([a-z_]+)`/g),
+      (match) => match[1],
+    );
+    expect(codes).toContain("accounts_not_managed");
+    for (const code of codes) {
+      vi.mocked(fetch).mockResolvedValueOnce(errorResponse(409, code, {}, ""));
+      await expect(channels.request(client())).rejects.toMatchObject({ code });
+      for (const locale of Object.keys(appLocaleResources)) {
+        const errors = appLocaleResources[locale].errors as {
+          code: Record<string, string>;
+        };
+        expect(errors.code[code], `${locale}: ${code}`).toMatch(/\S/);
+      }
+    }
+  });
+
+  it.each(["loosening_refused", "accounts_not_managed"])(
+    "displays the local explanation for %s",
+    async (code) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        errorResponse(403, code, {}, "server detail"),
+      );
+      const errors = appLocaleResources.en.errors as {
+        code: Record<string, string>;
+      };
+      await expect(channels.request(client())).rejects.toMatchObject({
+        code,
+        message: errors.code[code],
+      });
+    },
+  );
+
+  it("reports an unfamiliar server code without inferring conflict", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      errorResponse(409, "new_code", {}, "server detail"),
+    );
+    await expect(channels.request(client())).rejects.toMatchObject({
+      code: "unknown",
+      message: "new_code: server detail",
+    });
+  });
+
   it.each([
-    ["an unknown code", errorResponse(401, "session_gone", {}, "")],
     ["a code-less 401", new Response("", { status: 401 })],
     ["a code-less 429", new Response("", { status: 429 })],
   ])("decodes %s as internal", async (_name, response) => {
@@ -7300,4 +7982,243 @@ describe("access error decode", () => {
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
+});
+
+describe("short proceeds contracts", () => {
+  const amount = { mode: "delta", value: "-100.000000000000000001" } as const;
+  const costBasis = "-2500.000000000000000001";
+  const pair = { currency: "USD", amount, costBasis };
+  const request = {
+    asset: "AAPL",
+    type: "correction",
+    shortProceeds: pair,
+  } as const;
+  const result = {
+    currency: "USD",
+    delta: "-100.000000000000000001",
+    result: "399.999999999999999999",
+    costBasis,
+  };
+  const accepted = {
+    shortProceeds: [result],
+    balanceDelta: "",
+    balanceResult: "",
+    heldDelta: "",
+    heldResult: "",
+    incomingDelta: "",
+    incomingResult: "",
+    realizedPnlResult: { delta: "", result: "" },
+  };
+  const rejected = {
+    code: "invalid_field_value",
+    reason: "negative",
+    details: "proceeds in USD",
+  };
+  const record = {
+    id: "bTPCI0mScLDNfIJsSjo-QA",
+    at: "2026-06-24T16:42:00Z",
+    account: "desk",
+    source: "api",
+    request: {
+      asset: "AAPL",
+      type: "correction",
+      shortProceeds: {
+        currency: "USD",
+        amount: { mode: "delta", value: "-100.000000000000000001" },
+        costBasis: "-2500.000000000000000001",
+      },
+    },
+    status: "accepted",
+    outcome: { accepted },
+  };
+  const ordinary = {
+    asset: "AAPL",
+    type: "correction",
+    balance: { mode: "delta", value: "1" },
+  } as const;
+  const balance = {
+    ...accepted,
+    shortProceeds: [],
+    balanceDelta: "1",
+    balanceResult: "-4",
+  };
+  it.each(["POST", "account", "global"])(
+    "checks %s responses",
+    async (method) => {
+      const client = api();
+      async function read(
+        row: unknown,
+        body: typeof request | typeof ordinary = request,
+      ) {
+        vi.mocked(fetch).mockResolvedValueOnce(
+          method === "POST"
+            ? jsonResponse({ adjustment: row }, 201)
+            : jsonResponse({ adjustments: [row], total: 1 }),
+        );
+        if (method === "POST")
+          return client.createAdjustment("desk", body, "reject", "reject");
+        if (method === "account")
+          return (await client.fetchAccountAdjustments("desk"))[0];
+        return (await client.fetchAdjustmentsPage({})).items[0];
+      }
+      expect((await read(record))?.accepted?.realizedPnlResult).toBeUndefined();
+      expect(
+        (
+          await read({
+            ...record,
+            outcome: {
+              accepted: {
+                ...accepted,
+                realizedPnlResult: { delta: "0", result: "0" },
+              },
+            },
+          })
+        )?.accepted?.realizedPnlResult,
+      ).toEqual({ delta: "0", result: "0" });
+      for (const realizedPnlResult of [
+        { delta: 0, result: "" },
+        { delta: "", result: null },
+      ]) {
+        await expect(
+          read({
+            ...record,
+            outcome: { accepted: { ...accepted, realizedPnlResult } },
+          }),
+        ).rejects.toBeInstanceOf(ApiError);
+      }
+      expect(await read(record)).toMatchObject({
+        id: record.id,
+        at: record.at,
+        request,
+        accepted: { shortProceeds: [result] },
+      });
+      for (const costBasis of ["", "0"]) {
+        const shortProceeds = [{ ...result, costBasis }];
+        expect(
+          await read({
+            ...record,
+            outcome: { accepted: { ...accepted, shortProceeds } },
+          }),
+        ).toMatchObject({ accepted: { shortProceeds } });
+      }
+      const withoutCost = {
+        ...request,
+        shortProceeds: { currency: "USD", amount },
+      };
+      expect(
+        (await read({ ...record, request: withoutCost }))?.request,
+      ).toStrictEqual(withoutCost);
+      expect(
+        await read({ ...record, status: "rejected", outcome: { rejected } }),
+      ).toMatchObject({ rejected });
+      const plain = {
+        ...record,
+        request: ordinary,
+        outcome: { accepted: balance },
+      };
+      expect(await read(plain, ordinary)).toMatchObject({
+        request: ordinary,
+        accepted: { balanceResult: "-4" },
+      });
+      for (const row of [
+        { ...plain, outcome: {} },
+        {
+          ...plain,
+          status: "rejected",
+          outcome: { accepted: balance, rejected },
+        },
+        { ...plain, status: "rejected" },
+      ]) {
+        await expect(read(row, ordinary)).rejects.toBeInstanceOf(ApiError);
+      }
+      for (const shortProceeds of [
+        null,
+        1,
+        "",
+        [],
+        {},
+        { Currency: "USD", amount },
+        { currency: "", amount },
+        { currency: 2, amount },
+        { currency: "USD", amount: null },
+        { ...pair, costBasis: "" },
+        { ...pair, costBasis: null },
+        { ...pair, costBasis: 5 },
+        ...[
+          {},
+          { mode: "set", value: "1" },
+          { mode: "absolute", value: "" },
+          { mode: "delta", value: 0 },
+          { mode: "delta", Value: "1" },
+        ].map((amount) => ({ currency: "USD", amount })),
+      ]) {
+        await expect(
+          read({
+            ...record,
+            request: { ...request, shortProceeds },
+            status: "rejected",
+            outcome: { rejected },
+          }),
+        ).rejects.toBeInstanceOf(ApiError);
+      }
+      for (const shortProceeds of [
+        undefined,
+        null,
+        {},
+        1,
+        [null],
+        [],
+        [result, result],
+        [{ ...result, currency: "EUR" }],
+        [{ ...result, delta: "" }],
+        [{ ...result, result: 3 }],
+        [{ ...result, result: "" }],
+        [{ ...result, delta: 0 }],
+        [{ ...result, currency: "" }],
+        [{ ...result, costBasis: undefined }],
+        [{ ...result, costBasis: null }],
+        [{ ...result, costBasis: 0 }],
+      ]) {
+        await expect(
+          read({
+            ...record,
+            outcome: { accepted: { ...accepted, shortProceeds } },
+          }),
+        ).rejects.toBeInstanceOf(ApiError);
+      }
+      for (const bad of [
+        { request: ordinary },
+        { outcome: {} },
+        { outcome: { accepted, rejected } },
+        { outcome: { accepted, rejected: "broken" } },
+        { status: "rejected", outcome: { accepted: [], rejected } },
+        { outcome: { accepted, rejected: null } },
+        { status: "rejected", outcome: { accepted: null, rejected } },
+        { outcome: { rejected } },
+        { status: "rejected" },
+        { status: "rejected", outcome: {} },
+        { outcome: { accepted: { ...accepted, realizedPnlResult: "0" } } },
+      ]) {
+        await expect(read({ ...record, ...bad })).rejects.toBeInstanceOf(
+          ApiError,
+        );
+      }
+      for (const bad of [
+        { code: undefined },
+        { reason: undefined },
+        { code: 1 },
+        { reason: null },
+        { details: 5 },
+      ]) {
+        await expect(
+          read({
+            ...record,
+            request: ordinary,
+            status: "rejected",
+            outcome: { rejected: { ...rejected, ...bad } },
+          }),
+        ).rejects.toBeInstanceOf(ApiError);
+      }
+    },
+  );
 });

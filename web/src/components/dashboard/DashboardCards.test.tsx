@@ -151,7 +151,7 @@ describe("DashboardItemChips", () => {
       />,
     );
 
-    expect(screen.getByText("B/USD")).toHaveClass("text-muted");
+    expect(screen.getByText("B/USD")).toHaveClass("text-muted-lt");
     expect(screen.queryByText(/more$/)).not.toBeInTheDocument();
   });
 });
@@ -207,15 +207,22 @@ describe("DashboardSourceError", () => {
     expect(screen.getByText("Error Feed one")).toBeInTheDocument();
   });
 
-  it("is a danger chip by default", () => {
+  it("renders a sentence-case danger chip by default", () => {
     render(<DashboardSourceError title="Error Feed one" />);
 
-    expect(screen.getByText("Error Feed one")).toHaveClass(
+    const chip = screen.getByText("Error Feed one");
+    expect(chip).toHaveAttribute("data-slot", "badge");
+    expect(chip).toHaveClass(
+      "border-[var(--danger)]",
       "text-[var(--danger)]",
+      "normal-case",
+      "tracking-normal",
     );
+    expect(chip).not.toHaveClass("uppercase");
+    expect(chip).not.toHaveClass("tracking-[0.07em]");
   });
 
-  it("is a warning chip with the warn variant", () => {
+  it("renders a sentence-case warning chip with the warn variant", () => {
     render(
       <DashboardSourceError
         variant="warn"
@@ -225,7 +232,14 @@ describe("DashboardSourceError", () => {
     );
 
     const chip = screen.getByText("Degraded: Trade updates refused");
-    expect(chip).toHaveClass("text-[var(--warn)]");
-    expect(chip).not.toHaveClass("text-[var(--danger)]");
+    expect(chip).toHaveAttribute("data-slot", "badge");
+    expect(chip).toHaveClass(
+      "border-[var(--warn)]",
+      "text-[var(--warn)]",
+      "normal-case",
+      "tracking-normal",
+    );
+    expect(chip).not.toHaveClass("uppercase");
+    expect(chip).not.toHaveClass("tracking-[0.07em]");
   });
 });

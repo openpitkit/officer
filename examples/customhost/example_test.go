@@ -34,6 +34,7 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.openpit.dev/officer"
+	"go.openpit.dev/officer/accountmode"
 	"go.openpit.dev/officer/framework/app"
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
@@ -47,7 +48,6 @@ import (
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 	"go.openpit.dev/officer/internal/access"
 	"go.openpit.dev/officer/internal/access/accesstest"
-	"go.openpit.dev/officer/internal/accountmode"
 	"go.openpit.dev/openpit/accountadjustment"
 	"go.openpit.dev/openpit/asyncengine"
 	"go.openpit.dev/openpit/configure"
@@ -75,7 +75,7 @@ func buildCustomHostApp(t *testing.T, composition customHostComposition) (*app.A
 	ctx := context.Background()
 	var accessState access.Store
 	composition.Builder.SetNodeBuilder(func(
-		buildCtx context.Context, st store.Store, fatalHook app.FatalShutdownHook,
+		buildCtx context.Context, st store.Store, fatalHook app.FatalShutdownHook, options ...node.LocalOption,
 	) (node.Node, engine.Engine, error) {
 		state, ok := st.(access.Store)
 		if !ok {
@@ -89,7 +89,7 @@ func buildCustomHostApp(t *testing.T, composition customHostComposition) (*app.A
 			func(engine.Snapshot) (engine.Engine, error) {
 				return &fakeEngine{running: true, sink: &fakeSink{}}, nil
 			},
-			fatalHook,
+			fatalHook, options...,
 		)
 	})
 	built, err := composition.Builder.Build(ctx, slog.Default(), func(err error) {
@@ -772,6 +772,10 @@ func (s *customHostSource) ListTradeRows(
 	return store.TradeListPage{}, nil
 }
 
+func (*customHostSource) ListBalanceRows(context.Context, store.BalanceListFilter) (store.BalanceListPage, error) {
+	return store.BalanceListPage{}, nil
+}
+
 func (s *customHostSource) ListLimits(context.Context, domain.AccountID) (
 	node.AccountLimits,
 	error,
@@ -879,7 +883,7 @@ func (*fakeEngine) AccountID(domain.AccountID) (param.AccountID, error) {
 }
 
 func (*fakeEngine) ExecutionReportModel(
-	domain.ExecutionReportInput, string,
+	domain.ExecutionReportInput, domain.OrderDetail,
 ) (model.ExecutionReport, error) {
 	return model.ExecutionReport{}, errUnexpectedOrderChain
 }
@@ -946,15 +950,15 @@ func (*fakeEngine) ReservedHeldOrder(domain.Order, asyncengine.OperationResult, 
 	return engine.OrderResult{}, errors.New("fakeEngine: held review rerun is not supported")
 }
 
-func (*fakeEngine) PrepareImmediateHeldReservation(domain.Order, asyncengine.OperationResult, engine.HeldReservation) (engine.ImmediatePreparation, error) {
-	return engine.ImmediatePreparation{}, errors.New("fakeEngine: held review rerun is not supported")
+func (*fakeEngine) ValidateHeldRerun(asyncengine.OperationResult) error {
+	return errors.New("fakeEngine: held review rerun is not supported")
 }
 
 func (*fakeEngine) ForcedHeldOrder(domain.Order, engine.HeldReservation) (engine.OrderResult, error) {
 	return engine.OrderResult{}, errors.New("fakeEngine: held review force is not supported")
 }
 
-func (*fakeEngine) PrepareForcedHeldImmediate(domain.Order, engine.HeldReservation) (engine.ImmediatePreparation, error) {
+func (*fakeEngine) PrepareHeldImmediate(domain.Order, engine.HeldReservation) (engine.ImmediatePreparation, error) {
 	return engine.ImmediatePreparation{}, errors.New("fakeEngine: held review force is not supported")
 }
 
@@ -1035,6 +1039,10 @@ func (*fakeEngine) ResolveGroup(string) (param.AccountGroupID, error) {
 
 func (e *fakeEngine) MarketDataSink() marketdata.Sink { return e.sink }
 
+func (*fakeEngine) AccountingMark(context.Context, domain.AccountID, string, string) (param.Price, bool, error) {
+	return param.Price{}, false, nil
+}
+
 func (e *fakeEngine) Stop() { e.running = false }
 
 func (*fakeEngine) CloseMarketDataService() {}
@@ -1063,7 +1071,7 @@ func (s *customHostSource) CheckTradingConnection(ctx context.Context, id string
 	return trading.AccountInfo{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument) error {
+func (s *customHostSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument, _ domain.MissingAssetPolicy) error {
 	return domain.ErrNotImplemented
 }
 
@@ -1103,12 +1111,16 @@ func (s *customHostSource) SendLiveOrder(ctx context.Context, o domain.Order, de
 	return backend.VenueSendResult{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) CreateAccount(ctx context.Context, account domain.Account) (domain.Account, error) {
+func (s *customHostSource) CreateAccount(ctx context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy) (domain.Account, error) {
 	return domain.Account{}, domain.ErrNotImplemented
 }
 
 func (s *customHostSource) UpdateAccount(ctx context.Context, oldID domain.AccountID, account domain.Account) (domain.Account, error) {
 	return domain.Account{}, domain.ErrNotImplemented
+}
+
+func (s *customHostSource) SetAccountStatus(context.Context, domain.AccountID, domain.AccountStatus) error {
+	return domain.ErrNotImplemented
 }
 
 func (s *customHostSource) DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error {
@@ -1127,7 +1139,7 @@ func (s *customHostSource) DeleteAsset(ctx context.Context, code string, force b
 	return domain.ErrNotImplemented
 }
 
-func (s *customHostSource) CreateGroup(ctx context.Context, group domain.AccountGroup) (domain.AccountGroup, error) {
+func (s *customHostSource) CreateGroup(ctx context.Context, group domain.AccountGroup, missingAsset domain.MissingAssetPolicy) (domain.AccountGroup, error) {
 	return domain.AccountGroup{}, domain.ErrNotImplemented
 }
 
@@ -1139,7 +1151,11 @@ func (s *customHostSource) DeleteGroup(ctx context.Context, code string, force b
 	return domain.ErrNotImplemented
 }
 
-func (s *customHostSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string) error {
+func (s *customHostSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) error {
+	return domain.ErrNotImplemented
+}
+
+func (s *customHostSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
 	return domain.ErrNotImplemented
 }
 
@@ -1147,19 +1163,19 @@ func (s *customHostSource) ApplyExecutionReport(ctx context.Context, in domain.E
 	return engine.ExecutionReportResult{}, mcp.Attestation{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) ApplyAdjustment(ctx context.Context, account domain.AccountID, externalID domain.ExternalID, req domain.AdjustmentRequest, missing domain.MissingAccountPolicy) (domain.AccountAdjustmentRecord, error) {
+func (s *customHostSource) ApplyAdjustment(ctx context.Context, account domain.AccountID, externalID domain.ExternalID, req domain.AdjustmentRequest, missing domain.MissingAccountPolicy, _ domain.MissingAssetPolicy) (domain.AccountAdjustmentRecord, error) {
 	return domain.AccountAdjustmentRecord{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) PutRateLimit(ctx context.Context, limit domain.LimitRate, write domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitRate, error) {
+func (s *customHostSource) PutRateLimit(ctx context.Context, limit domain.LimitRate, write domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitRate, error) {
 	return domain.LimitRate{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) PutOrderSizeLimit(ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitOrderSize, error) {
+func (s *customHostSource) PutOrderSizeLimit(ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitOrderSize, error) {
 	return domain.LimitOrderSize{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) PutPositionLimit(ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitPosition, error) {
+func (s *customHostSource) PutPositionLimit(ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitPosition, error) {
 	return domain.LimitPosition{}, domain.ErrNotImplemented
 }
 

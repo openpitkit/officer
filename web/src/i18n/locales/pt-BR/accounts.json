@@ -1,9 +1,16 @@
 {
-  "mixedTradingAccess": "Esta conta tem acesso a contas simuladas e reais de plataformas de negociação, incluindo acesso do grupo e conexões desativadas. Verifique o modo do destino antes de enviar ordens.",
+  "multipleLiveConnections": {
+    "account": "Esta conta tem acesso a mais de uma conexão em modo real. Elas compartilham um saldo e um conjunto de limites no Officer.",
+    "group": "Com o acesso concedido a este grupo, cada uma de suas contas pode acessar mais de uma conexão em modo real. Essas conexões compartilham o saldo e os limites dessa conta no Officer."
+  },
+  "mixedTradingAccess": {
+    "account": "Esta conta tem acesso a contas simuladas e reais de plataformas de negociação, incluindo acesso do grupo e conexões desativadas. Verifique o modo do destino antes de enviar ordens.",
+    "group": "Com o acesso concedido a este grupo, cada uma de suas contas pode acessar contas simuladas e reais de plataformas de negociação, inclusive por meio de conexões desativadas. Verifique o modo do destino antes de enviar ordens."
+  },
   "inheritedVenueAccess": "Inclui o acesso herdado do grupo da conta.",
   "page": {
     "title": "Contas",
-    "description": "Contas do operador mantidas no plano de controle e aplicadas ao motor. Bloqueie uma conta ou um grupo para interromper as ordens por meio do interruptor de emergência."
+    "description": "Gerencie contas e grupos. O bloqueio de uma conta ou de um grupo interrompe novas ordens das contas afetadas."
   },
   "account": {
     "title": "Conta",
@@ -42,7 +49,7 @@
     "status": {
       "ariaLabel": "Filtro de situação",
       "all": "Todas as situações",
-      "active": "Ativas",
+      "active": "Sem bloqueio",
       "blocked": "Bloqueadas"
     },
     "positionCount": {
@@ -99,14 +106,14 @@
       "actions": "Ações"
     },
     "columnDescriptions": {
-      "group": "Esta coluna mostra o código do grupo de contas e o título de exibição.",
-      "accounts": "Esta coluna mostra quantas contas pertencem ao grupo.",
-      "positions": "Esta coluna mostra quantas linhas de posições abertas pertencem ao grupo.",
-      "venueAccess": "Esta coluna mostra se o próprio grupo tem acesso a pelo menos uma conexão de negociação; suas contas recebem esse acesso por meio do grupo.",
+      "group": "Código e título de exibição do grupo. A linha padrão representa as contas sem grupo atribuído.",
+      "accounts": "Número de contas do grupo. O grupo padrão conta as contas sem grupo atribuído.",
+      "positions": "Número de registros de posição das contas do grupo.",
+      "venueAccess": "Acesso concedido ao grupo a pelo menos uma conexão de negociação. Todas as contas do grupo o herdam.",
       "currency": "Moeda padrão das contas do grupo.",
-      "status": "Esta coluna mostra se o grupo está ativo ou bloqueado.",
-      "notes": "Esta coluna mostra as notas do operador salvas no grupo.",
-      "actions": "Esta coluna contém as ações de linha para filtrar, compartilhar, gerenciar o acesso a conexões de negociação e excluir o grupo."
+      "status": "As contas do grupo herdam seu bloqueio.",
+      "notes": "Observações opcionais sobre o grupo inseridas pelo operador.",
+      "actions": "Ações para filtrar, compartilhar, gerenciar o acesso a conexões de negociação e excluir o grupo."
     },
     "status": {
       "blocked": "bloqueado",
@@ -140,10 +147,12 @@
     "heading": "Contas",
     "clearFilter": "(limpar filtro)",
     "pnlHalt": {
-      "missingFx": "Cálculo de P&L interrompido: uma cotação FX obrigatória não está disponível.",
+      "missingFx": "Cálculo de P&L interrompido: faltava a cotação para a moeda da conta exigida por um negócio ou comissão.",
+      "missingFxNow": "Cálculo de P&L interrompido: faltava a cotação para a moeda da conta exigida por um negócio ou comissão. Adicione o par a uma fonte em Dados de mercado, reinicie os fluxos de dados e aguarde a cotação. Com ajustes, defina cada preço médio de entrada e cada custo da receita de vendas a descoberto que tenha sido perdido, e depois o P&L realizado de cada posição em que esteja interrompido. Em seguida, reponha o P&L realizado da conta. Se esta interrupção bloqueou a conta, desbloqueie-a por último.",
       "missingAccountCurrency": "Cálculo de P&L interrompido: a moeda da conta não está disponível.",
       "missingInitialPnl": "Cálculo de P&L interrompido: um valor inicial de P&L de referência não está disponível.",
-      "missingCostBasis": "Cálculo de P&L interrompido: o custo de aquisição da posição não está disponível.",
+      "missingCostBasis": "Cálculo de P&L interrompido: o custo de aquisição da posição ou o custo da sua receita de vendas a descoberto não está disponível.",
+      "missingCostBasisNow": "Cálculo de P&L interrompido: o custo de aquisição da posição ou o custo da sua receita de vendas a descoberto não está disponível. Com ajustes, defina o preço médio de entrada e o custo da receita de vendas a descoberto, se forem desconhecidos, e depois o P&L realizado da posição. Em seguida, reponha o P&L realizado da conta. Se esta interrupção bloqueou a conta, desbloqueie-a por último.",
       "arithmeticOverflow": "Cálculo de P&L interrompido: a aritmética exata excedeu o intervalo numérico suportado.",
       "unknown": "O motor interrompeu o cálculo de P&L."
     },
@@ -161,18 +170,19 @@
       "actions": "Ações"
     },
     "columnDescriptions": {
-      "account": "Esta coluna mostra o código da conta e o título de exibição.",
-      "group": "Esta coluna mostra o grupo atribuído à conta.",
+      "account": "Código da conta usado nas ordens e nas políticas, acompanhado do título de exibição.",
+      "group": "Código do grupo, se a conta pertencer a um.",
       "currency": "Moeda da conta.",
-      "pnl": "Esta coluna mostra o P&L exato da conta informado pelo Spot Funds.",
-      "positions": "Esta coluna mostra quantas linhas de posições estão salvas para a conta.",
+      "pnl": "P&L realizado exato de Spot Funds, na moeda da conta. Se o cálculo for interrompido, um aviso aparece no lugar do valor.",
+      "positions": "Número de registros de posição da conta, somados entre os ativos.",
       "venueAccess": "Número de conexões de negociação às quais a conta tem acesso direto ou por meio do grupo, incluindo conexões desativadas. Cada conexão é contada uma única vez.",
-      "status": "Esta coluna mostra se a conta está ativa ou bloqueada.",
-      "notes": "Esta coluna mostra as notas do operador salvas na conta.",
+      "status": "A conta pode ser bloqueada diretamente ou pelo bloqueio do grupo.",
+      "notes": "Observações opcionais sobre a conta inseridas pelo operador.",
       "actions": "Ações de negociação, políticas, auditoria e exclusão. As posições e o acesso a conexões de negociação são abertos nas próprias colunas."
     },
     "status": {
       "blocked": "bloqueada",
+      "archived": "arquivada",
       "active": "ativa"
     },
     "filters": {
@@ -243,11 +253,11 @@
     "title": "Criar grupo",
     "codeLabel": "Código do grupo",
     "titleLabel": "Título de exibição (opcional)",
-    "titlePlaceholder": "Mesas de ações dos EUA",
+    "titlePlaceholder": "Um nome legível para o grupo.",
     "currencyLabel": "Moeda (opcional)",
     "currencyHint": "Sem moeda, o P&L realizado das contas deste grupo não é calculado, a menos que uma moeda de conta esteja definida.",
     "notesLabel": "Notas (opcional)",
-    "notesPlaceholder": "Contas das mesas de negociação de ações dos EUA.",
+    "notesPlaceholder": "Uma nota que descreve o grupo.",
     "notesHint": "Notas de referência - salvas somente no plano de controle, não são enviadas ao motor.",
     "cancel": "Cancelar",
     "submit": "Criar"
@@ -265,7 +275,8 @@
       "group": "grupo",
       "default": "padrão"
     },
-    "blockedHint": "Esta conta tem posições ou P&L diferentes de zero. O servidor rejeitará uma alteração que modifique a moeda efetiva dela.",
+    "blockedHint": "Esta conta tem posições diferentes de zero. O servidor rejeitará uma alteração que modifique a moeda efetiva dela.",
+    "pnlResetHint": "Ao alterar a moeda efetiva, o P&L realizado desta conta é reposto para 0.",
     "currencyLabel": "Moeda da conta",
     "currencyHint": "Limpe o campo para herdar dos níveis de grupo e padrão. Sem uma moeda de conta efetiva, o P&L realizado desta conta não é calculado.",
     "cancel": "Cancelar",
@@ -275,7 +286,8 @@
     "title": "Editar a moeda do grupo",
     "description": "Defina a moeda do grupo {{group}}.",
     "defaultDescription": "Defina a moeda do grupo padrão reservado.",
-    "blockedHint": "O servidor rejeita alterações que modificariam a moeda efetiva das contas do grupo com posições ou P&L diferentes de zero.",
+    "blockedHint": "O servidor rejeita alterações que modificariam a moeda efetiva das contas do grupo com posições diferentes de zero.",
+    "pnlResetHint": "Ao alterar a moeda do grupo, é reposto para 0 o P&L realizado de cada conta cuja moeda efetiva muda.",
     "currencyLabel": "Moeda do grupo",
     "cancel": "Cancelar",
     "submit": "Salvar"
@@ -287,32 +299,32 @@
   "blockAccount": {
     "applied": "Bloqueio aplicado à conta {{account}}.",
     "titlePrefix": "Bloquear a conta",
-    "description": "O bloqueio interrompe novas ordens desta conta. O motivo é obrigatório e fica gravado no registro de auditoria.",
+    "description": "O bloqueio interrompe novas ordens desta conta, inclusive as que encerram uma posição. As ordens já enviadas permanecem na plataforma e ainda podem ser executadas: cancele-as lá. O motivo é obrigatório e fica gravado no registro de auditoria.",
     "reasonLabel": "Motivo",
-    "reasonPlaceholder": "Interruptor de emergência: violação de limite de risco durante o incidente #42",
+    "reasonPlaceholder": "Por que a conta é bloqueada.",
     "cancel": "Cancelar",
     "submit": "Bloquear"
   },
   "unblockAccount": {
     "title": "Desbloquear a conta?",
     "descriptionPrefix": "A conta",
-    "descriptionSuffix": "voltará a aceitar novas ordens. Isso fica gravado no registro de auditoria.",
+    "descriptionSuffix": "terá o bloqueio individual removido. O bloqueio do grupo e o estado de arquivamento serão mantidos. A ação ficará registrada no log de auditoria.",
     "groupStillBlocked": "O grupo {{group}} está bloqueado. Esta conta continuará bloqueada até que o grupo seja desbloqueado.",
     "cancel": "Cancelar",
     "submit": "Desbloquear"
   },
   "blockGroup": {
     "titlePrefix": "Bloquear o grupo",
-    "description": "O bloqueio interrompe novas ordens de todas as contas deste grupo. O motivo é obrigatório e fica gravado no registro de auditoria.",
+    "description": "O bloqueio interrompe novas ordens de todas as contas deste grupo, inclusive as que encerram uma posição. As ordens já enviadas permanecem na plataforma e ainda podem ser executadas: cancele-as lá. O motivo é obrigatório e fica gravado no registro de auditoria.",
     "reasonLabel": "Motivo",
-    "reasonPlaceholder": "Interruptor de emergência: violação de limite de risco durante o incidente #42",
+    "reasonPlaceholder": "Por que o grupo é bloqueado.",
     "cancel": "Cancelar",
     "submit": "Bloquear"
   },
   "unblockGroup": {
     "title": "Desbloquear o grupo?",
     "descriptionPrefix": "As contas do grupo",
-    "descriptionSuffix": "voltarão a aceitar novas ordens. Isso fica gravado no registro de auditoria. As contas bloqueadas individualmente continuam bloqueadas.",
+    "descriptionSuffix": "deixarão de ter o bloqueio do grupo. As contas arquivadas continuarão sem poder negociar. Os bloqueios individuais serão mantidos. A ação ficará registrada no log de auditoria.",
     "cancel": "Cancelar",
     "submit": "Desbloquear"
   },
@@ -324,9 +336,10 @@
     "sourceAccount": "Bloqueada na própria conta.",
     "sourceGroup": "Bloqueada por meio do grupo {{group}}, não na própria conta.",
     "alsoGroupBlocked": "O grupo {{group}} também está bloqueado. Desbloquear a conta mantém em vigor o bloqueio do grupo.",
-    "unblockGroupBlocked": "O bloqueio vem do grupo {{group}}. Desbloqueie o grupo para que esta conta possa negociar.",
+    "unblockGroupBlocked": "O bloqueio vem do grupo {{group}}. Desbloqueie o grupo para remover esse bloqueio.",
     "reason": "Motivo",
     "noReason": "Nenhum motivo registrado.",
+    "missingQuotes": "Ativos em carteira sem cotação agora: {{pairs}}.",
     "audit": "Auditoria",
     "auditLoading": "Carregando registros de auditoria…",
     "noAudit": "Nenhum registro de auditoria encontrado.",
@@ -414,6 +427,9 @@
     "failed": "Não foi possível verificar as conexões de negociação: {{error}}"
   },
   "pnlReset": {
+    "selectedAccounts_one": "{{count}} conta selecionada",
+    "selectedAccounts_many": "{{count}} contas selecionadas",
+    "selectedAccounts_other": "{{count}} contas selecionadas",
     "action": "Repor o P&L realizado de {{account}}",
     "confirmTitle": "Repor o P&L realizado de {{account}}?",
     "confirmDescription": "Apenas o P&L realizado desta conta será definido como 0. As posições, o custo de aquisição e o histórico serão mantidos. As contas já bloqueadas permanecerão bloqueadas.",
@@ -427,7 +443,6 @@
     "next": "Próxima execução",
     "last": "Último resultado",
     "missedBoundary": "Horário diário vencido; reposição ignorada.",
-    "accountSucceeded": "Reposição concluída",
     "enableDaily": "Ativar reposição diária",
     "time": "Horário da reposição diária",
     "timezone": "Fuso horário",

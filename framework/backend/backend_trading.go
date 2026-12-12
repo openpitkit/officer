@@ -38,7 +38,7 @@ import (
 
 // TradingProvider exposes capabilities without the connector factory.
 type TradingProvider struct {
-	ExecutionPolicy                                 bool
+	ExecutionPolicy, VolumeOrders                   bool
 	Type, Title                                     string
 	VenueAccounts, VerifiesSymbols, SearchesSymbols bool
 	UnlinkedFees                                    bool
@@ -57,12 +57,11 @@ type TradingConnectionStatus struct {
 	// FeeAccount is the connection's fee account; empty when it has none or
 	// when the account scope does not show it to the caller.
 	FeeAccount domain.AccountID
-	// State is running, degraded, unavailable or stopped, independently of
-	// Enabled.
+	// State is connecting, running, degraded, unavailable or stopped,
+	// independently of Enabled.
 	State string
 	// Error is the runtime's failure text for a degraded or unavailable
-	// connection; the runtime keeps it empty while running, and it is empty
-	// when stopped. Credential values in it are redacted.
+	// connection. Otherwise empty. Credential values in it are redacted.
 	Error string
 	// Diagnostics is the runtime's diagnostic buffer, oldest first, empty
 	// when stopped. Credential values in every human-readable text of a
@@ -80,47 +79,16 @@ type TradingConnectionStatus struct {
 
 // TradingConnectionSettings reports raw settings for edit forms: IB host, port
 // and clientId, OKX site, and OpenAlgo url and wsUrl. A caller displaying them
-// passes string values through the connection's tradingCredentialRedactor,
+// passes string values through the connection's trading.ConnectionRedactor,
 // as GetTrading does. Every key reported is excluded from secret presence
 // (Secrets and CredentialStorage.PlaintextTradingKeys) and credential redaction
-// through tradingCredentialRedactor; adding a key removes it from both.
+// through trading.ConnectionRedactor; adding a key removes it from both.
 // OpenAlgo addresses must be non-blank absolute URLs with a scheme and host
 // and without userinfo, query (even a bare '?') or fragment. It is nil for
 // other providers, whose credentials it never reads, and when the stored
 // credentials are not a JSON object or hold no such settings.
 func TradingConnectionSettings(c domain.TradingConnection) map[string]any {
-	settings := make(map[string]any)
-	switch c.Provider {
-	case domain.TradingProviderIB:
-		credentials := credentialsObject(c.Credentials)
-		copyStringSetting(settings, credentials, "host")
-		copyNumberSetting(settings, credentials, "port")
-		copyNumberSetting(settings, credentials, "clientId")
-	case domain.TradingProviderOKX:
-		credentials := credentialsObject(c.Credentials)
-		copyStringSetting(settings, credentials, "site")
-	case domain.TradingProviderOpenAlgo:
-		credentials := credentialsObject(c.Credentials)
-		copyAddressSetting(settings, credentials, "url")
-		copyAddressSetting(settings, credentials, "wsUrl")
-	default:
-		return nil
-	}
-	if len(settings) == 0 {
-		return nil
-	}
-	return settings
-}
-
-func copyAddressSetting(dst, src map[string]any, key string) {
-	value, ok := src[key].(string)
-	if !ok || strings.TrimSpace(value) == "" {
-		return
-	}
-	if _, ok := secret.CredentialFreeURL(value); !ok {
-		return
-	}
-	dst[key] = value
+	return trading.ConnectionSettings(c)
 }
 
 // TradingStatus is the credential-free control-plane view of trading.
@@ -132,6 +100,7 @@ type TradingStatus struct {
 // TradingDestinationStatus joins an account's effective grant, its own or its
 // group's, with the granted connection's state.
 type TradingDestinationStatus struct {
+	VolumeOrders bool
 	Connection   domain.ExternalID
 	Label        string
 	Provider     string
@@ -168,7 +137,7 @@ type VenueSend struct {
 	Error  string
 	// Order is the stored venue link; nil when no link exists.
 	Order *domain.VenueOrder
-	// Refusal carries a test provider's immediate, typed Send refusal.
+	// Refusal carries the Execution provider's immediate, typed Send refusal.
 	Refusal *trading.TestExecutionRefusal
 }
 
@@ -232,8 +201,8 @@ func (s *Service) GetTrading(ctx context.Context) (TradingStatus, error) {
 	}
 	for _, p := range s.trading.Providers() {
 		status.Providers = append(status.Providers, TradingProvider{
-			ExecutionPolicy: p.ExecutionPolicy,
-			Type:            p.Type, Title: p.Title, VenueAccounts: p.VenueAccounts,
+			ExecutionPolicy: p.ExecutionPolicy, VolumeOrders: p.VolumeOrders,
+			Type: p.Type, Title: p.Title, VenueAccounts: p.VenueAccounts,
 			VerifiesSymbols: p.VerifiesSymbols, SearchesSymbols: p.SearchesSymbols,
 			UnlinkedFees: p.UnlinkedFees, LiveOnly: p.LiveOnly,
 		})
@@ -261,7 +230,7 @@ func (s *Service) GetTrading(ctx context.Context) (TradingStatus, error) {
 			feeAccount = ""
 		}
 		state, reason := tradingConnectionState(c.ExternalID, states)
-		secrets, redact, err := tradingCredentialRedactor(c)
+		secrets, redact, err := trading.ConnectionRedactor(c)
 		if err != nil {
 			return TradingStatus{}, err
 		}
@@ -366,7 +335,7 @@ func (s *Service) CreateTradingConnection(ctx context.Context, c domain.TradingC
 	if err := domain.ValidateTradingConnection(c); err != nil {
 		return domain.TradingConnection{}, err
 	}
-	created, err := s.node.CreateTradingConnection(ctx, c, caller)
+	created, err := s.node.CreateTradingConnection(ctx, node.NewMutationKey(), c, caller)
 	if err != nil {
 		return domain.TradingConnection{}, err
 	}
@@ -407,23 +376,27 @@ func (s *Service) UpdateTradingConnectionSettings(ctx context.Context, id, label
 		c.Label = label
 	}
 	credentials = strings.TrimSpace(credentials)
+	var storedValues, mergedValues map[string]any
+	if err := json.Unmarshal([]byte(c.Credentials), &storedValues); err != nil || storedValues == nil {
+		return fmt.Errorf("stored trading credentials are not a JSON object")
+	}
+	credentials, err = normalizeCredentialNames(c.Credentials, credentials)
+	if err != nil {
+		return err
+	}
 	if credentials != "" {
 		if err := domain.ValidateTradingConnectionSettings(c.Label, credentials); err != nil {
 			return err
 		}
 	}
-	var storedValues, mergedValues map[string]any
-	if err := json.Unmarshal([]byte(c.Credentials), &storedValues); err != nil {
-		return fmt.Errorf("stored trading credentials are not a JSON object")
-	}
 	// The market-data merger emits an empty string for two empty objects;
 	// trading must retain its stored JSON object when no fields change.
-	if credentials != "" && storedValues != nil && len(storedValues) == 0 {
+	if credentials != "" && len(storedValues) == 0 {
 		var updates map[string]any
 		if err := decodeCredentialsJSON(credentials, &updates); err != nil {
 			return fmt.Errorf("trading credentials are not a JSON object: %w", domain.ErrInvalid)
 		}
-		if updates != nil && len(updates) == 0 {
+		if len(updates) == 0 {
 			credentials = ""
 		}
 	}
@@ -431,7 +404,7 @@ func (s *Service) UpdateTradingConnectionSettings(ctx context.Context, id, label
 	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal([]byte(merged), &mergedValues); err != nil {
+	if err := json.Unmarshal([]byte(merged), &mergedValues); err != nil || mergedValues == nil {
 		return fmt.Errorf("merged trading credentials are not a JSON object")
 	}
 	changed := !reflect.DeepEqual(storedValues, mergedValues)
@@ -479,7 +452,7 @@ func (s *Service) UpdateTradingConnectionSettings(ctx context.Context, id, label
 			return fmt.Errorf("the keys reach a different venue account; create a new connection: %w", domain.ErrConflict)
 		}
 	}
-	if err := s.node.UpdateTradingConnectionSettings(ctx, c.ExternalID, c.Label, c.Credentials, caller); err != nil {
+	if err := s.node.UpdateTradingConnectionSettings(ctx, node.NewMutationKey(), c.ExternalID, c.Label, c.Credentials, caller); err != nil {
 		return err
 	}
 	if changed {
@@ -517,7 +490,7 @@ func (s *Service) SetTradingConnectionEnabled(ctx context.Context, id string, en
 			return fmt.Errorf("enable trading connection %s: %w", connection, err)
 		}
 	}
-	if err := s.node.SetTradingConnectionEnabled(ctx, connection, enabled, caller); err != nil {
+	if err := s.node.SetTradingConnectionEnabled(ctx, node.NewMutationKey(), connection, enabled, caller); err != nil {
 		return err
 	}
 	if !enabled {
@@ -542,6 +515,8 @@ func (s *Service) grantScopeAccountLocked(ctx context.Context, id string) error 
 	if account == "" {
 		return nil
 	}
+	// The connection change is durable; its scope grant must follow it.
+	ctx = context.WithoutCancel(ctx)
 	c, err := s.tradingConnection(ctx, id)
 	if err != nil {
 		return err
@@ -563,7 +538,7 @@ func (s *Service) grantScopeAccountLocked(ctx context.Context, id string) error 
 		}
 	}
 	grant := domain.TradingAccess{Account: account, Connection: c.ExternalID}
-	if err := s.node.PutTradingAccess(ctx, grant, p.UnlinkedFees, auth.SystemCaller()); err != nil {
+	if err := s.node.PutTradingAccess(ctx, node.NewMutationKey(), grant, p.UnlinkedFees, auth.SystemCaller()); err != nil {
 		return fmt.Errorf("grant %s access to trading connection %s: %w", account, c.ExternalID, err)
 	}
 	return nil
@@ -587,7 +562,7 @@ func (s *Service) CheckTradingConnection(ctx context.Context, id string) (tradin
 
 // UpsertTradingInstrument stores a venue-symbol mapping to local assets.
 // Changes apply to subsequent orders without restarting the connection.
-func (s *Service) UpsertTradingInstrument(ctx context.Context, inst domain.TradingInstrument) error {
+func (s *Service) UpsertTradingInstrument(ctx context.Context, inst domain.TradingInstrument, missingAsset domain.MissingAssetPolicy) error {
 	s.tradingMu.Lock()
 	defer s.tradingMu.Unlock()
 	if err := s.requireTradingRuntime(); err != nil {
@@ -603,7 +578,7 @@ func (s *Service) UpsertTradingInstrument(ctx context.Context, inst domain.Tradi
 	if err := domain.ValidateTradingInstrument(inst); err != nil {
 		return err
 	}
-	return s.node.UpsertTradingInstrument(ctx, inst, caller)
+	return s.node.UpsertTradingInstrument(ctx, node.NewMutationKey(), inst, caller, missingAsset)
 }
 
 // DeleteTradingInstrument removes a venue-symbol mapping from a connection.
@@ -626,7 +601,7 @@ func (s *Service) DeleteTradingInstrument(ctx context.Context, connection, exter
 	if externalSymbol == "" {
 		return domain.ErrInvalid
 	}
-	return s.node.DeleteTradingInstrument(ctx, id, externalSymbol, caller)
+	return s.node.DeleteTradingInstrument(ctx, node.NewMutationKey(), id, externalSymbol, caller)
 }
 
 // DeleteTradingConnection removes a connection with no venue orders and no
@@ -647,7 +622,7 @@ func (s *Service) DeleteTradingConnection(ctx context.Context, connection string
 		return err
 	}
 	_, running := s.trading.ConnectionStatuses()[id]
-	if err := s.node.DeleteTradingConnection(ctx, id, caller); err != nil {
+	if err := s.node.DeleteTradingConnection(ctx, node.NewMutationKey(), id, caller); err != nil {
 		return err
 	}
 	if !running {
@@ -741,7 +716,7 @@ func (s *Service) PutTradingAccess(ctx context.Context, access domain.TradingAcc
 	if err != nil {
 		return domain.Internal(err)
 	}
-	return s.node.PutTradingAccess(ctx, access, p.UnlinkedFees, caller)
+	return s.node.PutTradingAccess(ctx, node.NewMutationKey(), access, p.UnlinkedFees, caller)
 }
 
 // RemoveTradingAccess revokes the grant of a trading connection to exactly one
@@ -788,7 +763,7 @@ func (s *Service) RemoveTradingAccess(ctx context.Context, connection domain.Ext
 		}
 		requireFeeAccount = p.UnlinkedFees
 	}
-	return s.node.RemoveTradingAccess(ctx, connection, account, accountGroup, requireFeeAccount, caller)
+	return s.node.RemoveTradingAccess(ctx, node.NewMutationKey(), connection, account, accountGroup, requireFeeAccount, caller)
 }
 
 // scopeTradingSubject passes the subject of a trading grant through the account
@@ -836,7 +811,7 @@ func (s *Service) SetTradingFeeAccount(ctx context.Context, connection domain.Ex
 	if !p.UnlinkedFees {
 		return fmt.Errorf("trading provider has no unlinked fees: %w", domain.ErrInvalid)
 	}
-	return s.node.SetTradingConnectionFeeAccount(ctx, connection, account, caller)
+	return s.node.SetTradingConnectionFeeAccount(ctx, node.NewMutationKey(), connection, account, caller)
 }
 
 // ListTradingDestinations includes disabled and unavailable connections among
@@ -866,6 +841,10 @@ func (s *Service) ListTradingDestinations(ctx context.Context, account domain.Ac
 		return nil, err
 	}
 	states := s.trading.ConnectionStatuses()
+	volumeOrders := make(map[string]bool)
+	for _, provider := range s.trading.Providers() {
+		volumeOrders[provider.Type] = provider.VolumeOrders
+	}
 	destinations := make([]TradingDestinationStatus, 0, len(access))
 	for _, a := range access {
 		c, err := s.tradingConnection(ctx, a.Connection.String())
@@ -881,7 +860,8 @@ func (s *Service) ListTradingDestinations(ctx context.Context, account domain.Ac
 			return nil, err
 		}
 		destinations = append(destinations, TradingDestinationStatus{
-			Connection: c.ExternalID, Label: c.Label, Provider: c.Provider,
+			VolumeOrders: volumeOrders[c.Provider],
+			Connection:   c.ExternalID, Label: c.Label, Provider: c.Provider,
 			Mode: c.Mode, Enabled: c.Enabled, VenueAccount: a.VenueAccount,
 			State: state, Error: reason,
 		})
@@ -910,7 +890,7 @@ func (s *Service) SendLiveOrder(ctx context.Context, o domain.Order, dest SendDe
 }
 
 func (s *Service) sendOrder(ctx context.Context, o domain.Order, dest SendDestination, mode domain.TradingMode) (result VenueSendResult, err error) {
-	var redact *strings.Replacer
+	var redact *secret.Redactor
 	defer func() {
 		err = redactTradingSend(redact, result.Send, err)
 	}()
@@ -964,7 +944,7 @@ func (s *Service) sendOrder(ctx context.Context, o domain.Order, dest SendDestin
 		if err != nil {
 			return VenueSendResult{}, err
 		}
-		_, redact, err = tradingCredentialRedactor(connection)
+		_, redact, err = trading.ConnectionRedactor(connection)
 		if err != nil {
 			return VenueSendResult{}, err
 		}
@@ -996,12 +976,12 @@ func (s *Service) sendOrder(ctx context.Context, o domain.Order, dest SendDestin
 // resolveTradingConnection returns the connection, bound venue account, and
 // credential redactor. Unbound connections return domain.ErrForbidden.
 // The redactor is retained on binding errors so callers can redact them too.
-func (s *Service) resolveTradingConnection(ctx context.Context, account domain.AccountID, connectionID domain.ExternalID) (domain.TradingConnection, string, *strings.Replacer, error) {
+func (s *Service) resolveTradingConnection(ctx context.Context, account domain.AccountID, connectionID domain.ExternalID) (domain.TradingConnection, string, *secret.Redactor, error) {
 	connection, err := s.tradingConnection(ctx, connectionID.String())
 	if err != nil {
 		return domain.TradingConnection{}, "", nil, err
 	}
-	_, redact, err := tradingCredentialRedactor(connection)
+	_, redact, err := trading.ConnectionRedactor(connection)
 	if err != nil {
 		return connection, "", redact, err
 	}
@@ -1036,7 +1016,7 @@ func (s *Service) preCheckTradingOrder(ctx context.Context, o domain.Order, dest
 // link. Call requireTradingRuntime first. On trading.ErrNotSent it calls
 // CancelOrder; on a venue refusal it re-reads the order. Redact errors with
 // redactTradingSend.
-func (s *Service) sendTradingOrder(ctx context.Context, orderID domain.ExternalID, destination domain.TradingDestination, redact *strings.Replacer) *VenueSend {
+func (s *Service) sendTradingOrder(ctx context.Context, orderID domain.ExternalID, destination domain.TradingDestination, redact *secret.Redactor) *VenueSend {
 	_, sendErr := s.trading.Send(ctx, orderID, destination)
 	send := &VenueSend{Status: "acknowledged"}
 	if sendErr != nil {
@@ -1052,8 +1032,8 @@ func (s *Service) sendTradingOrder(ctx context.Context, orderID domain.ExternalI
 			}
 			return send
 		} else if errors.Is(sendErr, trading.ErrRejected) || errors.Is(sendErr, trading.ErrUnsupported) {
-			detail, readErr := s.node.GetOrder(context.WithoutCancel(ctx), orderID)
-			if readErr == nil && detail.Order.Status == domain.OrderStatusCancelled {
+			order, readErr := node.ReadOrderState(context.WithoutCancel(ctx), s.node, orderID)
+			if readErr == nil && order.Status == domain.OrderStatusCancelled {
 				send.Status = "refused"
 			} else if readErr != nil {
 				send.Error = errors.Join(sendErr,
@@ -1081,7 +1061,7 @@ func (s *Service) sendTradingOrder(ctx context.Context, orderID domain.ExternalI
 
 // redactTradingSend redacts the send error text and returns an error
 // preserving its cause.
-func redactTradingSend(redact *strings.Replacer, send *VenueSend, err error) error {
+func redactTradingSend(redact *secret.Redactor, send *VenueSend, err error) error {
 	if redact == nil {
 		return err
 	}
@@ -1176,22 +1156,10 @@ func tradingConnectionState(id domain.ExternalID, statuses map[domain.ExternalID
 // redactTradingDiagnostics returns copies of diags, actions included, with
 // redact applied to every human-readable text and action target. It never
 // writes diags. No diagnostics give an empty non-nil slice.
-func redactTradingDiagnostics(redact *strings.Replacer, diags []health.Diagnostic) []health.Diagnostic {
+func redactTradingDiagnostics(redact *secret.Redactor, diags []health.Diagnostic) []health.Diagnostic {
 	out := make([]health.Diagnostic, 0, len(diags))
 	for _, d := range diags {
-		d.Title = redact.Replace(d.Title)
-		d.Detail = redact.Replace(d.Detail)
-		d.Remediation = redact.Replace(d.Remediation)
-		d.Instrument = redact.Replace(d.Instrument)
-		if len(d.Actions) > 0 {
-			actions := make([]health.DiagnosticAction, 0, len(d.Actions))
-			for _, a := range d.Actions {
-				a.Target = redact.Replace(a.Target)
-				actions = append(actions, a)
-			}
-			d.Actions = actions
-		}
-		out = append(out, d)
+		out = append(out, health.Redact(d, redact.Replace))
 	}
 	return out
 }
@@ -1204,19 +1172,8 @@ type redactedTradingError struct {
 func (e *redactedTradingError) Error() string { return e.text }
 func (e *redactedTradingError) Unwrap() error { return e.cause }
 
-// tradingCredentialRedactor takes its exclusions from
-// TradingConnectionSettings.
-func tradingCredentialRedactor(c domain.TradingConnection) (map[string]bool, *strings.Replacer, error) {
-	settings := TradingConnectionSettings(c)
-	keys := make([]string, 0, len(settings))
-	for key := range settings {
-		keys = append(keys, key)
-	}
-	return secret.CredentialRedactor(c.Credentials, keys...)
-}
-
 func redactTradingCredentials(c domain.TradingConnection, text string) (string, error) {
-	_, redact, err := tradingCredentialRedactor(c)
+	_, redact, err := trading.ConnectionRedactor(c)
 	if err != nil {
 		return "", err
 	}

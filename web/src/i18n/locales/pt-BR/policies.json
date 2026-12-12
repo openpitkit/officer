@@ -1,29 +1,42 @@
 {
+  "duplicateOrders": {
+    "title": "Ordens repetidas",
+    "scope": "Aplica-se a todas as contas.",
+    "off": "Verificação desativada. Não há limite para ordens idênticas.",
+    "active": "Rejeitar a partir da tentativa {{threshold}} enquanto o número de tentativas idênticas anteriores no intervalo de {{window}} for de pelo menos {{previous}}.",
+    "hint": "A conta, o instrumento, o lado, o tipo de valor, o valor e o preço devem coincidir. As rejeições também contam.",
+    "threshold": "Rejeitar a partir da tentativa",
+    "window": "Intervalo",
+    "disable": "Desativar",
+    "set": "Definir limite",
+    "loadError": "Não foi possível ler o limite de ordens repetidas"
+  },
   "ruleMode": {
     "label": "Modo da barreira",
     "descriptions": {
-      "review_with_hold": "Uma ordem bloqueada por esta barreira aguarda a revisão de um operador com seus fundos retidos. A confirmação repete o controle pré-negociação sem uma segunda retenção. A ordem prossegue se passar pelo controle e continua aguardando com os fundos retidos se não passar. O cancelamento libera os fundos.",
-      "reject": "Uma ordem bloqueada por esta barreira é rejeitada.",
-      "review_without_hold": "Uma ordem bloqueada por esta barreira aguarda a revisão de um operador. Até a confirmação, os fundos não são retidos e a ordem não é enviada."
+      "review_with_hold": "Uma ordem que esta barreira impede aguarda a sua decisão com os fundos retidos.",
+      "reject": "Uma ordem que esta barreira impede é rejeitada.",
+      "review_without_hold": "Uma ordem que esta barreira impede aguarda a sua decisão sem reter fundos."
     }
   },
   "spotFundsMode": {
+    "returnToEnforceNote": "Os saldos são mantidos como estão, inclusive os negativos, e as ordens que exigem fundos contra eles são rejeitadas. A recompra de uma posição vendida aberta pode deixar os fundos disponíveis abaixo de zero.",
     "modes": {
       "enforce": {
         "title": "Verificar fundos",
-        "description": "Uma ordem que exige mais fundos do que a conta possui é rejeitada. Ao voltar para este modo, os saldos são mantidos como estão, inclusive os negativos, e as ordens que exigem fundos contra eles são rejeitadas."
+        "description": "Uma ordem com fundos insuficientes é rejeitada."
       },
       "review_with_hold": {
         "title": "Revisão com retenção",
-        "description": "Uma ordem com fundos insuficientes aguarda a revisão de um operador. O valor integral fica retido durante a espera, de modo que os fundos disponíveis podem ficar negativos. A retenção é mantida após a confirmação."
+        "description": "A ordem aguarda a sua decisão com o valor integral retido, inclusive após a confirmação. Os fundos disponíveis podem ficar negativos."
       },
       "review_without_hold": {
         "title": "Revisão sem retenção",
-        "description": "Uma ordem com fundos insuficientes aguarda a revisão de um operador sem retenção de fundos. Após a confirmação, a ordem é contabilizada mesmo que os fundos disponíveis fiquem negativos."
+        "description": "A ordem aguarda a sua decisão sem nenhuma retenção. Após a confirmação, os fundos disponíveis podem ficar negativos."
       },
       "track_only": {
         "title": "Contabilidade sem bloqueios",
-        "description": "As ordens são aceitas a partir de zero e contabilizadas; apenas a rejeição por fundos insuficientes deixa de valer. Os saldos e as posições podem ficar negativos. A contabilidade e todas as políticas que você definir - pisos e tetos de P&L, frequência e tamanho de ordem - continuam funcionando e continuam interrompendo a negociação. A contabilidade começa em zero - apenas as ordens que passam pelo Officer contam; as posições da plataforma não são importadas."
+        "description": "A falta de fundos não impede a ordem, inclusive uma venda a descoberto, e a ordem é contabilizada; os demais limites continuam valendo. Os saldos e as posições podem ficar negativos. A contabilidade começa em zero: apenas as ordens que passam pelo Officer e o que é registrado nele contam, e as posições da plataforma não são importadas."
       }
     },
     "loadError": "Não foi possível carregar o modo de limites de Spot Funds",
@@ -33,7 +46,7 @@
     }
   },
   "title": "Políticas",
-  "intro": "Barreiras relacionais de políticas de risco, mantidas no plano de controle e aplicadas ao motor OpenPit por política. Cada linha é uma barreira para um alvo.",
+  "intro": "Configure e revise as barreiras de risco para ordens, posições e P&L.",
   "addPolicy": "Adicionar política",
   "wikiDetails": "Detalhes",
   "picker": {
@@ -55,9 +68,7 @@
   },
   "filter": {
     "account": "Filtrar por conta",
-    "accountPlaceholder": "acc-1",
     "asset": "Filtrar por ativo",
-    "assetPlaceholder": "AAPL",
     "policy": "Filtrar por política",
     "allPolicies": "Todas as políticas",
     "advancedDescription": "Filtre por tipo de política e por valores numéricos das barreiras. Os filtros de conta e de ativo continuam na barra de filtros, com aplicação imediata."
@@ -77,12 +88,12 @@
     "values": "Valores",
     "actions": "Ações",
     "columnDescriptions": {
-      "policy": "Esta coluna mostra a política de risco aplicada pela barreira.",
-      "scope": "Esta coluna mostra se a barreira se aplica globalmente, a um grupo, a uma conta, a um ativo ou a um alvo combinado.",
-      "account": "Esta coluna mostra a conta ou o grupo de contas visado pela barreira, quando esse eixo está presente.",
-      "asset": "Esta coluna mostra o ativo ou a moeda da conta visado pela barreira, quando esse eixo está presente.",
-      "values": "Esta coluna mostra os valores numéricos ou de duração configurados para a barreira de política.",
-      "actions": "Esta coluna contém as ações de linha para compartilhar, editar e excluir a barreira."
+      "policy": "Controle de risco aplicado pela barreira, como limite de frequência, limite de tamanho de ordem ou interruptor de emergência por P&L.",
+      "scope": "Ordens abrangidas pela barreira. Uma barreira global vale para todas as contas e todos os ativos.",
+      "account": "Conta ou grupo abrangido pela barreira. Um traço indica que o escopo não especifica nenhum dos dois.",
+      "asset": "Ativo ou moeda da conta definido pelo escopo. Um traço indica que o escopo não especifica nenhum dos dois.",
+      "values": "Valores que a barreira usa, como limiares, a janela de contagem de ordens ou o modo.",
+      "actions": "Ações para compartilhar, editar e excluir a barreira."
     },
     "edit": "Editar",
     "editAriaLabel": "Editar barreira de política",
@@ -119,12 +130,8 @@
     "policy": "Política",
     "scope": "Escopo",
     "account": "Conta",
-    "accountPlaceholder": "acc-1",
     "accountGroup": "Grupo de contas",
-    "accountGroupPlaceholder": "desk-a",
     "asset": "Ativo",
-    "assetPlaceholder": "AAPL",
-    "currencyPlaceholder": "USD",
     "accountCurrencyHint": "A moeda é obtida da conta.",
     "accountCurrencyMissingHint": "A conta não tem moeda definida. Defina uma moeda na conta ou no seu grupo antes de adicionar um limite de P&L.",
     "pnlAccountBoundsFootnote": "É necessário pelo menos um limite de P&L.",
@@ -133,8 +140,14 @@
     "atLeastOneFootnote": "É necessário pelo menos um valor.",
     "pnlBoundsFootnote": "São necessários a moeda e pelo menos um piso ou teto de P&L.",
     "modeFootnote": "É necessário escolher um modo.",
-    "fxFailSafeNote": "Proteção contra falha de FX: uma conta sob controle de P&L é bloqueada quando falta um dado obrigatório, por exemplo uma cotação FX necessária para avaliar o P&L realizado na moeda da conta. FX só é exigido quando necessário, não para ativos que já estão na moeda da conta nem para contas fora do controle de P&L.",
-    "positionFailSafeNote": "Proteção contra falha de preço: uma conta sob controle de P&L é bloqueada quando falta um dado obrigatório, por exemplo o preço atual de um ativo em carteira ou uma cotação FX necessária para avaliar a posição aberta na moeda da conta. FX só é exigido quando necessário, não para ativos que já estão na moeda da conta nem para contas fora do controle de P&L.",
+    "fxFailSafeTitle": "Proteção contra falha de FX:",
+    "fxFailSafeNote": "negócios, comissões e receita de vendas a descoberto em um ativo diferente da moeda da conta exigem uma cotação para ela. Sem a cotação, o cálculo de P&L é interrompido e a conta pode ser bloqueada. Adicione as cotações em Dados de mercado antes de definir um limite.",
+    "heldWithoutQuoteRealized": "Ativos em carteira sem cotação agora: {{pairs}}. Liquidar um negócio ou uma comissão em um deles, ou recomprar uma posição vendida cuja receita esteja em um deles, pode interromper o cálculo de P&L da conta, e então este limite a bloqueia. Primeiro adicione os pares a uma fonte em Dados de mercado e reinicie os fluxos de dados.",
+    "heldWithoutQuoteOpen": "Ativos em carteira sem cotação agora: {{pairs}}. Enquanto faltar a cotação, este limite pode bloquear uma conta com posição aberta em um deles ou com posição vendida cuja receita esteja em um deles. Primeiro adicione os pares a uma fonte em Dados de mercado e reinicie os fluxos de dados.",
+    "heldQuotesPartlyChecked": "Somente os primeiros {{checked}} de {{total}} saldos foram verificados.",
+    "heldQuotesNotChecked": "Nem todos os ativos em carteira tiveram a cotação verificada: {{error}}",
+    "positionFailSafeTitle": "Proteção contra falha de preço:",
+    "positionFailSafeNote": "uma conta sob controle de P&L é bloqueada quando falta um dado obrigatório, por exemplo o preço atual de um ativo em carteira ou uma cotação FX necessária para avaliar a posição aberta na moeda da conta.",
     "save": "Salvar"
   },
   "duration": {

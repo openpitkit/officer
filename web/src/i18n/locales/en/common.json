@@ -1,4 +1,13 @@
 {
+  "missingAssetConfirm": {
+    "multiple": "Create any missing assets in this list and continue? {{assets}}",
+    "confirmMultiple": "Create missing assets",
+    "title": "Asset not found",
+    "description": "Asset {{asset}} does not exist. Create it and continue?",
+    "confirm": "Create asset"
+  },
+  "unknownLinkFilter": "Unknown filter in this link. Check {{name}} or clear all filters.",
+  "repeatedLinkFilter": "The filter {{name}} appears more than once. Select one value or clear all filters.",
   "videoGuide": {
     "title": "Learn how this section works",
     "link": "Video: {{name}}",
@@ -15,7 +24,7 @@
       "pnl": "stopping on P&L",
       "stop": "blocking an account",
       "orderReview": "reviewing an order",
-      "testConnection": "the test connection",
+      "orderReviewWaits": "an order waiting for review",
       "newTradingConnections": "Bybit, OKX and Coinbase connections",
       "paperTradingFirst": "a paper account first",
       "alpacaMcp": "Alpaca and Claude through Officer",
@@ -23,7 +32,28 @@
       "cursorTrading": "a Cursor trading bot with limits",
       "whyBalances": "why Officer needs balances",
       "balances": "balances and cash movements",
-      "groups": "account groups"
+      "groups": "account groups",
+      "ownAccount": "setting up your own account",
+      "backup": "backup and restore",
+      "agentPermissions": "what an agent may do",
+      "officerSends": "what happens to a sent order",
+      "missingQuote": "trading again after a missing quote",
+      "dailyLossLimit": "counting losses per day",
+      "connectBroker": "connecting a broker",
+      "askFirst": "checking an order before the agent sends it",
+      "severalAccounts": "a separate account for each agent",
+      "alerts": "alerts and browser notifications",
+      "manualFills": "reporting an execution by hand",
+      "changeAccess": "changing the password and the tokens",
+      "openLossLimit": "stopping on an unrealized loss",
+      "shortSelling": "short position limit",
+      "shortProceeds": "short proceeds",
+      "positionLimit": "position limit",
+      "trackOnly": "watching an agent first",
+      "fundsModes": "choosing a funds limit mode",
+      "auditTrail": "who changed what and why",
+      "duplicateOrders": "duplicate orders",
+      "agentStop": "letting an agent block an account"
     },
     "about": {
       "intro": "How Officer checks an agent's orders against your limits before they reach the broker.",
@@ -37,7 +67,7 @@
       "pnl": "How to set profit and loss bounds that block the account once crossed.",
       "stop": "How to block an account and stop new orders at once.",
       "orderReview": "How to send an order over the limit to an operator for a decision and hold its funds.",
-      "testConnection": "How to test orders and limits without keys and without sending anything to a venue.",
+      "orderReviewWaits": "What happens while an order over the limit waits for your decision, with or without holding its funds.",
       "newTradingConnections": "How to connect Bybit, OKX or Coinbase and apply limits to their orders.",
       "paperTradingFirst": "How to check an agent's trades and limit rejections on a paper account.",
       "alpacaMcp": "How to connect Claude over MCP and trade on Alpaca within limits.",
@@ -45,7 +75,28 @@
       "cursorTrading": "How to connect Cursor over MCP and check the limits on a paper account.",
       "whyBalances": "How balances cap the funds an agent can trade with.",
       "balances": "How to enter balances and record deposits, withdrawals and fees.",
-      "groups": "How to set shared rules for a group and override them for one account."
+      "groups": "How to set shared rules for a group and override them for one account.",
+      "ownAccount": "How to set the account currency, add your assets and their prices, and enter the current balances.",
+      "backup": "How to back up Officer, keep the file private and restore the data from it.",
+      "agentPermissions": "How to choose the commands an agent may use, and what that choice cannot stop.",
+      "officerSends": "How Officer shows an order that was accepted, refused or left without an answer, and why not to send it twice.",
+      "missingQuote": "How to restore the quote, correct the positions and the account P&L, and only then unblock the account.",
+      "dailyLossLimit": "How to bound realized losses and reset their count to zero every day at a set time.",
+      "connectBroker": "How to add a trading connection, check it, match the symbols and start on a paper account.",
+      "askFirst": "How an agent checks an order in Officer, sends it to the broker itself and reports the result.",
+      "severalAccounts": "How to switch to several accounts and give each agent its own balances and limits.",
+      "alerts": "How Officer tells you that an order waits for your decision or an account is blocked, and when notifications do not arrive.",
+      "manualFills": "How to record a fill, a partial fill or a cancellation when the broker is not connected to Officer.",
+      "changeAccess": "How to reset a forgotten password, replace a leaked token and turn on token access.",
+      "openLossLimit": "How to stop trading on the loss of a position that is still open.",
+      "shortSelling": "How to allow short sales and cap the size of the short position.",
+      "shortProceeds": "Why short-sale proceeds are kept apart from free money, and when they are released.",
+      "positionLimit": "How to cap the position an agent builds up with small orders.",
+      "trackOnly": "How to record an agent's orders and positions before Officer starts refusing orders.",
+      "fundsModes": "How each of the four modes handles an order with insufficient funds.",
+      "auditTrail": "How to find who changed a setting, why an order was rejected or an account was blocked.",
+      "duplicateOrders": "How to reject identical orders sent again within a chosen window.",
+      "agentStop": "How to let an agent block an account that only you can unblock."
     }
   },
   "nonRelease": {
@@ -92,6 +143,7 @@
     "ariaLabel": "Change language"
   },
   "actions": {
+    "acknowledge": "Acknowledge",
     "expand": "Expand",
     "collapse": "Collapse",
     "refresh": "Refresh",
@@ -101,6 +153,7 @@
     "clear": "Clear",
     "clearAll": "Clear all",
     "open": "Open",
+    "starOnGitHub": "Star on GitHub",
     "apply": "Apply",
     "delete": "Delete",
     "edit": "Edit",
@@ -139,7 +192,9 @@
     "more": "More filters",
     "moreWithCount": "More filters ({{count}})",
     "clearField": "Clear field",
-    "invalidNumber": "Enter a valid number.",
+    "invalidNumber": "Enter a number such as 1234.5: a point for decimals, no commas or spaces.",
+    "invalidWholeNumber": "Enter a whole number, such as 10: digits only.",
+    "signNotAllowed": "Enter the number without a plus or minus sign.",
     "invalidRange": "Enter a range with the lower bound at or below the upper bound.",
     "clearAll": "Clear all filters",
     "globalAccount": {
@@ -158,6 +213,7 @@
     "applyAdvanced": "Apply advanced filter",
     "reset": "Reset filters",
     "removeAdvanced": "Remove advanced filter",
+    "removeAllAdvanced": "Remove all advanced filters",
     "remove": "Remove {{label}} filter",
     "operator": "Operator",
     "value": "Value",
@@ -236,6 +292,16 @@
     "no": "no"
   },
   "table": {
+    "decimals": {
+      "trigger": "Decimals: {{places}}",
+      "triggerNoZeros": "Decimals: {{places}}, no zeros",
+      "triggerAll": "Decimals: all",
+      "triggerAllNoZeros": "Decimals: all, no zeros",
+      "heading": "Decimals in all tables",
+      "hint": "Extra digits are cut, not rounded.",
+      "all": "All",
+      "hideZeros": "Hide trailing zeros"
+    },
     "summary": {
       "range": "Showing {{from}}-{{to}} of {{total}}",
       "rangeUnknown": "Showing {{from}}-{{to}}",
@@ -355,7 +421,6 @@
     "pnl": "P&L",
     "unrealizedPnl": "Unrealized P&L",
     "realizedPnl": "Realized P&L",
-    "markToMarket": "Mark-to-market",
     "timeInForce": "Time in force",
     "actions": "Actions"
   },
@@ -388,8 +453,6 @@
     "unrealizedPnlShort": "Unrealized P&L",
     "realizedPnl": "Realized P&L",
     "realizedPnlShort": "Realized P&L",
-    "markToMarket": "Mark-to-market",
-    "markToMarketShort": "MTM",
     "timeInForce": "Time in force",
     "timeInForceShort": "TIF"
   },
@@ -407,11 +470,11 @@
       },
       "accounts": {
         "description": "One account per row.",
-        "columns": "code,title,group_code,currency,pnl,pnl_halt_reason,notes,blocked,block_reason"
+        "columns": "code,title,group_code,currency,pnl,pnl_halt_reason,notes,blocked,block_reason,archived"
       },
       "positions": {
         "description": "One spot-funds position per row.",
-        "columns": "account_code,asset,available,held,incoming,realized_pnl,realized_pnl_halt_reason,average_entry_price"
+        "columns": "account_code,asset,available,held,incoming,realized_pnl,realized_pnl_halt_reason,average_entry_price,short_proceeds"
       },
       "orders": {
         "description": "One order per row.",
@@ -457,10 +520,10 @@
     "audit": "Audit",
     "restartRequired": "Restart needed",
     "mcpAccess": "MCP access",
-    "marketData": "Market Data",
+    "marketData": "Market data",
     "tradingConnections": "Trading connections",
     "service": "Service",
-    "signingKeys": "Signing Keys",
+    "signingKeys": "Signing keys",
     "logOut": "Log out"
   },
   "brand": {
@@ -474,14 +537,14 @@
     "description": "Pit Officer is a local-first control plane for pre-trade risk.",
     "product": "Product",
     "copyrightLabel": "Copyright",
-    "copyright": "Copyright The Pit Project Owners. All rights reserved.",
+    "copyright": "© The Pit Project Owners. All rights reserved.",
+    "ownersLink": "Copyright owner list",
     "openWelcome": "Open first-run guide",
     "links": {
       "website": "Pit Officer website",
+      "blog": "Blog",
       "questions": "Questions about letting AI trade",
       "videoGuides": "Video guides",
-      "issues": "Issue tracker",
-      "discussions": "GitHub discussions",
       "openpit": "OpenPit website"
     }
   },
@@ -494,35 +557,35 @@
       "optional": "When controls are optional"
     },
     "product": {
-      "copy": "Pit Officer is the operator panel for risk control. It keeps accounts, balances, policies, market-data sources, audit records, REST access, MCP commands, and signing keys in one local service."
+      "copy": "Pit Officer is a local service that checks orders against your limits and keeps the record of your accounts."
     },
     "useCases": {
       "dropCopy": {
         "title": "Drop-copy registrar",
-        "copy": "Record orders, fills, account state, and audit events after execution without blocking the upstream venue."
+        "copy": "Records trades that have already happened and does not stop them."
       },
       "preTrade": {
         "title": "Pre-trade gate",
-        "copy": "Approve or reject orders before they leave the system, with account balances and policy barriers applied first."
+        "copy": "Checks orders before they are sent."
       },
       "surfaces": {
         "title": "REST and MCP",
-        "copy": "Operate from the panel, REST clients, and MCP agents."
+        "copy": "Works with your program and your AI agent."
       },
       "operations": {
         "title": "Operator ledger",
-        "copy": "Inspect positions, held funds, breaches, policy changes, approvals, logs, and service health."
+        "copy": "Shows what happened to every order and to the money."
       }
     },
     "preTrade": {
-      "copy": "For allow-or-deny pre-trade control, create accounts, assign positions or cash balances, then define policy barriers. If buying-power control is not needed, accounts and balances can stay empty.",
-      "copyUnnamed": "For allow-or-deny pre-trade control, assign positions or cash balances to the account, then define policy barriers. If buying-power control is not needed, the account can stay empty."
+      "copy": "Create accounts with balances, then add policy barriers. Orders without enough funds are refused or wait for your decision, except in the Accounting without blocking mode.",
+      "copyUnnamed": "Set the account's balances, then add policy barriers. Orders without enough funds are refused or wait for your decision, except in the Accounting without blocking mode."
     },
     "marketData": {
-      "copy": "Market orders, locked prices, cross-currency exposure, and realized P&L need a market-data source. You can connect a live provider later or install a static BYO preset now."
+      "copy": "Market orders and P&L need prices. Take live ones from Binance or install static ones."
     },
     "optional": {
-      "copy": "A pure registry or audit workflow can start without accounts, balances, or feeds. Add the controls only when the order path must be allowed or blocked by Pit."
+      "copy": "To only keep records, you can start without limits or price sources and add them later."
     },
     "actions": {
       "demoAccount": "Create demo account and positions",
@@ -547,11 +610,13 @@
       "binanceInstanceMissing": "Binance market-data instance was not returned by the server.",
       "accountMissing": "The account {{account}} was not found.",
       "accountHoldsPositions": "The account {{account}} already holds positions. The demo writes only into an account without positions.",
+      "accountHoldsPnl": "The realized P&L of the account {{account}} is non-zero or its calculation has stopped. The demo sets the currency USD, which would reset it.",
       "barriersExist": "The account {{account}} already has a starter barrier. The demo writes only into an account without them.",
       "barriersUnread": "Not every barrier of the account {{account}} could be read, so the demo writes nothing."
     }
   },
   "display": {
+    "label": "Display: {{density}}, {{style}}",
     "density": {
       "label": "Density",
       "ariaLabel": "Density",
@@ -563,9 +628,9 @@
       "label": "Style",
       "ariaLabel": "Trading style",
       "tape": "Tape",
-      "tapeTitle": "Tape: cash, spot, FX, and portfolio desk dialect",
+      "tapeHint": "For cash, spot, FX, and portfolio desks",
       "ladder": "Ladder",
-      "ladderTitle": "Ladder: futures, options, DOM, and price-ladder desk dialect"
+      "ladderHint": "For futures, options, and DOM desks"
     }
   },
   "theme": {
@@ -577,7 +642,7 @@
   },
   "states": {
     "stale": "Stale data",
-    "staleDescription": "Refresh failed. Showing the last received data.",
+    "staleDescription": "This data may be out of date. Showing the last received data.",
     "loadError": "Could not load data",
     "accountModeLoadError": "Could not load the account mode",
     "loading": "Loading",

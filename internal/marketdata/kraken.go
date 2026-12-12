@@ -20,8 +20,8 @@ package marketdata
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"go.openpit.dev/officer/internal/kraken"
 	"io"
 	"log/slog"
 	"net/http"
@@ -31,9 +31,11 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"go.openpit.dev/officer/framework/health"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/backoff"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 const (
@@ -113,7 +115,7 @@ func NewKrakenConnector() *krakenConnector {
 }
 
 func dialKraken(ctx context.Context, streamURL string) (krakenConn, error) {
-	conn, _, err := websocket.Dial(ctx, streamURL, nil)
+	conn, err := vendorhttp.DialStream(ctx, "kraken", streamURL)
 	if err != nil {
 		return nil, err
 	}
@@ -256,22 +258,10 @@ func (c *krakenConnector) run(
 		return
 	}
 
-	attempt := 0
-	for {
-		received, err := c.stream(ctx, subs, out)
-		if err == nil || errors.Is(err, context.Canceled) {
-			return
-		}
-
-		c.reportStatus(false, "stream error: "+err.Error())
-		if received {
-			attempt = 0
-		}
-		attempt++
-		if err := c.sleep(ctx, backoff.Delay(attempt, c.reconnectMin, c.reconnectMax)); err != nil {
-			return
-		}
-	}
+	backoff.RunStream(ctx, c.reconnectMin, c.reconnectMax, c.sleep,
+		func() (bool, error) { return c.stream(ctx, subs, out) },
+		func(err error) { c.reportStatus(false, "stream error: "+err.Error()) },
+	)
 }
 
 func (c *krakenConnector) validateSymbols(
@@ -598,14 +588,4 @@ func canonicalKrakenSymbol(symbol string) string {
 	return base + "/" + quote
 }
 
-func canonicalKrakenAsset(asset string) string {
-	asset = strings.ToUpper(strings.TrimSpace(asset))
-	switch asset {
-	case "XBT":
-		return "BTC"
-	case "XDG":
-		return "DOGE"
-	default:
-		return asset
-	}
-}
+func canonicalKrakenAsset(asset string) string { return kraken.Asset(asset) }

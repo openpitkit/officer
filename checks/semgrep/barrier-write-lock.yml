@@ -40,7 +40,7 @@ rules:
       - metavariable-regex:
           metavariable: $WRITE
           regex: >-
-            ^(PutRateLimit|PutOrderSizeLimit|PutPositionLimit|PutSpotFundsPnlBoundsLimit|SetSpotFundsLimitMode|DeleteLimit|RestoreBackup|ResetDatabase|UpdateAccount|DeleteAccount|UpdateGroup|DeleteGroup|UpdateAsset|DeleteAsset)$
+            ^(PutRateLimit|PutOrderSizeLimit|PutPositionLimit|PutSpotFundsPnlBoundsLimit|SetSpotFundsLimitMode|DeleteLimit|RestoreBackup|ResetDatabase|UpdateAccount|SetAccountArchived|DeleteAccount|UpdateGroup|DeleteGroup|UpdateAsset|DeleteAsset)$
       - pattern-not-inside: |
           $S.marketDataMu.Lock()
           ...

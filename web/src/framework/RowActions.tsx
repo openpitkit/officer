@@ -17,7 +17,7 @@
 
 import { Fragment } from "react";
 
-import { useHasPermission } from "./auth/auth-context";
+import { entryPermitted, useHasPermission } from "./auth/auth-context";
 import { getRowActions, type RowActionEntry } from "./registries/actions";
 
 export function RowActions<Row, Ctx>({
@@ -35,7 +35,7 @@ export function RowActions<Row, Ctx>({
     <>
       {getRowActions(kind).map((entry) => {
         const typedEntry = entry as RowActionEntry<Row, Ctx>;
-        if (typedEntry.permission && !hasPermission(typedEntry.permission)) {
+        if (!entryPermitted(typedEntry, hasPermission)) {
           return null;
         }
         if (!(typedEntry.when?.(row, ctx) ?? true)) {

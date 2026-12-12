@@ -18,7 +18,9 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http"
 	"testing"
 
 	"go.openpit.dev/officer/framework/auth"
@@ -260,5 +262,44 @@ func TestService_DropCopySigningShortcutsAreRefused(t *testing.T) {
 	}
 	if len(fn.attestations) != 0 {
 		t.Fatalf("attestations = %+v, want none", fn.attestations)
+	}
+}
+
+// TestDropCopyWithoutPriceIsRecordedAsRejected pins the answer the API
+// documents for a drop-copy without a price: the engine rejects the order, so
+// the request creates a rejected order that reserves nothing and whose events
+// name the reason, instead of failing.
+func TestDropCopyWithoutPriceIsRecordedAsRejected(t *testing.T) {
+	t.Parallel()
+	service, _, _ := reportFillChain(t)
+
+	answer := restCall(t, restRouter(t, service, nil),
+		domain.Caller{Source: domain.SourceAPI, Principal: "operator"},
+		http.MethodPost, "/orders/drop-copy/submit?missingAccount=create",
+		`{"id":"no-price","account":"desk-1","baseAsset":"AAPL","quoteAsset":"USD",`+
+			`"side":"buy","amountKind":"quantity","amountValue":"1"}`)
+	var created struct{ ID, Status string }
+	if err := json.Unmarshal([]byte(answer.body), &created); err != nil {
+		t.Fatalf("answer %d %s: %v", answer.status, answer.body, err)
+	}
+	if answer.status != http.StatusCreated || created.ID != "no-price" ||
+		created.Status != string(domain.OrderStatusRejected) {
+		t.Fatalf("answer = %d %s, want 201 with the rejected order", answer.status, answer.body)
+	}
+
+	detail, err := service.GetOrder(systemCtx(), created.ID)
+	if err != nil {
+		t.Fatalf("read the order: %v", err)
+	}
+	if len(detail.Events) == 0 {
+		t.Fatal("the rejected order has no events")
+	}
+	last := detail.Events[len(detail.Events)-1]
+	if detail.Order.Status != domain.OrderStatusRejected ||
+		detail.Order.ReservedQuantity != "0" ||
+		last.Type != domain.OrderEventPreTradeRejected ||
+		last.Payload.RejectCode != domain.RejectCodeMissingRequiredField {
+		t.Fatalf("order = %+v, last event = %+v, want a missing_required_field reject and no reserve",
+			detail.Order, last)
 	}
 }

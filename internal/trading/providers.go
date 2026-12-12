@@ -27,7 +27,7 @@ import (
 func FirstPartyProviders() []fwtrading.Provider {
 	return []fwtrading.Provider{
 		AlpacaProvider(), BinanceProvider(), CoinbaseProvider(), IBProvider(),
-		EtoroProvider(), BybitProvider(), OKXProvider(), OpenAlgoProvider(), TestProvider(),
+		EtoroProvider(), BybitProvider(), OKXProvider(), KrakenProvider(), BitgetProvider(), OpenAlgoProvider(), ExecutionProvider(),
 	}
 }
 
@@ -157,7 +157,8 @@ func BinanceProvider() fwtrading.Provider {
 // the client order id, then reads /api/v3/brokerage/orders/historical/fills.
 // History requiring an SCA proof token is refused with a diagnostic; the order
 // stays pending. Fills carry commission in the product's quote currency and are
-// identified by cumulative filled quantity. There are no unlinked fees.
+// identified by venue trade ID in both trades and execution reports.
+// There are no unlinked fees.
 func CoinbaseProvider() fwtrading.Provider {
 	return fwtrading.Provider{
 		Type: domain.TradingProviderCoinbase, Title: "Coinbase", LiveOnly: true,
@@ -316,4 +317,22 @@ func BybitProvider() fwtrading.Provider {
 			return NewBybitConnector(ctx.Connection)
 		},
 	}
+}
+
+// KrakenProvider accepts live spot keys with apiKey and a base64 apiSecret.
+// Use BTC/USD-style symbols, {} for market or timeInForce GTC/IOC for limit.
+func KrakenProvider() fwtrading.Provider {
+	return fwtrading.Provider{Type: domain.TradingProviderKraken, Title: "Kraken", VerifiesSymbols: true, SearchesSymbols: true, LiveOnly: true,
+		Build: func(ctx fwtrading.BuildContext) (fwtrading.Connector, error) {
+			return NewKrakenConnector(ctx.Connection)
+		}}
+}
+
+// BitgetProvider accepts Classic Spot apiKey, apiSecret and passphrase.
+// Paper mode requires separate demo keys. Symbols are BTCUSDT-style.
+func BitgetProvider() fwtrading.Provider {
+	return fwtrading.Provider{Type: domain.TradingProviderBitget, Title: "Bitget", VerifiesSymbols: true, SearchesSymbols: true,
+		Build: func(ctx fwtrading.BuildContext) (fwtrading.Connector, error) {
+			return NewBitgetConnector(ctx.Connection)
+		}}
 }

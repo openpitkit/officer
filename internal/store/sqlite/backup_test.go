@@ -38,13 +38,37 @@ import (
 	"testing"
 	"time"
 
+	"go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	fwsigning "go.openpit.dev/officer/framework/signing"
 	fwstore "go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/framework/trading"
 	"go.openpit.dev/officer/internal/logtest"
+	"go.openpit.dev/officer/internal/store/relational"
+	"go.openpit.dev/officer/internal/store/storetest"
+	"go.openpit.dev/officer/signing"
 )
+
+func TestRestoreRequiresAuditConnector(t *testing.T) {
+	t.Parallel()
+	_, realm := newTestStore(t)
+	r := realm.(*realmStore)
+	dictionaries, err := r.dictionaries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	connector := r.restoreConnector(dictionaries)
+	connector.AppendAudit = nil
+	db, err := r.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = relational.Apply(t.Context(), db, backup.RestorePlan{}, backup.RestoreOptions{}, connector)
+	if err == nil || !strings.Contains(err.Error(), "incomplete restore connector: missing AppendAudit") {
+		t.Fatalf("restore without AppendAudit: %v", err)
+	}
+}
 
 func TestBackupOrderReviewHeldRequired(t *testing.T) {
 	t.Parallel()
@@ -278,13 +302,11 @@ func seedRealm(t *testing.T, ctx context.Context, rs fwstore.RealmStore) domain.
 	}); err != nil {
 		t.Fatalf("CreateTrade: %v", err)
 	}
-	if _, err := rs.AppendAdjustment(ctx, domain.AccountAdjustmentRecord{
-		Account: "acc-1", Asset: "USD", Source: domain.SourcePanel,
-		Request: domain.AdjustmentRequest{
-			Type: domain.AdjustmentTypeDeposit, Asset: "USD",
-		},
-		Accepted: &domain.AdjustmentOutcomeAccepted{BalanceDelta: "1000", BalanceResult: "1000"},
-	}); err != nil {
+	deposit := storetest.Adjustment(t, "acc-1", "USD", domain.AdjustmentOutcomeAccepted{
+		BalanceDelta: "1000", BalanceResult: "1000",
+	}).Adjustment
+	deposit.Request.Type = domain.AdjustmentTypeDeposit
+	if _, err := rs.AppendAdjustment(ctx, deposit); err != nil {
 		t.Fatalf("AppendAdjustment: %v", err)
 	}
 	if err := rs.AppendAudit(ctx, fwstore.AuditEntry{
@@ -357,7 +379,7 @@ func seedTradingBackupState(
 		VenueAccount:  "venue-subaccount-1",
 		Route:         `{"type":"smart"}`,
 		ClientOrderID: "client-order-1",
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("CreateVenueOrder: %v", err)
 	}
 	if err := rs.MarkVenueOrderSendAttempted(ctx, order); err != nil {
@@ -532,12 +554,12 @@ func TestBackupExportPreservesCredentialFormAndExcludesSigningPrivateKey(t *test
 				Active:     true,
 			}
 			if test.sealed {
-				if err := rs.UpsertSigningKey(ctx, signingKey); err != nil {
-					t.Fatalf("UpsertSigningKey: %v", err)
+				if err := rs.RotateSigningKey(ctx, signingKey); err != nil {
+					t.Fatalf("RotateSigningKey: %v", err)
 				}
 			} else {
 				// A clear row seeded directly must still stay out of the archive.
-				seedClearSigningKey(t, ctx, rs, signingKey)
+				seedStoredSigningKey(t, ctx, rs, signingKey)
 			}
 			credentials := []byte(`{"token":"archive-secret"}`)
 			instance, err := rs.CreateMarketDataInstance(ctx, domain.MarketDataInstance{
@@ -936,7 +958,7 @@ func TestBackupRestoreSigningKeyIsVerifyOnlyAndInactive(t *testing.T) {
 	seed := bytes.Repeat([]byte{0x29}, ed25519.SeedSize)
 	privateKey := ed25519.NewKeyFromSeed(seed)
 	publicKey := privateKey.Public().(ed25519.PublicKey)
-	if err := src.UpsertSigningKey(ctx, domain.SigningKey{
+	if err := src.RotateSigningKey(ctx, domain.SigningKey{
 		CreatedAt:  time.Now().UTC(),
 		KeyID:      "verify-only-key",
 		Alg:        fwsigning.AlgEd25519,
@@ -944,7 +966,7 @@ func TestBackupRestoreSigningKeyIsVerifyOnlyAndInactive(t *testing.T) {
 		PublicKey:  publicKey,
 		Active:     true,
 	}); err != nil {
-		t.Fatalf("UpsertSigningKey: %v", err)
+		t.Fatalf("RotateSigningKey: %v", err)
 	}
 	archive, err := src.ExportBackup(ctx, backup.Scope{All: true})
 	if err != nil {
@@ -1039,12 +1061,12 @@ func TestBackupRestoreSelfPreservesActiveSigningKey(t *testing.T) {
 			seed := bytes.Repeat([]byte{0x2c}, ed25519.SeedSize)
 			privateKey := ed25519.NewKeyFromSeed(seed)
 			publicKey := privateKey.Public().(ed25519.PublicKey)
-			if err := rs.UpsertSigningKey(ctx, domain.SigningKey{
+			if err := rs.RotateSigningKey(ctx, domain.SigningKey{
 				CreatedAt: time.Now().UTC(),
 				KeyID:     "self-key", Alg: fwsigning.AlgEd25519,
 				PrivateKey: seed, PublicKey: publicKey, Active: true,
 			}); err != nil {
-				t.Fatalf("UpsertSigningKey: %v", err)
+				t.Fatalf("RotateSigningKey: %v", err)
 			}
 			archive, err := rs.ExportBackup(ctx, backup.Scope{
 				Sections: []backup.Section{backup.SectionGeneralSettings},
@@ -1088,11 +1110,11 @@ func TestBackupRestoreKeepsTargetActiveWhenArchiveAddsActiveKey(t *testing.T) {
 	_, rs := newTestStore(t, WithMasterKey(mustStoreMasterKey(t, 0x33)))
 	target := signingKeyForBackup(t, "existing-active", 0x31, true)
 	seed := bytes.Repeat([]byte{0x31}, ed25519.SeedSize)
-	if err := rs.UpsertSigningKey(ctx, domain.SigningKey{
+	if err := rs.RotateSigningKey(ctx, domain.SigningKey{
 		CreatedAt: target.CreatedAt, KeyID: target.KeyID, Alg: target.Alg,
 		PrivateKey: seed, PublicKey: target.PublicKey, Active: true,
 	}); err != nil {
-		t.Fatalf("UpsertSigningKey: %v", err)
+		t.Fatalf("RotateSigningKey: %v", err)
 	}
 	archive := backup.NewArchive(
 		time.Now(), "test", backup.RealmLabel{Code: "source"},
@@ -1124,12 +1146,12 @@ func TestBackupRestoreRejectsSigningKeyIdentityConflict(t *testing.T) {
 	_, rs := newTestStore(t, WithMasterKey(mustStoreMasterKey(t, 0x43)))
 	target := signingKeyForBackup(t, "shared-id", 0x41, true)
 	seed := bytes.Repeat([]byte{0x41}, ed25519.SeedSize)
-	if err := rs.UpsertSigningKey(ctx, domain.SigningKey{
+	if err := rs.RotateSigningKey(ctx, domain.SigningKey{
 		CreatedAt: time.Now().UTC(),
 		KeyID:     target.KeyID, Alg: target.Alg, PrivateKey: seed,
 		PublicKey: target.PublicKey, Active: true,
 	}); err != nil {
-		t.Fatalf("UpsertSigningKey: %v", err)
+		t.Fatalf("RotateSigningKey: %v", err)
 	}
 	conflict := signingKeyForBackup(t, target.KeyID, 0x42, false)
 	archive := backup.NewArchive(
@@ -1161,7 +1183,7 @@ func seedGroupCurrencies(t *testing.T, ctx context.Context, rs fwstore.RealmStor
 	t.Helper()
 	mustCreateAsset(t, ctx, rs, domain.Asset{Code: "USD", Title: "US Dollar"})
 	mustCreateAsset(t, ctx, rs, domain.Asset{Code: "EUR", Title: "Euro"})
-	if err := rs.SetGroupCurrency(ctx, "", "USD"); err != nil {
+	if err := rs.SetGroupCurrency(ctx, "", fwstore.CurrencyChange{Currency: "USD"}); err != nil {
 		t.Fatalf("SetGroupCurrency(default): %v", err)
 	}
 	if _, err := rs.CreateGroup(ctx, domain.AccountGroup{
@@ -1251,7 +1273,8 @@ func TestBackupArchiveRoundTripCarriesNoRuntimeIdentifiers(t *testing.T) {
 
 	_, dst := newRealmStore(t, domain.DefaultRealm)
 	if _, err := dst.RestoreBackup(ctx, transported, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup target: %v", err)
 	}
@@ -1338,6 +1361,8 @@ func TestBackupExportUsesOneSQLiteSnapshotAcrossSettlementWrites(t *testing.T) {
 	ctx := context.Background()
 	_, src := newRealmStore(t, domain.DefaultRealm)
 	seedRealm(t, ctx, src)
+	mustCreateAsset(t, ctx, src, domain.Asset{Code: "EUR"})
+	storetest.PutProceeds(t, src, "acc-1", domain.Balance{Available: "-3"})
 	if err := src.SetAccountPnl(ctx, "acc-1", "10", ""); err != nil {
 		t.Fatalf("SetAccountPnl(before): %v", err)
 	}
@@ -1347,6 +1372,12 @@ func TestBackupExportUsesOneSQLiteSnapshotAcrossSettlementWrites(t *testing.T) {
 	}
 
 	archive, err := realm.exportBackup(ctx, backup.Scope{All: true}, func() error {
+		if err := src.UpsertBalance(ctx, domain.Balance{
+			Account: "acc-1", Asset: "AAPL", Available: "-1",
+			ShortProceeds: []domain.ShortProceeds{{Currency: "USD", Amount: "2"}},
+		}); err != nil {
+			return err
+		}
 		if err := src.SetAccountPnl(ctx, "acc-1", "20", ""); err != nil {
 			return err
 		}
@@ -1378,6 +1409,13 @@ func TestBackupExportUsesOneSQLiteSnapshotAcrossSettlementWrites(t *testing.T) {
 	}
 	if len(archive.Data.Accounts) != 1 || archive.Data.Accounts[0].Pnl != "10" {
 		t.Fatalf("snapshot accounts = %+v, want pre-write P&L 10", archive.Data.Accounts)
+	}
+	if len(archive.Data.Balances) != 2 || archive.Data.Balances[0].Asset != "AAPL" ||
+		archive.Data.Balances[0].Available != "-3" || !slices.Equal(archive.Data.Balances[0].ShortProceeds, storetest.ProceedsPair()) {
+		t.Fatalf("snapshot short = %+v", archive.Data.Balances)
+	}
+	if b := storetest.CheckProceeds(t, src, "acc-1", []domain.ShortProceeds{{Currency: "USD", Amount: "2"}}); b.Available != "-1" {
+		t.Fatalf("live short = %+v", b)
 	}
 	var usd *backup.Balance
 	for i := range archive.Data.Balances {
@@ -1455,6 +1493,86 @@ func TestBackupRestorePreservesGroupCurrencies(t *testing.T) {
 	for _, group := range groups {
 		if group.Code == "" {
 			t.Fatalf("ListGroups returned default row: %+v", group)
+		}
+	}
+}
+
+func TestAccountArchivePreservesBlocksAndBackups(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, src := newRealmStore(t, domain.DefaultRealm)
+	for _, blocked := range []bool{false, true} {
+		for _, archived := range []bool{false, true} {
+			code := domain.AccountID(fmt.Sprintf("desk-%t-%t", blocked, archived))
+			account := domain.Account{Code: code, Blocked: blocked}
+			if blocked {
+				account.BlockReason = "operator halt"
+			}
+			if _, err := src.CreateAccount(ctx, account); err != nil {
+				t.Fatal(err)
+			}
+			if err := src.SetAccountArchived(ctx, code, archived, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	archive, err := src.ExportBackup(ctx, backup.Scope{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []backup.RestoreMode{backup.RestoreModeReplaceAll, backup.RestoreModeInsertMissing, backup.RestoreModeOverwrite} {
+		_, dst := newRealmStore(t, domain.DefaultRealm)
+		if _, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: mode}); err != nil {
+			t.Fatalf("restore %s: %v", mode, err)
+		}
+		rows, err := dst.ListAccounts(ctx)
+		if err != nil || len(rows) != 4 {
+			t.Fatalf("restore %s: accounts %v, %v", mode, rows, err)
+		}
+		for _, row := range rows {
+			if row.Code.String() != fmt.Sprintf("desk-%t-%t", row.Blocked, row.Archived) ||
+				row.Blocked != (row.BlockReason == "operator halt") {
+				t.Fatalf("restored account %s: %+v", mode, row)
+			}
+			if err := dst.SetAccountArchived(ctx, row.Code, false, nil); err != nil {
+				t.Fatal(err)
+			}
+			current, found, err := dst.GetAccount(ctx, row.Code)
+			if err != nil || !found || current.Archived || current.Blocked != row.Blocked || current.BlockReason != row.BlockReason {
+				t.Fatalf("return to service: %+v, %v", current, err)
+			}
+		}
+	}
+}
+
+func TestAccountArchiveRejectsObligations(t *testing.T) {
+	t.Parallel()
+	for _, field := range []string{"held", "incoming", "order"} {
+		ctx, rs := seedOrderFixtures(t)
+		archive, err := rs.ExportBackup(ctx, backup.Scope{All: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive.Data.Accounts[0].Archived = true
+		switch field {
+		case "held":
+			seedBalance(t, ctx, rs, "acc-1", "USD", "2", "0.01", "0", "0")
+		case "incoming":
+			seedBalance(t, ctx, rs, "acc-1", "USD", "2", "0.00", "0.01", "0")
+		case "order":
+			if _, err := rs.CreateOrder(ctx, sampleOrder()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := rs.SetAccountArchived(ctx, "acc-1", true, nil); !errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("%s archive: %v", field, err)
+		}
+		if _, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite}); !errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("%s restore: %v", field, err)
+		}
+		row, ok, err := rs.GetAccount(ctx, "acc-1")
+		if err != nil || !ok || row.Archived {
+			t.Fatalf("%s changed despite refusal: %+v, %v", field, row, err)
 		}
 	}
 }
@@ -1698,6 +1816,8 @@ func TestBackupRoundTripIntoIsolatedRealm(t *testing.T) {
 	ctx := context.Background()
 	_, src := newRealmStore(t, domain.DefaultRealm)
 	orderXID := seedRealm(t, ctx, src)
+	mustCreateAsset(t, ctx, src, domain.Asset{Code: "EUR", Title: "Euro"})
+	storetest.PutProceeds(t, src, "acc-1", domain.Balance{Available: "-5"})
 	if err := src.AppendAudit(ctx, fwstore.AuditEntry{
 		Action: domain.AuditActionSubmitOrder, Account: "acc-1",
 		OrderID: orderXID.String(), Verdict: "reject", RejectCode: "order_qty_exceeds_limit",
@@ -1714,7 +1834,8 @@ func TestBackupRoundTripIntoIsolatedRealm(t *testing.T) {
 
 	_, dst := newRealmStore(t, domain.DefaultRealm)
 	summary, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	})
 	if err != nil {
 		t.Fatalf("RestoreBackup: %v", err)
@@ -1723,6 +1844,7 @@ func TestBackupRoundTripIntoIsolatedRealm(t *testing.T) {
 		t.Fatal("RestartRequired = true at store boundary, want node classification")
 	}
 
+	storetest.CheckProceeds(t, dst, "acc-1", storetest.ProceedsPair())
 	assertRealmsEqualOnPublicIdentity(t, ctx, src, dst, orderXID)
 	restoredAudit, err := dst.ListAudit(ctx, 100)
 	if err != nil {
@@ -1805,7 +1927,8 @@ func TestBackupRoundTripPreservesExecutionReportIdentityAndEventLinks(t *testing
 
 	_, dst := newRealmStore(t, domain.DefaultRealm)
 	if _, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup: %v", err)
 	}
@@ -1844,7 +1967,8 @@ func TestBackupRoundTripPreservesExecutionReportIdentityAndEventLinks(t *testing
 		t.Fatalf("RecordOrderSettlement target-only report: %v", err)
 	}
 	if _, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("second RestoreBackup: %v", err)
 	}
@@ -1895,7 +2019,8 @@ func TestBackupRestoreOverwritePreservesTargetOnlyExecutionReportLinks(t *testin
 
 	_, dst := newRealmStore(t, domain.DefaultRealm)
 	if _, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup initial: %v", err)
 	}
@@ -1910,7 +2035,7 @@ func TestBackupRestoreOverwritePreservesTargetOnlyExecutionReportLinks(t *testin
 	if err != nil {
 		t.Fatalf("db: %v", err)
 	}
-	orderRowID, err := lookupOrderID(ctx, db, orderID)
+	orderRowID, err := relational.LookupOrderID(ctx, db, orderID)
 	if err != nil {
 		t.Fatalf("lookupOrderID: %v", err)
 	}
@@ -1922,7 +2047,7 @@ func TestBackupRestoreOverwritePreservesTargetOnlyExecutionReportLinks(t *testin
 	).Scan(&reportRowID); err != nil {
 		t.Fatalf("resolve archived report: %v", err)
 	}
-	targetEventRowID, err := lookupOrderEventID(ctx, db, targetEvent.ExternalID)
+	targetEventRowID, err := relational.LookupOrderEventID(ctx, db, targetEvent.ExternalID)
 	if err != nil {
 		t.Fatalf("lookup target event: %v", err)
 	}
@@ -1950,7 +2075,7 @@ func TestBackupRestoreOverwritePreservesTargetOnlyExecutionReportLinks(t *testin
 	if err != nil {
 		t.Fatalf("target-only report row id: %v", err)
 	}
-	archiveEventRowID, err := lookupOrderEventID(ctx, db, archiveEvent.ExternalID)
+	archiveEventRowID, err := relational.LookupOrderEventID(ctx, db, archiveEvent.ExternalID)
 	if err != nil {
 		t.Fatalf("lookup archived event: %v", err)
 	}
@@ -1964,7 +2089,8 @@ func TestBackupRestoreOverwritePreservesTargetOnlyExecutionReportLinks(t *testin
 	}
 
 	if _, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
 	}); err != nil {
 		t.Fatalf("RestoreBackup overwrite: %v", err)
 	}
@@ -2140,35 +2266,6 @@ func TestBackupRestoreOverwriteReconcilesReparentedReportLinks(t *testing.T) {
 	}
 }
 
-func TestRestoreExecutionReportEventMissingReportIsNotFound(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	_, realm := newRealmStore(t, domain.DefaultRealm)
-	r := realm.(*realmStore)
-	db, err := r.db()
-	if err != nil {
-		t.Fatalf("db: %v", err)
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatalf("BeginTx: %v", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	summary := backup.NewSummary()
-	rt := restoreTx{
-		tx:      tx,
-		mode:    backup.RestoreModeOverwrite,
-		summary: &summary,
-	}
-	err = rt.restoreExecutionReportEvent(ctx, backup.ExecutionReportEventLink{
-		Report: domain.ExternalID("missing-report"),
-		Event:  domain.ExternalID("missing-event"),
-	})
-	if !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("restoreExecutionReportEvent = %v, want ErrNotFound", err)
-	}
-}
-
 // TestBackupMoveIsolatedToShared restores a realm's archive into a SHARED
 // database that already holds a different realm's rows, asserting no code
 // collision and that the destination engine ids do not collide with the rows
@@ -2198,7 +2295,8 @@ func TestBackupMoveIsolatedToShared(t *testing.T) {
 	}
 
 	if _, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
 	}); err != nil {
 		t.Fatalf("RestoreBackup into shared: %v", err)
 	}
@@ -2247,7 +2345,8 @@ func TestBackupMoveSharedToIsolated(t *testing.T) {
 		t.Fatalf("shared CreateAccount: %v", err)
 	}
 	if _, err := shared.RestoreBackup(ctx, first, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
 	}); err != nil {
 		t.Fatalf("restore into shared: %v", err)
 	}
@@ -2264,7 +2363,8 @@ func TestBackupMoveSharedToIsolated(t *testing.T) {
 	// Land back into a fresh isolated DB.
 	_, iso := newRealmStore(t, domain.DefaultRealm)
 	if _, err := iso.RestoreBackup(ctx, second, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("restore into isolated: %v", err)
 	}
@@ -2299,7 +2399,8 @@ func TestBackupRestoreInsertMissingSkipsExisting(t *testing.T) {
 		t.Fatalf("dst CreateAsset: %v", err)
 	}
 	summary, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeInsertMissing,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeInsertMissing,
 	})
 	if err != nil {
 		t.Fatalf("RestoreBackup: %v", err)
@@ -2331,7 +2432,8 @@ func TestBackupRestoreOverwriteUpdatesExisting(t *testing.T) {
 		t.Fatalf("dst CreateAsset: %v", err)
 	}
 	if _, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
 	}); err != nil {
 		t.Fatalf("RestoreBackup: %v", err)
 	}
@@ -2344,10 +2446,13 @@ func TestBackupRestoreOverwriteUpdatesExisting(t *testing.T) {
 	}
 }
 
-func TestBackupRestoreReplaceAllPrunesActivityBeforeSigningKeys(t *testing.T) {
+func TestBackupRestoreReplaceAllPrunesActivityKeepsSigningKeys(t *testing.T) {
 	t.Parallel()
 	ctx, rs := seedOrderFixtures(t)
 	seedSigningKey(t, ctx, rs, "key-prune")
+	if err := rs.RotateSigningKey(ctx, rotationKey("key-active", 7)); err != nil {
+		t.Fatal(err)
+	}
 	order, err := rs.CreateOrder(ctx, sampleOrder())
 	if err != nil {
 		t.Fatalf("CreateOrder: %v", err)
@@ -2398,8 +2503,8 @@ func TestBackupRestoreReplaceAllPrunesActivityBeforeSigningKeys(t *testing.T) {
 	if _, err := rs.GetOrder(ctx, order.ExternalID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("GetOrder after restore = %v, want ErrNotFound", err)
 	}
-	if _, err := rs.GetSigningKey(ctx, "key-prune"); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("GetSigningKey after restore = %v, want ErrNotFound", err)
+	if _, err := rs.GetSigningKey(ctx, "key-prune"); err != nil {
+		t.Fatalf("GetSigningKey after restore: %v", err)
 	}
 }
 
@@ -2808,6 +2913,13 @@ func TestBackupRestoreRejectsInvalidLimitsWithContext(t *testing.T) {
 			want: []string{"order_size_limit", `scope "underlying_asset"`, `asset "AAPL"`},
 		},
 		{
+			name: "unknown-spot-funds-pnl-axis",
+			data: backup.Data{SpotFundsPnlBoundsLimits: []domain.LimitSpotFundsPnlBounds{
+				{Mode: domain.RuleModeReject, Axis: "future", Scope: domain.ScopeGlobal, Currency: "USD", LowerBound: "-1"},
+			}},
+			want: []string{"spot_funds_pnl_bounds_kill_switch", `axis "future"`},
+		},
+		{
 			name: "spot-funds-pnl-bounds",
 			data: backup.Data{SpotFundsPnlBoundsLimits: []domain.LimitSpotFundsPnlBounds{
 				{Mode: domain.RuleModeReject, Axis: domain.SpotFundsPnlAxisRealized, Scope: domain.ScopeGlobal, Currency: "USD", LowerBound: "-1"},
@@ -2874,32 +2986,36 @@ func TestBackupRestoreRejectsInvalidBalanceAndRollsBack(t *testing.T) {
 	}
 	before := snapshotBackupData(t, ctx, rs)
 	scope := backup.Scope{Sections: []backup.Section{backup.SectionPositions}}
-	archive := backup.NewArchive(
-		time.Now().UTC(),
-		"test",
-		backup.RealmLabel{Code: string(domain.DefaultRealm)},
-		scope,
-		backup.Data{Balances: []backup.Balance{
-			{UpdatedAt: time.Now().UTC(), Account: "acc-1", Asset: "USD", Available: "20"},
-			{UpdatedAt: time.Now().UTC(), Account: "acc-1", Asset: "AAPL", Available: "not-a-decimal"},
-		}},
-		backup.CredentialFormPlaintext,
-	)
+	for _, invalid := range []string{"not-a-decimal", "1e3", "1e2147483647", "0.00000000000000000000000000001"} {
+		t.Run(invalid, func(t *testing.T) {
+			archive := backup.NewArchive(
+				time.Now().UTC(),
+				"test",
+				backup.RealmLabel{Code: string(domain.DefaultRealm)},
+				scope,
+				backup.Data{Balances: []backup.Balance{
+					{UpdatedAt: time.Now().UTC(), Account: "acc-1", Asset: "USD", Available: "20"},
+					{UpdatedAt: time.Now().UTC(), Account: "acc-1", Asset: "AAPL", Available: invalid},
+				}},
+				backup.CredentialFormPlaintext,
+			)
 
-	_, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: scope, Mode: backup.RestoreModeOverwrite,
-	})
-	if !errors.Is(err, domain.ErrInvalid) {
-		t.Fatalf("RestoreBackup = %v, want ErrInvalid", err)
-	}
-	for _, want := range []string{"restore balance", "acc-1", "AAPL", "available"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("RestoreBackup error = %q, want context %q", err, want)
-		}
-	}
-	after := snapshotBackupData(t, ctx, rs)
-	if !reflect.DeepEqual(after, before) {
-		t.Fatalf("database changed after rejected restore:\n before=%+v\n after=%+v", before, after)
+			_, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{
+				Scope: scope, Mode: backup.RestoreModeOverwrite,
+			})
+			if !errors.Is(err, domain.ErrInvalid) {
+				t.Fatalf("RestoreBackup = %v, want ErrInvalid", err)
+			}
+			for _, want := range []string{"restore balance", "acc-1", "AAPL", "available"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("RestoreBackup error = %q, want context %q", err, want)
+				}
+			}
+			after := snapshotBackupData(t, ctx, rs)
+			if !reflect.DeepEqual(after, before) {
+				t.Fatalf("database changed after rejected restore:\n before=%+v\n after=%+v", before, after)
+			}
+		})
 	}
 }
 
@@ -3112,11 +3228,11 @@ func TestBackupRestoreRejectsInvalidOrderLeavesAndRollsBack(t *testing.T) {
 	_, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{
 		Scope: scope, Mode: backup.RestoreModeOverwrite,
 	})
-	if err == nil {
-		t.Fatal("RestoreBackup succeeded, want invalid leaves error")
+	if !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("restore leaves = %v, want ErrInvalid", err)
 	}
 	for _, want := range []string{
-		string(backup.SectionActivityHistory), badID.String(), "leaves", "plain decimal",
+		string(backup.SectionActivityHistory), badID.String(), "leaves", "valid decimal",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("RestoreBackup error = %q, want context %q", err, want)
@@ -3252,52 +3368,75 @@ func TestBackupRestoreRejectsInvalidSigningKeysAndRollsBack(t *testing.T) {
 	}
 }
 
-func TestBackupRestoreRejectsInvalidSpotFundsLimitModeAndRollsBack(t *testing.T) {
+func TestBackupRestoreRejectsInvalidSettingAndRollsBack(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []backup.RestoreMode{
-		backup.RestoreModeInsertMissing,
-		backup.RestoreModeOverwrite,
-		backup.RestoreModeReplaceAll,
+	for _, tc := range []struct {
+		key, baseline, context string
+		invalid                []string
+	}{
+		{
+			key:      domain.SettingKeyNoESign,
+			baseline: "0",
+			context:  `restore setting "no_esign"`,
+			invalid:  []string{"", "true", "2", " 1", "1 "},
+		},
+		{
+			key:      domain.SettingKeySpotFundsLimitMode,
+			baseline: "track_only",
+			context:  `restore setting "spot_funds_limit_mode"`,
+			invalid:  []string{"garbage", "", " track_only", "ENFORCE"},
+		},
+		{
+			key:      domain.SettingKeyDuplicateOrders,
+			baseline: `{"enabled":true,"threshold":2,"windowMs":500}`,
+			context:  `restore setting "duplicate_orders"`,
+			invalid:  []string{`{"enabled":true,"threshold":1,"windowMs":1}`, "{"},
+		},
 	} {
-		for _, value := range []string{"garbage", "", " track_only", "ENFORCE"} {
-			t.Run(string(mode)+"/"+value, func(t *testing.T) {
-				t.Parallel()
-				ctx := context.Background()
-				_, realm := newTestStore(t)
-				if err := realm.SetSetting(ctx, domain.SettingKeySpotFundsLimitMode, "track_only"); err != nil {
-					t.Fatalf("SetSetting: %v", err)
-				}
-				before := snapshotBackupData(t, ctx, realm)
-				scope := backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}}
-				archive := backup.NewArchive(
-					time.Now().UTC(), "test",
-					backup.RealmLabel{Code: string(domain.DefaultRealm)}, scope,
-					backup.Data{
-						McpAccess: map[string]bool{"submit_order": true},
-						Settings: []backup.SettingEntry{
-							{Key: "unrelated-setting", Value: "changed"},
-							{Key: domain.SettingKeySpotFundsLimitMode, Value: value},
-						},
-					}, backup.CredentialFormPlaintext,
-				)
-				_, err := realm.RestoreBackup(ctx, archive, backup.RestoreOptions{
-					Scope: scope, Mode: mode,
+		for _, mode := range []backup.RestoreMode{
+			backup.RestoreModeInsertMissing,
+			backup.RestoreModeOverwrite,
+			backup.RestoreModeReplaceAll,
+		} {
+			for _, value := range tc.invalid {
+				t.Run(tc.key+"/"+string(mode)+"/"+value, func(t *testing.T) {
+					t.Parallel()
+					ctx := context.Background()
+					_, realm := newTestStore(t)
+					if err := realm.SetSetting(ctx, tc.key, tc.baseline); err != nil {
+						t.Fatalf("SetSetting: %v", err)
+					}
+					before := snapshotBackupData(t, ctx, realm)
+					scope := backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}}
+					archive := backup.NewArchive(
+						time.Now().UTC(), "test",
+						backup.RealmLabel{Code: string(domain.DefaultRealm)}, scope,
+						backup.Data{
+							McpAccess: map[string]bool{"submit_order": true},
+							Settings: []backup.SettingEntry{
+								{Key: "unrelated-setting", Value: "changed"},
+								{Key: tc.key, Value: value},
+							},
+						}, backup.CredentialFormPlaintext,
+					)
+					_, err := realm.RestoreBackup(ctx, archive, backup.RestoreOptions{
+						Scope: scope, Mode: mode,
+					})
+					if !errors.Is(err, domain.ErrInvalid) {
+						t.Fatalf("RestoreBackup = %v, want ErrInvalid for value %q", err, value)
+					}
+					if !strings.Contains(err.Error(), tc.context) {
+						t.Fatalf("RestoreBackup error = %q, want context %q", err, tc.context)
+					}
+					stored, ok, err := realm.GetSetting(ctx, tc.key)
+					if err != nil || !ok || stored != tc.baseline {
+						t.Fatalf("setting after rejected restore = %q, %v, %v; want %q, true, nil", stored, ok, err, tc.baseline)
+					}
+					if after := snapshotBackupData(t, ctx, realm); !reflect.DeepEqual(after, before) {
+						t.Fatalf("database changed after rejected restore:\n before=%+v\n after=%+v", before, after)
+					}
 				})
-				if !errors.Is(err, domain.ErrInvalid) {
-					t.Fatalf("RestoreBackup = %v, want ErrInvalid for mode %q", err, value)
-				}
-				want := `restore setting "` + domain.SettingKeySpotFundsLimitMode + `"`
-				if !strings.Contains(err.Error(), want) {
-					t.Fatalf("RestoreBackup error = %q, want context %q", err, want)
-				}
-				stored, ok, err := realm.GetSetting(ctx, domain.SettingKeySpotFundsLimitMode)
-				if err != nil || !ok || stored != "track_only" {
-					t.Fatalf("mode after rejected restore = %q, %v, %v; want track_only, true, nil", stored, ok, err)
-				}
-				if after := snapshotBackupData(t, ctx, realm); !reflect.DeepEqual(after, before) {
-					t.Fatalf("database changed after rejected mode restore:\n before=%+v\n after=%+v", before, after)
-				}
-			})
+			}
 		}
 	}
 }
@@ -3317,6 +3456,7 @@ func TestBackupRestoreValidSpotFundsLimitModeAndOtherSettings(t *testing.T) {
 				{Key: domain.SettingKeySpotFundsLimitMode, Value: value},
 				{Key: "unrelated-setting", Value: "garbage"},
 				{Key: "empty-setting", Value: ""},
+				{Key: domain.SettingKeyNoESign, Value: "1"},
 			}
 			archive := backup.NewArchive(
 				time.Now().UTC(), "test",
@@ -3405,7 +3545,8 @@ func TestBackupRestoreOverwriteKeepsTargetOnlyOrderChildren(t *testing.T) {
 
 	_, dst := newRealmStore(t, domain.DefaultRealm)
 	if _, err := dst.RestoreBackup(ctx, full, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup full: %v", err)
 	}
@@ -3422,7 +3563,8 @@ func TestBackupRestoreOverwriteKeepsTargetOnlyOrderChildren(t *testing.T) {
 	partial.Data.OrderEvents = nil
 	partial.Data.Trades = nil
 	if _, err := dst.RestoreBackup(ctx, partial, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
 	}); err != nil {
 		t.Fatalf("RestoreBackup partial overwrite: %v", err)
 	}
@@ -3516,7 +3658,8 @@ func TestBackupRestoreReplaceAllDeletesAbsentRows(t *testing.T) {
 		_, dst := newRealmStore(t, domain.DefaultRealm)
 		seedExtra(t, dst)
 		if _, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-			Scope: backup.Scope{All: true}, Mode: mode,
+			CheckBalanceSeed: engine.CheckBalanceSeed,
+			Scope:            backup.Scope{All: true}, Mode: mode,
 		}); err != nil {
 			t.Fatalf("RestoreBackup(%s): %v", mode, err)
 		}
@@ -3537,7 +3680,8 @@ func TestBackupRestoreReplaceAllDeletesAbsentRows(t *testing.T) {
 	_, dst := newRealmStore(t, domain.DefaultRealm)
 	seedExtra(t, dst)
 	if _, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup(replace_all): %v", err)
 	}
@@ -3604,7 +3748,8 @@ func TestBackupRestoreReplaceAllPreservesIdentityReassignsEngineIDs(t *testing.T
 		t.Fatalf("dst CreateAccount(absent): %v", err)
 	}
 	if _, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup(replace_all): %v", err)
 	}
@@ -3816,7 +3961,8 @@ func TestBackupRestoreResolvesForeignKeysDictionaryFirst(t *testing.T) {
 
 	_, dst := newRealmStore(t, domain.DefaultRealm)
 	if _, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup: %v", err)
 	}
@@ -3860,6 +4006,7 @@ var backupExportedTables = map[string]bool{
 	"account_group":              true,
 	"account":                    true,
 	"balance":                    true,
+	"balance_short_proceeds":     true,
 	"limit_rate":                 true,
 	"limit_order_size":           true,
 	"limit_position":             true,
@@ -3945,7 +4092,8 @@ func TestBackupPositionLimitsRoundTrip(t *testing.T) {
 	// Allocate different asset ids to prove restore resolves portable codes.
 	mustCreateAsset(t, ctx, dst, domain.Asset{Code: "USD"})
 	if _, err := dst.RestoreBackup(ctx, decoded, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup: %v", err)
 	}
@@ -4111,6 +4259,51 @@ func TestBackupCompleteness(t *testing.T) {
 	}
 }
 
+func TestBackupTradingPendingMapping(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"move", "same pair", "skip", "replace"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, rs, connection := seedTradingFixtures(t)
+			order := createTradingOrder(t, ctx, rs)
+			instrument := domain.TradingInstrument{Connection: connection.ExternalID, ExternalSymbol: "AAPL", BaseAsset: order.BaseAsset, QuoteAsset: order.QuoteAsset, Enabled: true}
+			if err := rs.UpsertTradingInstrument(ctx, instrument); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := rs.CreateVenueOrder(ctx, domain.VenueOrder{Order: order.ExternalID, Connection: connection.ExternalID, Route: "{}", ClientOrderID: "pending"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			archive, err := rs.ExportBackup(ctx, backup.Scope{All: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := snapshotBackupData(t, ctx, rs)
+			archive.Data.TradingConnections[0].Label = "changed"
+			archive.Data.TradingInstruments[0].Enabled = false
+			mode := backup.RestoreModeOverwrite
+			if scenario != "same pair" {
+				archive.Data.TradingInstruments[0].BaseAsset = "MSFT"
+			}
+			if scenario == "skip" {
+				mode = backup.RestoreModeInsertMissing
+			}
+			if scenario == "replace" {
+				mode = backup.RestoreModeReplaceAll
+			}
+			_, err = rs.RestoreBackup(ctx, archive, backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: mode, CheckBalanceSeed: engine.CheckBalanceSeed})
+			if scenario == "move" {
+				if !errors.Is(err, domain.ErrTradingMappingPending) {
+					t.Fatalf("restore = %v", err)
+				}
+				if after := snapshotBackupData(t, ctx, rs); !reflect.DeepEqual(before, after) {
+					t.Fatal("refused restore changed database")
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestBackupTradingRoundTrip(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -4164,7 +4357,8 @@ func TestBackupTradingRoundTrip(t *testing.T) {
 
 			_, target := newRealmStoreWithOptions(t, domain.RealmID("trading-target-"+test.name), opts...)
 			summary, err := target.RestoreBackup(ctx, archive, backup.RestoreOptions{
-				Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+				CheckBalanceSeed: engine.CheckBalanceSeed,
+				Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 			})
 			if err != nil {
 				t.Fatalf("RestoreBackup: %v", err)
@@ -4212,12 +4406,14 @@ func TestBackupRestoreDisablesTradingForNonRelease(t *testing.T) {
 			incoming := cloneBackupArchive(t, archive)
 			incoming.Data.TradingConnections[0].Enabled = tc.archivedOn
 			opts := backup.RestoreOptions{
-				Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+				CheckBalanceSeed: engine.CheckBalanceSeed,
+				Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 				DisableTradingConnections: tc.disable,
 			}
 			if tc.skip {
 				if _, err := target.RestoreBackup(ctx, incoming, backup.RestoreOptions{
-					Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+					CheckBalanceSeed: engine.CheckBalanceSeed,
+					Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -4269,7 +4465,8 @@ func TestBackupRestoreUnavailableSealedTradingCredentials(t *testing.T) {
 		t, "sealed-trading-target", WithMasterKey(mustStoreMasterKey(t, 0x72)),
 	)
 	summary, err := target.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	})
 	if err != nil {
 		t.Fatalf("RestoreBackup: %v", err)
@@ -4316,7 +4513,8 @@ func TestBackupRestoreLiveTrading(t *testing.T) {
 			} {
 				_, target := newRealmStoreWithOptions(t, domain.RealmID("live-trading-target-"+test.name), opts...)
 				summary, err := target.RestoreBackup(ctx, archive, backup.RestoreOptions{
-					Scope: backup.Scope{All: true}, Mode: mode,
+					CheckBalanceSeed: engine.CheckBalanceSeed,
+					Scope:            backup.Scope{All: true}, Mode: mode,
 				})
 				if err != nil {
 					t.Fatalf("RestoreBackup %s: %v", mode, err)
@@ -4610,7 +4808,8 @@ func TestBackupTradingRestoreModes(t *testing.T) {
 	}
 	_, target := newRealmStore(t, "trading-modes-target")
 	if _, err := target.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup(replace_all): %v", err)
 	}
@@ -4626,7 +4825,8 @@ func TestBackupTradingRestoreModes(t *testing.T) {
 	overwrite.Data.VenueOrders[0].ClientOrderID = "client-order-overwritten"
 	overwrite.Data.VenueOrders[0].VenueOrderID = "venue-order-overwritten"
 	if _, err := target.RestoreBackup(ctx, overwrite, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
 	}); err != nil {
 		t.Fatalf("RestoreBackup(overwrite): %v", err)
 	}
@@ -4680,7 +4880,8 @@ func TestBackupTradingReplaceAllPrunesDependenciesFirst(t *testing.T) {
 		t.Fatalf("PutTradingAccess(target only): %v", err)
 	}
 	if _, err := target.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup: %v", err)
 	}
@@ -4736,7 +4937,8 @@ func TestBackupTradingGroupAccessRoundTrip(t *testing.T) {
 
 	_, target := newRealmStore(t, "trading-group-target")
 	if _, err := target.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup(replace_all): %v", err)
 	}
@@ -4745,7 +4947,8 @@ func TestBackupTradingGroupAccessRoundTrip(t *testing.T) {
 	overwrite := cloneBackupArchive(t, archive)
 	overwrite.Data.TradingAccess[0].VenueAccount = "overwritten-group-venue"
 	if _, err := target.RestoreBackup(ctx, overwrite, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeOverwrite,
 	}); err != nil {
 		t.Fatalf("RestoreBackup(overwrite): %v", err)
 	}
@@ -4773,7 +4976,8 @@ func TestBackupTradingGroupAccessRoundTrip(t *testing.T) {
 		t.Fatalf("PutTradingAccess(target only group): %v", err)
 	}
 	if _, err := target.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup(replace_all again): %v", err)
 	}
@@ -5640,7 +5844,8 @@ func TestBackupRestoreAuditOnlyNoNewGroupStaysObservational(t *testing.T) {
 	// and account rows all collide and are skipped, so nothing runtime is written.
 	_, dst := newRealmStore(t, domain.DefaultRealm)
 	if _, err := dst.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup seed full: %v", err)
 	}
@@ -6069,4 +6274,207 @@ func auditHasExternalID(got, want []domain.AuditRow) bool {
 		}
 	}
 	return true
+}
+
+func TestBackupActivityDecimals(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	_, rs := newRealmStore(t, domain.DefaultRealm)
+	seedRealm(t, ctx, rs)
+	scope := backup.Scope{Sections: []backup.Section{backup.SectionActivityHistory}}
+	before := snapshotBackupData(t, ctx, rs)
+	// Give each corruption its own copy without exporting the whole database.
+	seed, err := json.Marshal(backup.Data{
+		Adjustments: before.Adjustments, Orders: before.Orders,
+		OrderEvents: before.OrderEvents, Trades: before.Trades,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []backup.RestoreMode{backup.RestoreModeOverwrite, backup.RestoreModeInsertMissing} {
+		for _, bad := range []string{strings.Repeat("0", 64) + "1", "1e2", "0." + strings.Repeat("0", 29)} {
+			for _, field := range []string{
+				"amount", "price", "trade.quantity", "trade.price", "trade.lock", "trade.commission",
+				"adjustment", "bound", "outcome", "flat.fill", "nested.fill", "flat.fee", "nested.fee",
+			} {
+				t.Run(string(mode)+"/"+field+"/"+bad, func(t *testing.T) {
+					var data backup.Data
+					if err := json.Unmarshal(seed, &data); err != nil {
+						t.Fatal(err)
+					}
+					order := data.Orders[0]
+					order.Order.ExternalID = mustExternalID(t)
+					data.Orders = append([]backup.OrderRecord{order}, data.Orders...)
+					fresh := data.Adjustments[0]
+					fresh.ExternalID = mustExternalID(t)
+					data.Adjustments = append([]domain.AccountAdjustmentRecord{fresh}, data.Adjustments...)
+					adj := &data.Adjustments[1]
+					payload := &data.OrderEvents[0].Payload
+					payload.Commission = &domain.Commission{Currency: "USD", Amount: "1"}
+					payload.ExecutionReport = &domain.ExecutionReportRequest{
+						FillQuantity: payload.FillQuantity, FillPrice: payload.FillPrice,
+						Commission: &domain.Commission{Currency: "USD", Amount: "1"},
+					}
+					switch field {
+					case "amount":
+						data.Orders[1].Order.AmountValue = bad
+					case "price":
+						data.Orders[1].Order.Price = bad
+					case "trade.quantity":
+						data.Trades[0].Quantity = bad
+					case "trade.price":
+						data.Trades[0].Price = bad
+					case "trade.lock":
+						data.Trades[0].LockPrice = bad
+					case "trade.commission":
+						data.Trades[0].Commission.Amount = bad
+					case "adjustment":
+						adj.Request.Held = &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: bad}
+					case "bound":
+						adj.Request.IncomingBounds = &domain.AdjustmentBounds{Upper: bad}
+					case "outcome":
+						outcome := *adj.Accepted
+						outcome.RealizedPnlResult = bad
+						adj.Accepted = &outcome
+					case "flat.fill":
+						payload.FillPrice = bad
+					case "nested.fill":
+						payload.ExecutionReport.FillPrice = bad
+					case "flat.fee":
+						payload.Commission.Amount = bad
+					case "nested.fee":
+						payload.ExecutionReport.Commission.Amount = bad
+					}
+					archive := backup.NewArchive(time.Now().UTC(), "test", backup.RealmLabel{Code: string(domain.DefaultRealm)},
+						scope, data, backup.CredentialFormPlaintext)
+					_, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{Scope: scope, Mode: mode})
+					if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "at most 64") && !strings.Contains(err.Error(), "valid decimal") {
+						t.Errorf("%s restore = %v, want decimal validation", field, err)
+					}
+				})
+			}
+		}
+	}
+	// Adjustments restore before orders. Both sentinels must roll back.
+	if !reflect.DeepEqual(before, snapshotBackupData(t, ctx, rs)) {
+		t.Fatal("activity changed after failed restore")
+	}
+}
+
+func TestBackupRestoreKeepsActiveSigningKeyForPreparedReports(t *testing.T) {
+	t.Parallel()
+	for _, rotate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rotate_%t", rotate), func(t *testing.T) {
+			t.Parallel()
+			ctx, rs := seedOrderFixtures(t)
+			old := rotationKey("archive-key", 1)
+			if err := rs.RotateSigningKey(ctx, old); err != nil {
+				t.Fatal(err)
+			}
+			archive := backup.NewArchive(time.Now().UTC(), "test", backup.RealmLabel{Code: string(domain.DefaultRealm)},
+				backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}},
+				backup.Data{SigningKeys: []backup.SigningKey{{KeyID: old.KeyID, Alg: old.Alg, PublicKey: old.PublicKey, CreatedAt: old.CreatedAt, Active: true}}}, backup.CredentialFormPlaintext)
+			if err := rs.RotateSigningKey(ctx, rotationKey("retired-key", 2)); err != nil {
+				t.Fatal(err)
+			}
+			active := rotationKey("current-key", 3)
+			if err := rs.RotateSigningKey(ctx, active); err != nil {
+				t.Fatal(err)
+			}
+			order, err := rs.CreateOrder(ctx, sampleOrder())
+			if err != nil {
+				t.Fatal(err)
+			}
+			signer, err := signing.New(ctx, rs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := signer.SetNoESign(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+			prepare := func() fwstore.EventAttestor {
+				key, err := signer.Prepare(ctx)
+				if err != nil || key.KeyID != active.KeyID {
+					t.Fatalf("prepared key %q: %v", key.KeyID, err)
+				}
+				return func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+					envelope, err := key.Sign(ctx, domain.ApprovalPayload{Version: 1, RequestType: string(domain.AttestationRequestExecutionReport), Mode: "hold", OrderExternalID: string(order.ExternalID), EventExternalID: string(event.ExternalID)})
+					if err != nil {
+						return domain.EventAttestation{}, false, err
+					}
+					return domain.EventAttestation{KeyID: key.KeyID, Alg: key.Alg, SignedEnvelope: envelope, RequestType: domain.AttestationRequestExecutionReport, Mode: "hold", IssuedAt: "2026-06-26T10:00:00Z"}, true, nil
+				}
+			}
+			before := prepare()
+			preparedKey := active
+			if rotate {
+				active = rotationKey("rotated-key", 4)
+				if err := rs.RotateSigningKey(ctx, active); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := rs.RestoreBackup(ctx, archive, backup.RestoreOptions{Scope: backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}}, Mode: backup.RestoreModeReplaceAll}); err != nil {
+				t.Fatal(err)
+			}
+			got, found, err := rs.GetActiveSigningKey(ctx)
+			if err != nil || !found || !reflect.DeepEqual(got, active) {
+				t.Fatalf("active key changed: %+v, %v, %v", got, found, err)
+			}
+			if _, err := rs.GetSigningKey(ctx, "retired-key"); err != nil {
+				t.Fatalf("retired key: %v", err)
+			}
+			restored, err := rs.GetSigningKey(ctx, old.KeyID)
+			if err != nil || restored.Active || len(restored.PrivateKey) != 0 {
+				t.Fatalf("archive key: %+v, %v", restored, err)
+			}
+			if _, err := rs.GetSigningKey(ctx, preparedKey.KeyID); err != nil {
+				t.Fatalf("prepared signing identity: %v", err)
+			}
+			for i := 0; i < 2; i++ {
+				attest := before
+				if i == 1 {
+					if err := signer.Reload(ctx); err != nil {
+						t.Fatal(err)
+					}
+					attest = prepare()
+				}
+				id := domain.ExternalID(fmt.Sprintf("report-%d", i))
+				_, err := rs.RecordOrderSettlementWithAttestation(ctx, domain.OrderSettlement{
+					ReportID: &id, Account: order.Account, Order: order.ExternalID, OrderStatus: domain.OrderStatusPartiallyFilled,
+					Events: []domain.OrderEvent{{Order: order.ExternalID, Type: domain.OrderEventFill, Source: domain.SourceAPI,
+						Payload: domain.OrderEventPayload{ExecutionReport: &domain.ExecutionReportRequest{}}}},
+				}, attest)
+				if err != nil {
+					t.Fatalf("record prepared report %d: %v", i, err)
+				}
+			}
+		})
+	}
+}
+
+func TestRestoreRejectsAccountPnlWithHaltBeforeWriting(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, target := seedOrderFixtures(t)
+	before, err := target.ExportBackup(ctx, backup.Scope{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []backup.RestoreMode{backup.RestoreModeOverwrite, backup.RestoreModeReplaceAll} {
+		bad := before
+		bad.Data = backup.FilterData(before.Data, backup.Scope{All: true})
+		if len(bad.Data.Accounts) == 0 {
+			t.Fatal("fixture has no accounts")
+		}
+		bad.Data.Accounts[0].Pnl = "12"
+		bad.Data.Accounts[0].PnlHaltReason = domain.PnlHaltReasonMissingAccountCurrency
+		_, err := target.RestoreBackup(ctx, bad, backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: mode})
+		if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), bad.Data.Accounts[0].Code) {
+			t.Fatalf("restore error = %v", err)
+		}
+		after, err := target.ExportBackup(ctx, backup.Scope{All: true})
+		if err != nil || !reflect.DeepEqual(before.Data, after.Data) {
+			t.Fatalf("invalid archive changed realm: %v", err)
+		}
+	}
 }

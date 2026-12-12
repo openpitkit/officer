@@ -15,43 +15,140 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
+import { describe, expect, it } from "vitest";
 
+import { AuthProvider } from "@/framework/auth/AuthProvider";
+import { allowAllAuth } from "@/framework/auth/defaultAuth";
+import { GlobalAccountFilterProvider } from "@/lib/GlobalAccountFilterProvider";
 import { setAccountScope } from "@/lib/accountScope";
 import {
-  setGlobalAccountFilter,
   useGlobalAccountFilter,
+  useGlobalAccountToggle,
 } from "@/lib/globalAccountFilter";
+import { limitedAccountVisibility } from "@/test/apiClient";
+
+function Wrapper({
+  children,
+  visibility = allowAllAuth.visibility,
+}: {
+  children: ReactNode;
+  visibility?: typeof allowAllAuth.visibility;
+}) {
+  return createElement(AuthProvider, {
+    value: { ...allowAllAuth, visibility },
+    children: createElement(GlobalAccountFilterProvider, { children }),
+  });
+}
+
+function useFilterAndToggle(
+  draft: string,
+  suggestions: readonly string[] = [],
+) {
+  return {
+    filter: useGlobalAccountFilter(),
+    toggle: useGlobalAccountToggle(draft, suggestions),
+  };
+}
 
 describe("useGlobalAccountFilter", () => {
-  beforeEach(() => {
-    setGlobalAccountFilter("");
+  it("throws without a global account filter provider", () => {
+    expect(() => renderHook(useGlobalAccountFilter)).toThrow(
+      "useGlobalAccountFilter must be used within a GlobalAccountFilterProvider",
+    );
   });
 
-  it("reports the stored filter while accounts are shown", () => {
-    setGlobalAccountFilter("acc-7");
+  it("keeps an independent pin per mounted provider", () => {
+    const first = renderHook(() => useFilterAndToggle(" acc-7 "), {
+      wrapper: Wrapper,
+    });
+    const second = renderHook(useGlobalAccountFilter, { wrapper: Wrapper });
 
-    const { result } = renderHook(() => useGlobalAccountFilter());
-
-    expect(result.current.account).toBe("acc-7");
-    expect(result.current.enabled).toBe(true);
+    act(() => first.result.current.toggle.onToggle());
+    expect(first.result.current.filter.account).toBe("acc-7");
+    expect(first.result.current.filter.enabled).toBe(true);
+    expect(second.result.current.account).toBe("");
   });
 
-  it("reports no filter while accounts are hidden and keeps it stored", () => {
-    setGlobalAccountFilter("acc-7");
-    setAccountScope({ accounts: false, account: "main", accountPnlReset: false });
+  it("hides the pin in single-account mode and retains the selection", () => {
+    const { rerender, result } = renderHook(() => useFilterAndToggle("acc-7"), {
+      wrapper: Wrapper,
+    });
+    act(() => result.current.toggle.onToggle());
 
-    const hidden = renderHook(() => useGlobalAccountFilter());
+    setAccountScope({
+      accounts: false,
+      account: "main",
+      accountPnlReset: false,
+    });
+    rerender();
+    expect(result.current.filter.account).toBe("");
+    expect(result.current.filter.enabled).toBe(false);
 
-    expect(hidden.result.current.account).toBe("");
-    expect(hidden.result.current.enabled).toBe(false);
-
-    hidden.unmount();
     setAccountScope({ accounts: true, account: "", accountPnlReset: false });
-    const shown = renderHook(() => useGlobalAccountFilter());
+    rerender();
+    expect(result.current.filter.account).toBe("acc-7");
+    expect(result.current.filter.enabled).toBe(true);
+  });
+});
 
-    expect(shown.result.current.account).toBe("acc-7");
-    expect(shown.result.current.enabled).toBe(true);
+describe("useGlobalAccountToggle", () => {
+  it("blocks an unlisted draft even when onToggle is called directly", () => {
+    const { result } = renderHook(
+      () => useFilterAndToggle("unlisted", ["listed"]),
+      {
+        wrapper: ({ children }) =>
+          createElement(Wrapper, {
+            children,
+            visibility: limitedAccountVisibility,
+          }),
+      },
+    );
+
+    expect(result.current.toggle.disabled).toBe(true);
+    act(() => result.current.toggle.onToggle());
+    expect(result.current.filter.account).toBe("");
+  });
+
+  it("pins a listed draft and can clear the current pin after suggestions disappear", () => {
+    const { result, rerender } = renderHook(
+      (suggestions) => useFilterAndToggle(" desk-alpha ", suggestions),
+      {
+        initialProps: ["desk-alpha"],
+        wrapper: ({ children }) =>
+          createElement(Wrapper, {
+            children,
+            visibility: limitedAccountVisibility,
+          }),
+      },
+    );
+
+    expect(result.current.toggle.disabled).toBe(false);
+    act(() => result.current.toggle.onToggle());
+    expect(result.current.filter.account).toBe("desk-alpha");
+    rerender([]);
+    expect(result.current.toggle.active).toBe(true);
+    expect(result.current.toggle.disabled).toBe(false);
+    act(() => result.current.toggle.onToggle());
+    expect(result.current.filter.account).toBe("");
+  });
+
+  it("pins a free-form code but rejects a blank draft in the standalone scope", () => {
+    const { result, rerender } = renderHook(
+      (draft) => useFilterAndToggle(draft),
+      {
+        initialProps: " free-form ",
+        wrapper: Wrapper,
+      },
+    );
+
+    expect(result.current.toggle.disabled).toBe(false);
+    act(() => result.current.toggle.onToggle());
+    expect(result.current.filter.account).toBe("free-form");
+    rerender(" ");
+    expect(result.current.toggle.disabled).toBe(true);
+    act(() => result.current.toggle.onToggle());
+    expect(result.current.filter.account).toBe("free-form");
   });
 });

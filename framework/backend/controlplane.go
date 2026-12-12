@@ -71,7 +71,7 @@ type ControlPlane interface {
 		ctx context.Context, oldCode string, class domain.AssetClass,
 	) (domain.AssetClass, error)
 	DeleteAssetClass(ctx context.Context, code string, force bool) error
-	CreateAccount(ctx context.Context, account domain.Account) (domain.Account, error)
+	CreateAccount(ctx context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy) (domain.Account, error)
 	UpdateAccount(
 		ctx context.Context,
 		oldID domain.AccountID,
@@ -88,13 +88,14 @@ type ControlPlane interface {
 		ctx context.Context, id domain.AccountID, missing domain.MissingAccountPolicy,
 	) error
 	DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error
+	SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) error
 	SetAccountGroup(
 		ctx context.Context,
 		id domain.AccountID,
 		groupCode string,
 		missing domain.MissingAccountPolicy,
 	) error
-	SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string) error
+	SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error
 	SetAccountNotes(ctx context.Context, id domain.AccountID, notes string) error
 	ListLimits(ctx context.Context, account domain.AccountID) (node.AccountLimits, error)
 	ListPolicyRows(
@@ -106,13 +107,13 @@ type ControlPlane interface {
 		ctx context.Context,
 		limit domain.LimitRate,
 		write domain.LimitWrite,
-		missing domain.MissingAccountPolicy,
+		missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 	) (domain.LimitRate, error)
 	PutOrderSizeLimit(
 		ctx context.Context,
 		limit domain.LimitOrderSize,
 		write domain.LimitWrite,
-		missing domain.MissingAccountPolicy,
+		missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 	) (domain.LimitOrderSize, error)
 	// PutPositionLimit sets the account-asset ceiling under the caller resolved
 	// from ctx. The SDK enforces the stored ceiling from the next order.
@@ -120,7 +121,7 @@ type ControlPlane interface {
 		ctx context.Context,
 		limit domain.LimitPosition,
 		write domain.LimitWrite,
-		missing domain.MissingAccountPolicy,
+		missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 	) (domain.LimitPosition, error)
 	PutSpotFundsPnlBoundsLimit(
 		ctx context.Context,
@@ -175,7 +176,7 @@ type ControlPlane interface {
 		ctx context.Context, id, label, credentials string,
 	) error
 	DeleteMarketDataInstance(ctx context.Context, id string) error
-	UpsertMarketDataInstrument(ctx context.Context, instrument domain.MarketDataInstrument) error
+	UpsertMarketDataInstrument(ctx context.Context, instrument domain.MarketDataInstrument, missingAsset domain.MissingAssetPolicy) error
 	SetMarketDataInstrumentEnabled(
 		ctx context.Context, instanceID, externalSymbol string, enabled bool,
 	) error
@@ -194,7 +195,7 @@ type ControlPlane interface {
 	// only for a panel caller; a release build does not need it.
 	SetTradingConnectionEnabled(ctx context.Context, id string, enabled, nonReleaseConfirmed bool) error
 	CheckTradingConnection(ctx context.Context, id string) (trading.AccountInfo, error)
-	UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument) error
+	UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument, missingAsset domain.MissingAssetPolicy) error
 	DeleteTradingInstrument(ctx context.Context, connection, externalSymbol string) error
 	DeleteTradingConnection(ctx context.Context, connection string) error
 	VerifyTradingSymbol(ctx context.Context, id, external string) (TradingSymbolVerification, error)
@@ -207,7 +208,7 @@ type ControlPlane interface {
 	SendPaperOrder(ctx context.Context, o domain.Order, dest SendDestination) (VenueSendResult, error)
 	// SendLiveOrder pre-checks, holds, and sends through a live connection.
 	SendLiveOrder(ctx context.Context, o domain.Order, dest SendDestination) (VenueSendResult, error)
-	CreateGroup(ctx context.Context, group domain.AccountGroup) (domain.AccountGroup, error)
+	CreateGroup(ctx context.Context, group domain.AccountGroup, missingAsset domain.MissingAssetPolicy) (domain.AccountGroup, error)
 	UpdateGroup(
 		ctx context.Context,
 		oldCode string,
@@ -219,8 +220,8 @@ type ControlPlane interface {
 	) (store.GroupListPage, error)
 	GetGroup(ctx context.Context, code string) (domain.AccountGroup, []domain.Account, error)
 	SetGroupNotes(ctx context.Context, code, notes string) error
-	SetGroupCurrency(ctx context.Context, code, currency string) error
-	SetDefaultGroupCurrency(ctx context.Context, currency string) error
+	SetGroupCurrency(ctx context.Context, code, currency string, missingAsset domain.MissingAssetPolicy) error
+	SetDefaultGroupCurrency(ctx context.Context, currency string, missingAsset domain.MissingAssetPolicy) error
 	SetGroupBlocked(ctx context.Context, code string, blocked bool, reason string) error
 	DeleteGroup(ctx context.Context, code string, force bool) error
 	ApplyAdjustment(
@@ -229,6 +230,7 @@ type ControlPlane interface {
 		externalID domain.ExternalID,
 		req domain.AdjustmentRequest,
 		missing domain.MissingAccountPolicy,
+		missingAsset domain.MissingAssetPolicy,
 	) (domain.AccountAdjustmentRecord, error)
 	SetBalanceRealizedPnl(
 		ctx context.Context,
@@ -236,6 +238,7 @@ type ControlPlane interface {
 		asset string,
 		realizedPnl string,
 		missing domain.MissingAccountPolicy,
+		missingAsset domain.MissingAssetPolicy,
 	) (domain.Balance, error)
 	ListBalances(ctx context.Context, account domain.AccountID, asset string) ([]domain.Balance, error)
 	ListBalanceRows(
@@ -277,7 +280,7 @@ type ControlPlane interface {
 	GenerateSigningKey(ctx context.Context) (domain.SigningKey, error)
 	ImportSigningKey(ctx context.Context, material, format string) (domain.SigningKey, error)
 	ListSigningKeys(ctx context.Context) ([]domain.SigningKey, error)
-	ActivePublicKey(format string) (string, error)
+	ActivePublicKey(ctx context.Context, format string) (string, error)
 	PublicKeyByID(ctx context.Context, keyID, format string) (string, error)
 	GetNoESign(ctx context.Context) (bool, error)
 	SetNoESign(ctx context.Context, off bool) error

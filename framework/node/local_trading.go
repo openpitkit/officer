@@ -44,7 +44,7 @@ func (n *localNode) CredentialsSealed() bool {
 }
 
 func (n *localNode) CreateTradingConnection(
-	ctx context.Context, connection domain.TradingConnection, caller domain.Caller,
+	ctx context.Context, _ MutationKey, connection domain.TradingConnection, caller domain.Caller,
 ) (domain.TradingConnection, error) {
 	if err := n.beginMutation(); err != nil {
 		return domain.TradingConnection{}, err
@@ -69,7 +69,8 @@ func (n *localNode) CreateTradingConnection(
 }
 
 func (n *localNode) UpdateTradingConnectionSettings(
-	ctx context.Context, id domain.ExternalID, label, credentials string, caller domain.Caller,
+	ctx context.Context, _ MutationKey,
+	id domain.ExternalID, label, credentials string, caller domain.Caller,
 ) error {
 	if err := n.beginMutation(); err != nil {
 		return err
@@ -96,7 +97,7 @@ func (n *localNode) UpdateTradingConnectionSettings(
 // widens what can be sent, and the backend restarts the trading runtime after
 // it. A disable passes.
 func (n *localNode) SetTradingConnectionEnabled(
-	ctx context.Context, id domain.ExternalID, enabled bool, caller domain.Caller,
+	ctx context.Context, _ MutationKey, id domain.ExternalID, enabled bool, caller domain.Caller,
 ) error {
 	if enabled && caller.TightenOnly() {
 		return fmt.Errorf(
@@ -125,11 +126,11 @@ func (n *localNode) SetTradingConnectionEnabled(
 // changes, whatever the upsert would do - add, enable, remap or disable a
 // mapping: a mapping decides what can be sent and which Officer asset a venue
 // fee is booked in, and a fee whose venue asset maps to no asset or to several
-// is skipped (see the trading runtime's fee booking). A base or quote asset
-// Officer does not know yet is then created and audited, as a market-data
-// instrument upsert does.
+// is skipped (see the trading runtime's fee booking). The caller must authorize
+// registration of missing base and quote assets.
 func (n *localNode) UpsertTradingInstrument(
-	ctx context.Context, instrument domain.TradingInstrument, caller domain.Caller,
+	ctx context.Context, _ MutationKey, instrument domain.TradingInstrument, caller domain.Caller,
+	missingAsset domain.MissingAssetPolicy,
 ) error {
 	if caller.TightenOnly() {
 		return fmt.Errorf(
@@ -138,16 +139,18 @@ func (n *localNode) UpsertTradingInstrument(
 			instrument.Connection, instrument.ExternalSymbol, domain.ErrLoosening,
 		)
 	}
-	// An unknown connection is refused before its assets are created, so a
-	// refused upsert leaves no asset behind.
-	if _, ok, err := n.realm.GetTradingConnection(ctx, instrument.Connection); err != nil {
-		return fmt.Errorf("read trading connection: %w", err)
-	} else if !ok {
-		return fmt.Errorf("trading connection %s: %w", instrument.Connection, domain.ErrNotFound)
+	if err := domain.ValidateTradingInstrument(instrument); err != nil {
+		return err
 	}
-	if err := n.ensureInstrumentAssetsRegisteredExclusive(
-		ctx, instrument.BaseAsset, instrument.QuoteAsset,
-		"trading instrument upsert", caller,
+	// Preflight avoids registering assets for an already pending mapping change.
+	// A send can create a link before the write transaction checks again,
+	// leaving a registered asset without a mapping when that write is refused.
+	if err := n.realm.RequireTradingInstrumentChange(ctx, instrument.Connection, instrument.ExternalSymbol, &instrument); err != nil {
+		return fmt.Errorf("check trading instrument change: %w", err)
+	}
+	if err := n.registerRequestedAssetsExclusive(
+		ctx, missingAsset, "trading instrument upsert", caller,
+		instrument.BaseAsset, instrument.QuoteAsset,
 	); err != nil {
 		return err
 	}
@@ -175,7 +178,8 @@ func (n *localNode) UpsertTradingInstrument(
 // changes, for the reason UpsertTradingInstrument gives: a removed mapping can
 // leave a venue fee's asset unresolved, and the fee is then skipped.
 func (n *localNode) DeleteTradingInstrument(
-	ctx context.Context, connection domain.ExternalID, externalSymbol string, caller domain.Caller,
+	ctx context.Context, _ MutationKey,
+	connection domain.ExternalID, externalSymbol string, caller domain.Caller,
 ) error {
 	if caller.TightenOnly() {
 		return fmt.Errorf(
@@ -204,7 +208,10 @@ func (n *localNode) DeleteTradingInstrument(
 	return nil
 }
 
-func (n *localNode) DeleteTradingConnection(ctx context.Context, id domain.ExternalID, caller domain.Caller) error {
+func (n *localNode) DeleteTradingConnection(
+	ctx context.Context, _ MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) error {
 	if caller.TightenOnly() {
 		return fmt.Errorf("delete trading connection: %w", domain.ErrLoosening)
 	}
@@ -224,7 +231,7 @@ func (n *localNode) DeleteTradingConnection(ctx context.Context, id domain.Exter
 // PutTradingAccess refuses a tighten-only caller's grant before anything is
 // read or changed: a grant widens what its account or group may send to.
 func (n *localNode) PutTradingAccess(
-	ctx context.Context, access domain.TradingAccess, requireFeeAccount bool,
+	ctx context.Context, _ MutationKey, access domain.TradingAccess, requireFeeAccount bool,
 	caller domain.Caller,
 ) (resultErr error) {
 	ctx, finish := PostCommitNotifications(ctx)
@@ -257,6 +264,11 @@ func (n *localNode) PutTradingAccess(
 			return fmt.Errorf("trading connection %s: %w", access.Connection, domain.ErrNotFound)
 		}
 		if connection.FeeAccount == "" {
+			if access.Account != "" {
+				if err := n.requireActiveAccount(ctx, access.Account); err != nil {
+					return err
+				}
+			}
 			// The group check runs before the grants are read.
 			if err := domain.ValidateTradingAccessWithoutFeeAccount(access, nil); err != nil {
 				return err
@@ -286,7 +298,7 @@ func (n *localNode) PutTradingAccess(
 		return fmt.Errorf("put trading access: %w", err)
 	}
 	notificationErr := n.publishTradingAccessTransitions(ctx, beforeAccess, access.Account, access.AccountGroup, caller)
-	if err := n.audit(context.WithoutCancel(ctx), caller, audit); err != nil {
+	if err := n.audit(ctx, caller, audit); err != nil {
 		return errors.Join(fmt.Errorf("audit put trading access: %w", err), notificationErr)
 	}
 	return notificationErr
@@ -297,7 +309,7 @@ func (n *localNode) PutTradingAccess(
 // fees are debited, and a set fee account also lets the connection take a
 // group grant or a grant to a second account.
 func (n *localNode) SetTradingConnectionFeeAccount(
-	ctx context.Context, connection domain.ExternalID, account domain.AccountID,
+	ctx context.Context, _ MutationKey, connection domain.ExternalID, account domain.AccountID,
 	caller domain.Caller,
 ) error {
 	if caller.TightenOnly() {
@@ -312,6 +324,14 @@ func (n *localNode) SetTradingConnectionFeeAccount(
 	}
 	defer n.endMutation()
 
+	if account != "" {
+		if err := domain.ValidateAccountID(account); err != nil {
+			return err
+		}
+		if err := n.requireActiveAccount(ctx, account); err != nil {
+			return err
+		}
+	}
 	auditAccount := account
 	detailCode := domain.AuditDetailSetTradingFeeAccount
 	if account == "" {
@@ -321,6 +341,11 @@ func (n *localNode) SetTradingConnectionFeeAccount(
 		}
 		auditAccount = previous
 		detailCode = domain.AuditDetailClearTradingFeeAccount
+		if len(accounts) == 1 {
+			if err := n.requireActiveAccount(ctx, accounts[0]); err != nil {
+				return err
+			}
+		}
 		if len(accounts) > 1 {
 			return domain.ErrFeeAccountRequired
 		}
@@ -351,7 +376,7 @@ func (n *localNode) SetTradingConnectionFeeAccount(
 }
 
 func (n *localNode) RecordVenueFeeSkipped(
-	ctx context.Context, connection domain.ExternalID, feeID, reason string,
+	ctx context.Context, _ MutationKey, connection domain.ExternalID, feeID, reason string,
 	caller domain.Caller,
 ) error {
 	if err := n.beginMutation(); err != nil {
@@ -381,7 +406,7 @@ func (n *localNode) RecordVenueFeeSkipped(
 // are read under the mutation lock the write takes, so the check holds for the
 // write. Every other revoke passes for every caller.
 func (n *localNode) RemoveTradingAccess(
-	ctx context.Context, connection domain.ExternalID,
+	ctx context.Context, _ MutationKey, connection domain.ExternalID,
 	account domain.AccountID, accountGroup string, requireFeeAccount bool,
 	caller domain.Caller,
 ) error {

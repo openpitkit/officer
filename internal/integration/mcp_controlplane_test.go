@@ -22,12 +22,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
+	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
+	"go.openpit.dev/officer/framework/node"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
 
@@ -109,7 +114,7 @@ func depositUSD(
 	if _, err := service.ApplyAdjustment(systemCtx(), account, "", domain.AdjustmentRequest{
 		Type: domain.AdjustmentTypeDeposit, Asset: "USD",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: amount},
-	}, domain.MissingAccountReject); err != nil {
+	}, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("deposit %s USD into %s: %v", amount, account, err)
 	}
 }
@@ -138,7 +143,7 @@ func TestAccountToolsOnControlPlane(t *testing.T) {
 		return map[string]any{"account": httpx.ToAccountDTO(account, block)}
 	}
 
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Title: "Desk one"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Title: "Desk one"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 
@@ -153,6 +158,105 @@ func TestAccountToolsOnControlPlane(t *testing.T) {
 	requireGone(t, "account desk-2", err)
 }
 
+func TestArmKillswitchOnControlPlane(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	service, src := controlPlaneTools(t)
+	const id = "desk-1"
+	args := map[string]any{"account": id, "reason": "stop trading"}
+	missing := callTool[map[string]any](t, src, "arm_killswitch", args)
+	requireToolError(t, missing.IsError)
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: id}, ""); err != nil {
+		t.Fatalf("create account after refused block: %v", err)
+	}
+	callToolOK(t, src, "arm_killswitch", args)
+	account, _, err := service.GetAccountState(ctx, id)
+	if err != nil || !account.Blocked || account.BlockReason != "stop trading" {
+		t.Fatalf("account after block = %+v, %v", account, err)
+	}
+	beforeAudit, err := service.ListAudit(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reason := range []string{"", "replacement"} {
+		callToolOK(t, src, "arm_killswitch", map[string]any{"account": id, "reason": reason})
+		after, _, err := service.GetAccountState(ctx, id)
+		if err != nil || after.BlockReason != account.BlockReason || !after.Blocked {
+			t.Fatalf("repeated block changed account: %+v, %v", after, err)
+		}
+	}
+
+	afterAudit, err := service.ListAudit(ctx, 100)
+	if err != nil || !reflect.DeepEqual(beforeAudit, afterAudit) {
+		t.Fatalf("no-effect block changed audit: %v", err)
+	}
+
+}
+
+func TestArmKillswitchPersistsAccountBlockAfterGroupReopens(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	target, _ := newLocalNode(t)
+	service := newOfficerService(t, target, nil, nil)
+	src := enabledControlPlaneSource{frameworkmcp.SourceFor(service)}
+	if _, err := service.CreateGroup(ctx, domain.AccountGroup{Code: "group"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk", GroupCode: "group"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreateAsset(ctx, domain.Asset{Code: "BTC"}); err != nil {
+		t.Fatal(err)
+	}
+	depositUSD(t, service, "desk", "1000")
+	if err := service.SetGroupBlocked(ctx, "group", true, "group risk"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := service.ListAudit(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callToolOK(t, src, "arm_killswitch", map[string]any{"account": "desk", "reason": "account risk"})
+	after, err := service.ListAudit(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before)+1 {
+		t.Fatalf("audit rows: before=%d after=%d", len(before), len(after))
+	}
+	if err := service.SetGroupBlocked(ctx, "group", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	account, _, err := service.GetAccountState(ctx, "desk")
+	if err != nil || !account.Blocked || account.BlockReason != "account risk" {
+		t.Fatalf("account after group reopened: %+v, %v", account, err)
+	}
+	// The deposit covers the order, so only the account's own block refuses it.
+	order, err := target.SubmitOrder(ctx, node.NewMutationKey(), domain.Order{
+		Account: "desk", BaseAsset: "BTC", QuoteAsset: "USD", Side: domain.OrderSideBuy,
+		AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "100",
+	}, domain.MissingAccountReject, auth.SystemCaller(), nil)
+	if err != nil || order.Status != domain.OrderStatusRejected || len(order.Rejects) != 1 ||
+		order.Rejects[0].Code != domain.RejectCodeAccountBlocked ||
+		order.Rejects[0].Reason != "account risk" {
+		t.Fatalf("order after group reopened: %s %+v, %v, want the account's own block",
+			order.Status, order.Rejects, err)
+	}
+	rows, err := service.ListAudit(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range rows {
+		if row.Action == domain.AuditActionBlock && row.Account == "desk" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("account block audit missing after group reopened")
+	}
+}
+
 // TestSetAccountCurrencyOnControlPlane drives set_account_currency through the
 // control-plane Source into a local service: the result is the account the
 // service reads back, and a change of the currency of an account that holds a
@@ -162,7 +266,7 @@ func TestSetAccountCurrencyOnControlPlane(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	stored := func(code domain.AccountID) domain.Account {
@@ -179,13 +283,13 @@ func TestSetAccountCurrencyOnControlPlane(t *testing.T) {
 	// returns the service's refusal.
 	refusedAsREST := func(code domain.AccountID, currency, kept string) error {
 		t.Helper()
-		restErr := service.SetAccountCurrency(ctx, code, currency)
+		restErr := service.SetAccountCurrency(ctx, code, currency, domain.MissingAssetCreate)
 		rest := httpx.DescribeErr(restErr)
 		if rest.Code != "currency_change_blocked" {
 			t.Fatalf("service currency change of %s = %v, want currency_change_blocked", code, restErr)
 		}
 		res := callTool[map[string]any](t, src, "set_account_currency",
-			map[string]any{"account": string(code), "currency": currency})
+			map[string]any{"account": string(code), "missingAsset": "create", "currency": currency})
 		requireToolError(t, res.IsError)
 		if got, want := textContent(res.Content), "currency_change_blocked: "+rest.Message; got != want {
 			t.Fatalf("%s refusal = %q, want REST's %q", code, got, want)
@@ -197,7 +301,7 @@ func TestSetAccountCurrencyOnControlPlane(t *testing.T) {
 	}
 
 	wire := callToolOK(t, src, "set_account_currency",
-		map[string]any{"account": "desk-1", "currency": "USD"})
+		map[string]any{"account": "desk-1", "missingAsset": "create", "currency": "USD"})
 	account := stored("desk-1")
 	if account.Currency != "USD" {
 		t.Fatalf("account desk-1 currency = %q, want USD", account.Currency)
@@ -208,7 +312,7 @@ func TestSetAccountCurrencyOnControlPlane(t *testing.T) {
 	// A deposit leaves desk-1 holding a balance, so it is not economically
 	// empty.
 	if _, err := service.ApplyAdjustment(ctx, "desk-1", domain.ExternalID(""),
-		sampleAdjustmentRequest(), domain.MissingAccountReject); err != nil {
+		sampleAdjustmentRequest(), domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("deposit into desk-1: %v", err)
 	}
 	if err := refusedAsREST("desk-1", "EUR", "USD"); errors.Is(err, domain.ErrCurrencyValuedLimit) {
@@ -217,7 +321,7 @@ func TestSetAccountCurrencyOnControlPlane(t *testing.T) {
 
 	// desk-2 is economically empty, and an account-scoped Spot Funds P&L bound
 	// applies to it.
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-2", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-2", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-2: %v", err)
 	}
 	if _, err := service.PutSpotFundsPnlBoundsLimit(ctx, domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
@@ -228,6 +332,37 @@ func TestSetAccountCurrencyOnControlPlane(t *testing.T) {
 	}
 	if err := refusedAsREST("desk-2", "EUR", "USD"); !errors.Is(err, domain.ErrCurrencyValuedLimit) {
 		t.Fatalf("desk-2 refusal = %v, want the currency_valued_limit constraint", err)
+	}
+}
+
+// TestSetAccountCurrencyRefusesPnlResetOnControlPlane drives
+// set_account_currency for an account with a realized P&L: a change of its
+// effective currency would reset the P&L, which an agent may not do, so the tool
+// is refused and the operator's own change goes through.
+func TestSetAccountCurrencyRefusesPnlResetOnControlPlane(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	service, src := controlPlaneTools(t)
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD", Pnl: "-12"}, domain.MissingAssetCreate); err != nil {
+		t.Fatalf("create account desk: %v", err)
+	}
+	before, _, err := service.GetAccountState(ctx, "desk")
+	if err != nil || before.Pnl != "-12" {
+		t.Fatalf("account desk = %+v, err = %v, want P&L -12", before, err)
+	}
+	requireLooseningRefused(t, "set_account_currency over a realized P&L",
+		callTool[map[string]any](t, src, "set_account_currency",
+			map[string]any{"account": "desk", "missingAsset": "create", "currency": "EUR"}))
+	after, _, err := service.GetAccountState(ctx, "desk")
+	if err != nil || after != before {
+		t.Fatalf("account desk after the refusal = %+v, err = %v, want %+v", after, err, before)
+	}
+	if err := service.SetAccountCurrency(ctx, "desk", "EUR", domain.MissingAssetCreate); err != nil {
+		t.Fatalf("operator currency change: %v", err)
+	}
+	after, _, err = service.GetAccountState(ctx, "desk")
+	if err != nil || after.Currency != "EUR" || after.Pnl != "0" {
+		t.Fatalf("account desk = %+v, err = %v, want EUR and P&L 0", after, err)
 	}
 }
 
@@ -292,7 +427,7 @@ func TestGroupToolsOnControlPlane(t *testing.T) {
 	sent := domain.AccountGroup{Title: "Desks", Currency: "USD", Notes: "floor"}
 
 	wire := callToolOK(t, src, "create_group",
-		map[string]any{"code": "desks", "title": "Desks", "currency": "USD", "notes": "floor"})
+		map[string]any{"code": "desks", "title": "Desks", "missingAsset": "create", "currency": "USD", "notes": "floor"})
 	assertResultBody(t, wire, groupBody("desks", sent))
 
 	wire = callToolOK(t, src, "update_group",
@@ -316,7 +451,7 @@ func TestDeleteGroupToolRefusesBlockedGroup(t *testing.T) {
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
 	for _, code := range []string{"blocked", "open"} {
-		if _, err := service.CreateGroup(ctx, domain.AccountGroup{Code: code}); err != nil {
+		if _, err := service.CreateGroup(ctx, domain.AccountGroup{Code: code}, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("create group %s: %v", code, err)
 		}
 	}
@@ -340,6 +475,231 @@ func TestDeleteGroupToolRefusesBlockedGroup(t *testing.T) {
 	requireGone(t, "group open", err)
 }
 
+func TestArchiveLazyFeeLookup(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	n, realm := newLocalNode(t)
+	svc := newOfficerService(t, n, nil, nil)
+	for _, code := range []domain.AccountID{"desk", "other"} {
+		if _, err := svc.CreateAccount(ctx, domain.Account{Code: code}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	connection, err := realm.CreateTradingConnection(ctx, domain.TradingConnection{
+		Provider: domain.TradingProviderAlpaca, Label: "Alpaca paper", Mode: domain.TradingModePaper,
+		VenueIdentity: "venue-account-1", Credentials: `{"key":"secret"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := realm.PutTradingAccess(ctx, domain.TradingAccess{Account: "desk", Connection: connection.ExternalID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetAccountStatus(ctx, "other", "archived"); err != nil {
+		t.Fatalf("unrelated account needs runtime: %v", err)
+	}
+	if err := svc.SetAccountStatus(ctx, "desk", "archived"); !errors.Is(err, domain.ErrNotImplemented) {
+		t.Fatalf("missing runtime: %v", err)
+	}
+}
+
+func TestArchiveRateWindowsAndAdministration(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	agent := auth.ContextWithCaller(ctx, domain.Caller{Source: domain.SourceMCP, Principal: domain.PrincipalOperator})
+	svc, _ := controlPlaneTools(t)
+	for _, code := range []domain.AccountID{"desk", "live"} {
+		if _, err := svc.CreateAccount(ctx, domain.Account{Code: code}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.SetAccountStatus(ctx, "desk", " archived "); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("invalid status: %v", err)
+	}
+	rate := domain.LimitRate{Mode: domain.RuleModeReject, Scope: domain.ScopeAccount, Account: "desk", Window: time.Minute, MaxOrders: 1}
+	if _, err := svc.PutRateLimit(ctx, rate, domain.LimitWriteAdd, domain.MissingAccountReject, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetAccountStatus(agent, "desk", "archived"); !errors.Is(err, domain.ErrLoosening) {
+		t.Fatalf("agent with live rate: %v", err)
+	}
+	if err := svc.SetAccountStatus(ctx, "desk", "archived"); err != nil {
+		t.Fatalf("operator archive: %v", err)
+	}
+	if err := svc.SetAccountStatus(agent, "live", "archived"); !errors.Is(err, domain.ErrLoosening) {
+		t.Fatalf("agent with only archived rate: %v", err)
+	}
+	if err := svc.SetAccountStatus(agent, "live", "active"); !errors.Is(err, domain.ErrLoosening) {
+		t.Fatalf("agent repeats active: %v", err)
+	}
+	overview, err := svc.Overview(ctx, time.Time{})
+	if err != nil || overview.Counts.Accounts != 2 || overview.Counts.AccountsActive != 1 {
+		t.Fatalf("overview: %+v %v", overview.Counts, err)
+	}
+	if err := svc.SetAccountStatus(ctx, "desk", "active"); err != nil {
+		t.Fatalf("operator reactivation with own rate: %v", err)
+	}
+	if err := svc.SetAccountStatus(ctx, "desk", "archived"); err != nil {
+		t.Fatal(err)
+	}
+	rate.Account = "live"
+	if _, err := svc.PutRateLimit(ctx, rate, domain.LimitWriteAdd, domain.MissingAccountReject, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteLimit(ctx, node.LimitTarget{Policy: domain.PolicyRateLimit, Mode: rate.Mode, Scope: rate.Scope, Account: "desk"}); err != nil {
+		t.Fatalf("delete archived limit: %v", err)
+	}
+	account, limits, err := svc.GetAccountState(ctx, "desk")
+	if err != nil || !account.Archived || account.Blocked || len(limits.RateLimits) != 0 {
+		t.Fatalf("after delete: %+v %+v %v", account, limits, err)
+	}
+	rows, err := svc.ListAudit(ctx, 1)
+	if err != nil || len(rows) != 1 || rows[0].Action != domain.AuditActionDeleteLimit || rows[0].Account != "desk" {
+		t.Fatalf("delete audit: %+v %v", rows, err)
+	}
+}
+
+func TestArchiveRestoreAccountIdentity(t *testing.T) {
+	t.Parallel()
+	for _, code := range []domain.AccountID{"desk", "new"} {
+		t.Run(code.String(), func(t *testing.T) {
+			ctx := systemCtx()
+			n, realm := newLocalNode(t)
+			key, caller := node.NewMutationKey(), auth.SystemCaller()
+			if _, err := n.CreateAccount(ctx, key, domain.Account{Code: "desk"}, caller, ""); err != nil {
+				t.Fatal(err)
+			}
+			scope := backup.Scope{Sections: []backup.Section{backup.SectionAccountsGroups}}
+			archive, err := n.ExportBackup(ctx, key, scope, caller)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := backup.RestoreOptions{Scope: scope, Mode: backup.RestoreModeOverwrite}
+			archive.Data.Accounts = []backup.Account{{Code: code.String(), Archived: true}, {Code: code.String()}}
+			if _, _, err := n.RestoreBackup(ctx, key, archive, opts, caller); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), code.String()) {
+				t.Errorf("duplicate account %q: %v", code, err)
+			}
+			if code == "new" {
+				archive.Data.Accounts = archive.Data.Accounts[:1]
+				if _, _, err := n.RestoreBackup(ctx, key, archive, opts, caller); err != nil {
+					t.Fatal(err)
+				}
+			}
+			row, ok, err := realm.GetAccount(ctx, code)
+			if err != nil || !ok || row.Archived != (code == "new") {
+				t.Fatalf("restored account: %+v %v", row, err)
+			}
+			rows, err := realm.ListAudit(ctx, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range rows {
+				if row.Detail.Code == domain.AuditDetailArchiveAccount || row.Detail.Code == domain.AuditDetailReactivateAccount {
+					t.Errorf("unexpected transition: %s %s", row.Account, row.Detail.Code)
+				}
+			}
+		})
+	}
+}
+
+func TestArchiveRestoreAuthorityAndAudit(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	n, realm := newLocalNode(t)
+	caller := auth.SystemCaller()
+	agent := domain.Caller{Source: domain.SourceMCP, Principal: domain.PrincipalOperator}
+	key := node.NewMutationKey()
+	if _, err := n.CreateAccount(ctx, key, domain.Account{Code: "desk"}, caller, ""); err != nil {
+		t.Fatal(err)
+	}
+	scope := backup.Scope{Sections: []backup.Section{backup.SectionAccountsGroups, backup.SectionRiskLimits}}
+	archive, err := n.ExportBackup(ctx, key, scope, caller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := func(who domain.Caller, mode backup.RestoreMode, archived bool, want error) {
+		t.Helper()
+		archive.Data.Accounts[0].Archived = archived
+		if _, _, err := n.RestoreBackup(ctx, key, archive, backup.RestoreOptions{Scope: scope, Mode: mode}, who); !errors.Is(err, want) {
+			t.Fatalf("restore archived=%t as %s: %v want %v", archived, who.Source, err, want)
+		}
+	}
+	check := func(archived bool, want int) {
+		t.Helper()
+		account, ok, err := realm.GetAccount(ctx, "desk")
+		if err != nil || !ok || account.Archived != archived {
+			t.Fatalf("restore state: %+v %v", account, err)
+		}
+		rows, err := realm.ListAudit(ctx, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var changes []domain.AuditRow
+		for _, row := range rows {
+			if row.Action == domain.AuditActionUpdateAccount && row.Account == "desk" {
+				changes = append(changes, row)
+			}
+		}
+		if len(changes) != want {
+			t.Fatalf("status audit count = %d, want %d", len(changes), want)
+		}
+		for i, row := range changes {
+			if (want-i)%2 == 1 && row.Detail.Code != domain.AuditDetailArchiveAccount || (want-i)%2 == 0 && row.Detail.Code != domain.AuditDetailReactivateAccount {
+				t.Fatalf("audit direction: %+v", row)
+			}
+		}
+	}
+	restore(agent, backup.RestoreModeOverwrite, true, nil)
+	check(true, 1)
+	restore(agent, backup.RestoreModeOverwrite, false, domain.ErrLoosening)
+	check(true, 1)
+	restore(agent, backup.RestoreModeInsertMissing, false, nil)
+	restore(caller, backup.RestoreModeOverwrite, true, nil)
+	check(true, 1)
+	restore(caller, backup.RestoreModeOverwrite, false, nil)
+	check(false, 2)
+	rate := domain.LimitRate{Mode: domain.RuleModeReject, Scope: domain.ScopeBroker, Window: time.Minute, MaxOrders: 1}
+	archive.Data.RateLimits = []domain.LimitRate{rate}
+	restore(agent, backup.RestoreModeOverwrite, true, domain.ErrLoosening)
+	check(false, 2)
+	archive.Data.RateLimits = nil
+	if _, err := n.PutRateLimit(ctx, key, rate, domain.LimitWriteAdd, domain.MissingAccountReject, caller, ""); err != nil {
+		t.Fatal(err)
+	}
+	restore(agent, backup.RestoreModeReplaceAll, true, domain.ErrLoosening)
+	check(false, 2)
+	restore(caller, backup.RestoreModeOverwrite, true, nil)
+	check(true, 3)
+}
+
+func TestAgentCannotReactivateAccount(t *testing.T) {
+	t.Parallel()
+	ctx := systemCtx()
+	service, src := controlPlaneTools(t)
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.BlockAccount(ctx, "desk", "risk", domain.MissingAccountReject); err != nil {
+		t.Fatal(err)
+	}
+	callToolOK(t, src, "set_account_status", map[string]any{"account": "desk", "status": "archived"})
+	refused := callTool[map[string]any](t, src, "set_account_status", map[string]any{"account": "desk", "status": "active"})
+	requireToolError(t, refused.IsError)
+	if text := textContent(refused.Content); !strings.HasPrefix(text, "loosening_refused: ") {
+		t.Fatalf("reactivate: %s", text)
+	}
+	account, _, err := service.GetAccountState(ctx, "desk")
+	if err != nil || !account.Archived || !account.Blocked || account.BlockReason != "risk" {
+		t.Fatalf("archived account %+v, %v", account, err)
+	}
+	if err := service.SetAccountStatus(ctx, "desk", "active"); err != nil {
+		t.Fatal(err)
+	}
+	account, _, err = service.GetAccountState(ctx, "desk")
+	if err != nil || account.Archived || !account.Blocked || account.BlockReason != "risk" {
+		t.Fatalf("reactivated account %+v, %v", account, err)
+	}
+}
+
 // TestDeleteAccountToolRefusesBlockedAccount drives delete_account through the
 // control-plane Source into a local service: the core refuses the agent's
 // delete of a blocked account, even with force, with loosening_refused and
@@ -349,7 +709,7 @@ func TestDeleteAccountToolRefusesBlockedAccount(t *testing.T) {
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
 	for _, code := range []domain.AccountID{"blocked", "open"} {
-		if _, err := service.CreateAccount(ctx, domain.Account{Code: code}); err != nil {
+		if _, err := service.CreateAccount(ctx, domain.Account{Code: code}, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("create account %s: %v", code, err)
 		}
 	}
@@ -386,7 +746,7 @@ func TestBlockedAccountCodeNeverComesBackUnblocked(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "blocked"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "blocked"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account blocked: %v", err)
 	}
 	if err := service.BlockAccount(ctx, "blocked", "risk", domain.MissingAccountReject); err != nil {
@@ -429,7 +789,7 @@ func TestDeletedAccountCodeNeverComesBack(t *testing.T) {
 	ctx := systemCtx()
 	service, chain, _ := reportFillChain(t)
 	src := enabledControlPlaneSource{chain}
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "open"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "open"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account open: %v", err)
 	}
 
@@ -462,7 +822,7 @@ func TestUpdateAssetToolRefusesCodeChangeOfBarrierAsset(t *testing.T) {
 	if _, err := service.PutOrderSizeLimit(ctx, domain.LimitOrderSize{
 		Mode:  domain.RuleModeReject,
 		Scope: domain.ScopeUnderlyingAsset, Asset: "ETH", MaxQuantity: "1",
-	}, domain.LimitWriteReplace, domain.MissingAccountReject); err != nil {
+	}, domain.LimitWriteReplace, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("cap ETH: %v", err)
 	}
 
@@ -503,7 +863,7 @@ func TestSetMarketDataInstrumentToolRefusesEnable(t *testing.T) {
 	if err := service.UpsertMarketDataInstrument(ctx, domain.MarketDataInstrument{
 		Instance: instance.ExternalID, ExternalSymbol: "BTCUSDT",
 		BaseAsset: "BTC", QuoteAsset: "USDT", Enabled: true,
-	}); err != nil {
+	}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("upsert market-data instrument: %v", err)
 	}
 	// storedEnabled reads whether the service lists BTCUSDT enabled.
@@ -555,7 +915,7 @@ func appliedAsListed(
 ) (httpx.AdjustmentDTO, string) {
 	t.Helper()
 	res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
-		"account": string(account), "missingAccount": "reject", "adjustment": adjustment,
+		"account": string(account), "missingAccount": "reject", "missingAsset": "create", "adjustment": adjustment,
 	})
 	if res.IsError {
 		t.Fatalf("apply_adjustment: %s", textContent(res.Content))
@@ -592,7 +952,7 @@ func outcomeJSON(t *testing.T, outcome httpx.AdjustmentOutcomeDTO) string {
 func TestApplyAdjustmentArithmeticOnControlPlane(t *testing.T) {
 	t.Parallel()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	depositUSD(t, service, "desk-1", "0.7")
@@ -637,7 +997,7 @@ func TestApplyAdjustmentArithmeticOnControlPlane(t *testing.T) {
 // answer.
 func TestApplyAdjustmentBoundsOnControlPlane(t *testing.T) {
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	depositUSD(t, service, "desk-1", "100")
@@ -725,6 +1085,87 @@ func TestApplyAdjustmentBoundsOnControlPlane(t *testing.T) {
 	}
 }
 
+func TestApplyAdjustmentRefusesShortProceeds(t *testing.T) {
+	ctx := systemCtx()
+	n, r := newLocalNode(t)
+	service := newOfficerService(t, n, nil, nil)
+	src := enabledControlPlaneSource{frameworkmcp.SourceFor(service)}
+	_, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate)
+	must(t, "account", err)
+	for _, code := range []string{"EUR", "GBP"} {
+		_, err := service.CreateAsset(ctx, domain.Asset{Code: code})
+		must(t, "asset", err)
+	}
+	must(t, "track", n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, auth.SystemCaller()))
+	rec, err := service.ApplyAdjustment(ctx, "desk-1", "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "USD", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "-5"}, ShortProceeds: &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10"}}}, domain.MissingAccountReject, domain.MissingAssetReject)
+	if err != nil || rec.Accepted == nil {
+		t.Fatalf("seed short %+v %v", rec, err)
+	}
+	before := deskBalance(t, service, "USD")
+	if before.Available != "-5" || !reflect.DeepEqual(before.ShortProceeds, []domain.ShortProceeds{{Currency: "EUR", Amount: "10"}}) {
+		t.Fatalf("short seed %+v", before)
+	}
+	audit, err := r.ListAudit(ctx, 100)
+	must(t, "audit", err)
+	for _, tc := range []struct{ currency, mode, value string }{
+		{"GBP", "absolute", "1"}, {"EUR", "delta", "1"}, {"EUR", "delta", "-1"}, {"EUR", "absolute", "0"}, {"EUR", "delta", "0"}, {"EUR", "absolute", "10"}, {"MISSING", "delta", "1"},
+	} {
+		for _, mixed := range []bool{false, true} {
+			req := map[string]any{"asset": "USD", "type": "correction", "shortProceeds": map[string]any{"currency": tc.currency, "amount": map[string]any{"mode": tc.mode, "value": tc.value}}}
+			if mixed {
+				req["balance"] = map[string]any{"mode": "delta", "value": "-1"}
+			}
+			res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{"account": "desk-1", "missingAccount": "create", "missingAsset": "create", "adjustment": req})
+			requireLooseningRefused(t, fmt.Sprint(req), res)
+		}
+	}
+	for _, c := range []string{"NEW", "MISSING"} {
+		req := map[string]any{"type": "correction", "asset": "NEW", "shortProceeds": map[string]any{"currency": c, "amount": map[string]any{"mode": "absolute", "value": "1"}}}
+		res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{"account": "absent", "missingAccount": "create", "missingAsset": "create", "adjustment": req})
+		if c == "NEW" {
+			if text := textContent(res.Content); !strings.HasPrefix(text, "validation:") {
+				t.Fatalf("self currency: %s", text)
+			}
+		} else {
+			requireLooseningRefused(t, "create", res)
+		}
+	}
+	if _, ok, err := r.GetAccount(ctx, "absent"); ok || err != nil {
+		t.Fatalf("registered account %v %v", ok, err)
+	}
+	for _, c := range []string{"NEW", "MISSING"} {
+		if _, ok, err := r.GetAsset(ctx, c); ok || err != nil {
+			t.Fatalf("registered %s %v %v", c, ok, err)
+		}
+	}
+	if got := deskBalance(t, service, "USD"); !reflect.DeepEqual(got, before) {
+		t.Fatalf("balance changed: %+v", got)
+	}
+	if rows, err := r.ListAudit(ctx, 100); err != nil || !reflect.DeepEqual(rows, audit) {
+		t.Fatalf("audit changed %v %v", rows, err)
+	}
+	if rows, err := r.ListAdjustments(ctx, "desk-1", "", 10); err != nil || len(rows) != 1 {
+		t.Fatalf("history %v %v", rows, err)
+	}
+	for _, step := range []struct {
+		null bool
+		want string
+	}{{true, "-6"}, {false, "-7"}} {
+		req := map[string]any{"type": "correction", "asset": "USD", "balance": map[string]any{"mode": "delta", "value": "-1"}}
+		if step.null {
+			req["shortProceeds"] = nil
+		}
+		record, _ := appliedAsListed(t, service, src, "desk-1", req)
+		if accepted := record.Outcome.Accepted; accepted == nil || accepted.BalanceResult != step.want || record.Request.ShortProceeds != nil {
+			t.Fatalf("want balance result %s without proceeds request, got %+v, %+v", step.want, accepted, record.Request)
+		}
+		got, ok, err := r.GetBalance(ctx, "desk-1", "USD")
+		if err != nil || !ok || got.Available != step.want || !reflect.DeepEqual(got.ShortProceeds, before.ShortProceeds) {
+			t.Fatalf("want stored %s with EUR 10, got %+v: %v", step.want, got, err)
+		}
+	}
+}
+
 // TestApplyAdjustmentRefusalsOnControlPlane drives apply_adjustment through the
 // control-plane Source into a local service, on the balance of the account's
 // currency USD the service funded, as an agent only lowers that one. The
@@ -737,7 +1178,7 @@ func TestApplyAdjustmentRefusalsOnControlPlane(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	depositUSD(t, service, "desk-1", "100")
@@ -766,33 +1207,33 @@ func TestApplyAdjustmentRefusalsOnControlPlane(t *testing.T) {
 
 	for _, policy := range []string{"", "bogus"} {
 		_, restErr := domain.ParseMissingAccountPolicy(policy)
-		in := map[string]any{"account": "desk-1", "adjustment": withdrawal}
+		in := map[string]any{"account": "desk-1", "missingAsset": "create", "adjustment": withdrawal}
 		if policy != "" {
 			in["missingAccount"] = policy
 		}
 		refusedAsREST(in, restErr)
 	}
-	_, restErr := service.ApplyAdjustment(ctx, "desk-1", "adj-1", request, domain.MissingAccountReject)
+	_, restErr := service.ApplyAdjustment(ctx, "desk-1", "adj-1", request, domain.MissingAccountReject, domain.MissingAssetCreate)
 	if !errors.Is(restErr, domain.ErrAlreadyExists) {
 		t.Fatalf("service duplicate id = %v, want already exists", restErr)
 	}
 	refusedAsREST(map[string]any{
-		"account": "desk-1", "missingAccount": "reject", "adjustment": withdrawal,
+		"account": "desk-1", "missingAccount": "reject", "missingAsset": "create", "adjustment": withdrawal,
 	}, restErr)
-	_, restErr = service.ApplyAdjustment(ctx, "ghost", "", request, domain.MissingAccountReject)
+	_, restErr = service.ApplyAdjustment(ctx, "ghost", "", request, domain.MissingAccountReject, domain.MissingAssetCreate)
 	if !errors.Is(restErr, domain.ErrAccountMissing) {
 		t.Fatalf("service missing account = %v, want account missing", restErr)
 	}
 	refusedAsREST(map[string]any{
 		"account": "ghost", "missingAccount": "reject",
-		"adjustment": map[string]any{"type": "withdrawal", "asset": "USD",
+		"missingAsset": "create", "adjustment": map[string]any{"type": "withdrawal", "asset": "USD",
 			"balance": map[string]any{"mode": "delta", "value": "-1"}},
 	}, restErr)
 
 	// An adjustment naming no field leaves the engine nothing to change.
 	res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
 		"account": "desk-1", "missingAccount": "reject",
-		"adjustment": map[string]any{"type": "deposit", "asset": "USD"},
+		"missingAsset": "create", "adjustment": map[string]any{"type": "deposit", "asset": "USD"},
 	})
 	requireNotToolError(t, res.IsError)
 	if got, want := summaryText(res.Content), "the engine reported no change; no adjustment was recorded"; got != want {
@@ -820,7 +1261,7 @@ func TestApplyAdjustmentMissingAccountWithOneAccount(t *testing.T) {
 	t.Parallel()
 	service, src := oneAccountControlPlaneTools(t)
 	if err := service.SetAccountCurrency(
-		systemCtx(), oneAccountFeatures.Account, "USD",
+		systemCtx(), oneAccountFeatures.Account, "USD", domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("set the currency of %s: %v", oneAccountFeatures.Account, err)
 	}
@@ -830,11 +1271,11 @@ func TestApplyAdjustmentMissingAccountWithOneAccount(t *testing.T) {
 		"balance": map[string]any{"mode": "delta", "value": "-1"},
 	}
 	callToolOK(t, src, "apply_adjustment", map[string]any{
-		"missingAccount": "bogus", "adjustment": withdrawal,
+		"missingAccount": "bogus", "missingAsset": "create", "adjustment": withdrawal,
 	})
 	res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
 		"account": string(oneAccountFeatures.Account), "missingAccount": "bogus",
-		"adjustment": withdrawal,
+		"missingAsset": "create", "adjustment": withdrawal,
 	})
 	requireToolError(t, res.IsError)
 	if text := textContent(res.Content); !strings.HasPrefix(text, "validation: ") {
@@ -860,7 +1301,7 @@ func TestApplyAdjustmentOnlyLowersOnControlPlane(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	depositUSD(t, service, "desk-1", "100")
@@ -872,7 +1313,7 @@ func TestApplyAdjustmentOnlyLowersOnControlPlane(t *testing.T) {
 			"balance": map[string]any{"mode": "absolute", "value": "100.5"}},
 	} {
 		res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
-			"account": "desk-1", "missingAccount": "reject", "adjustment": raising,
+			"account": "desk-1", "missingAccount": "reject", "missingAsset": "create", "adjustment": raising,
 		})
 		requireLooseningRefused(t, fmt.Sprintf("apply_adjustment raising available funds with %v", raising), res)
 		if got := deskBalance(t, service, "USD").Available; got != "100" {
@@ -911,14 +1352,14 @@ func TestApplyAdjustmentRefusesPositionAndBooksOnControlPlane(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	depositUSD(t, service, "desk-1", "100")
 	if _, err := service.ApplyAdjustment(ctx, "desk-1", "", domain.AdjustmentRequest{
 		Type: domain.AdjustmentTypeCorrection, Asset: "AAPL",
 		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "10"},
-	}, domain.MissingAccountReject); err != nil {
+	}, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("book 10 AAPL into desk-1: %v", err)
 	}
 	usd, aapl := deskBalance(t, service, "USD"), deskBalance(t, service, "AAPL")
@@ -949,7 +1390,7 @@ func TestApplyAdjustmentRefusesPositionAndBooksOnControlPlane(t *testing.T) {
 		},
 	} {
 		res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
-			"account": "desk-1", "missingAccount": "reject", "adjustment": step.adjustment,
+			"account": "desk-1", "missingAccount": "reject", "missingAsset": "create", "adjustment": step.adjustment,
 		})
 		requireLooseningRefused(t, "apply_adjustment of the "+step.name, res)
 		if text := textContent(res.Content); !strings.Contains(text, step.refusal) {
@@ -957,10 +1398,10 @@ func TestApplyAdjustmentRefusesPositionAndBooksOnControlPlane(t *testing.T) {
 				step.name, text, step.refusal)
 		}
 	}
-	if got := deskBalance(t, service, "USD"); got != usd {
+	if got := deskBalance(t, service, "USD"); !reflect.DeepEqual(got, usd) {
 		t.Fatalf("USD balance after the refusals = %+v, want %+v unchanged", got, usd)
 	}
-	if got := deskBalance(t, service, "AAPL"); got != aapl {
+	if got := deskBalance(t, service, "AAPL"); !reflect.DeepEqual(got, aapl) {
 		t.Fatalf("AAPL balance after the refusals = %+v, want %+v unchanged", got, aapl)
 	}
 	listed, err := service.ListAdjustments(ctx, "desk-1", "", 10)
@@ -982,14 +1423,14 @@ func TestApplyAdjustmentRefusesTradingRuntimeIDOnControlPlane(t *testing.T) {
 	t.Parallel()
 	ctx := systemCtx()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	depositUSD(t, service, "desk-1", "100")
 
 	res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
 		"account": "desk-1", "missingAccount": "reject",
-		"adjustment": map[string]any{
+		"missingAsset": "create", "adjustment": map[string]any{
 			"id": "trading:venue-1:fee:f-1", "type": "withdrawal", "asset": "USD",
 			"balance": map[string]any{"mode": "delta", "value": "-1"},
 		},

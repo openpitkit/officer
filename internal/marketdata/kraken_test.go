@@ -160,6 +160,8 @@ func TestParseKrakenQuoteUpdatesIgnoresRoutineFrames(t *testing.T) {
 
 func TestKrakenConnector_ReconnectsAndResubscribes(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeKrakenSubscriptions(t, []fwmarketdata.Subscription{
 		{External: "XBT/USD", Base: testMarketDataAssetID("BTC"), Quote: testMarketDataAssetID("USD")},
@@ -190,6 +192,10 @@ func TestKrakenConnector_ReconnectsAndResubscribes(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			dials++
+			if dials > 2 {
+				cancel()
+				return nil, ctx.Err()
+			}
 			if dials == 1 {
 				return first, nil
 			}
@@ -207,8 +213,6 @@ func TestKrakenConnector_ReconnectsAndResubscribes(t *testing.T) {
 		reconnectMax: 2 * time.Millisecond,
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	done := make(chan struct{})
 	go func() {
@@ -220,6 +224,9 @@ func TestKrakenConnector_ReconnectsAndResubscribes(t *testing.T) {
 	got := make([]fwmarketdata.QuoteUpdate, 0, 2)
 	for update := range ch {
 		got = append(got, update)
+		if len(got) == 2 {
+			cancel()
+		}
 	}
 	<-done
 

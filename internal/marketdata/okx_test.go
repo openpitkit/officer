@@ -29,8 +29,20 @@ import (
 	"github.com/coder/websocket"
 	"go.openpit.dev/officer/framework/health"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
+	"go.openpit.dev/officer/internal/okx"
 	"go.openpit.dev/officer/internal/polltest"
 )
+
+func TestOKXPublicFeed(t *testing.T) {
+	t.Parallel()
+	if okxPublicFeedURL != "wss://ws.okx.com/ws/v5/public" {
+		t.Fatal(okxPublicFeedURL)
+	}
+	symbols := okxSymbolSet([]okx.Instrument{{InstID: " BTC-USDT "}, {}, {InstID: "  "}, {InstID: "BTC-USDT"}})
+	if _, ok := symbols["BTC-USDT"]; !ok || len(symbols) != 1 {
+		t.Fatalf("symbols = %v", symbols)
+	}
+}
 
 func TestNormalizeOKXSubscriptions(t *testing.T) {
 	t.Parallel()
@@ -301,6 +313,8 @@ func TestOKXDiagnoseUnknownSymbol(t *testing.T) {
 
 func TestOKXConnector_ResetsBackoffAfterRead(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeOKXSubscriptions(t, []fwmarketdata.Subscription{
 		{External: "BTC-USDT", Base: testMarketDataAssetID("BTC"), Quote: testMarketDataAssetID("USDT")},
@@ -338,6 +352,10 @@ func TestOKXConnector_ResetsBackoffAfterRead(t *testing.T) {
 		dial: func(context.Context, string) (okxConn, error) {
 			mu.Lock()
 			defer mu.Unlock()
+			if dials == len(conns) {
+				cancel()
+				return nil, ctx.Err()
+			}
 			conn := conns[dials]
 			dials++
 			return conn, nil
@@ -354,7 +372,7 @@ func TestOKXConnector_ResetsBackoffAfterRead(t *testing.T) {
 
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	go func() {
-		connector.run(context.Background(), subs, ch)
+		connector.run(ctx, subs, ch)
 		close(ch)
 	}()
 
@@ -365,8 +383,8 @@ func TestOKXConnector_ResetsBackoffAfterRead(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("len(got) = %d, want 3", len(got))
 	}
-	if len(delays) != 2 {
-		t.Fatalf("delays = %v, want two reconnect sleeps", delays)
+	if len(delays) != 3 {
+		t.Fatalf("delays = %v, want three reconnect sleeps", delays)
 	}
 	for i, delay := range delays {
 		if delay != time.Millisecond {

@@ -125,6 +125,7 @@ export function SwitchToOpenDialog({
           }}
         />
         <SecretInput
+          trim={false}
           ref={currentField}
           id={`${id}-current`}
           label={t("security.access.currentPassword")}

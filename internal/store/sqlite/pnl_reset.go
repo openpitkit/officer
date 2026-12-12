@@ -49,22 +49,6 @@ func (r *realmStore) exportPnlResetReceipts(ctx context.Context) (result []backu
 	return result, rows.Err()
 }
 
-func (rt *restoreTx) restorePnlResetReceipts(ctx context.Context, receipts []backup.AccountPnlResetReceipt) error {
-	for _, receipt := range receipts {
-		if receipt.RunID == "" {
-			return fmt.Errorf("store: reset receipt requires runId: %w", domain.ErrInvalid)
-		}
-		accountID, err := resolveAccountID(ctx, rt.tx, receipt.Account)
-		if err != nil {
-			return fmt.Errorf("store: reset receipt requires accounts_groups account %q: %v: %w", receipt.Account, err, domain.ErrInvalid)
-		}
-		if _, err := rt.tx.ExecContext(ctx, `INSERT INTO account_pnl_reset_receipt(run_id, account_id) VALUES (?, ?) ON CONFLICT DO NOTHING`, receipt.RunID, accountID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // SchedulerStore explicitly advertises this connector's scheduler capability
 // to standalone composition without changing the shared Store interface.
 func (s *sqliteStore) SchedulerStore(ctx context.Context, realm domain.RealmID) (scheduler.Store, error) {

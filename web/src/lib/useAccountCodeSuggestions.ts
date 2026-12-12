@@ -15,7 +15,9 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { useOfficerApi } from "@/framework";
+import { useCallback } from "react";
+
+import { useCan, useOfficerApi } from "@/framework";
 import { useCodeSuggestions } from "@/lib/useCodeSuggestions";
 
 /** Account codes starting with the debounced query. `failed` is true after a
@@ -24,7 +26,18 @@ import { useCodeSuggestions } from "@/lib/useCodeSuggestions";
 export function useAccountCodeSuggestions(
   query: string,
   enabled: boolean,
+  activeOnly = false,
 ): { codes: string[]; failed: boolean } {
   const { fetchAccounts } = useOfficerApi();
-  return useCodeSuggestions(query.trim(), enabled, fetchAccounts);
+  const can = useCan();
+  const fetchActive = useCallback(
+    async (...args: Parameters<typeof fetchAccounts>) =>
+      (await fetchAccounts(...args)).filter((row) => row.status === "active"),
+    [fetchAccounts],
+  );
+  return useCodeSuggestions(
+    query,
+    enabled && can("accounts.list.get"),
+    activeOnly ? fetchActive : fetchAccounts,
+  );
 }

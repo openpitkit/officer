@@ -17,11 +17,21 @@
     "openOrder": "Open order",
     "invalid": "The order review alert has an invalid payload."
   },
+  "accountBlocked": {
+    "title": "Account blocked: {{account}}",
+    "detail": "Account {{account}} is blocked: Officer refuses its new orders. The alert closes when the account is unblocked.",
+    "openAccount": "Go to account",
+    "invalid": "The blocked account alert has an invalid payload."
+  },
   "mixedTradingAccess": {
     "title": "Paper and live access: {{account}}",
     "detail": "Account {{account}} now has access to both paper and live venue accounts. Group access and disabled connections are included. Acknowledgement records awareness and leaves access unchanged.",
-    "acknowledge": "Acknowledge",
     "invalid": "The mixed-access alert has an invalid account payload."
+  },
+  "multipleLiveConnections": {
+    "title": "Several live connections: {{account}}",
+    "detail": "Account {{account}} now has access to more than one live connection. They all share this account's balance and limits in Officer. Group access and disabled connections are included. Acknowledgement records awareness and leaves access unchanged.",
+    "invalid": "The live-connections alert has an invalid account payload."
   },
   "title": "Alerts",
   "description": "Open events remain here until a decision succeeds. Read state is personal and shared across your sessions.",
@@ -35,5 +45,11 @@
   "unsupportedAction": "This action is not registered for the alert.",
   "deliveryFailed": "Delivery failed: {{channel}}. The alert remains available here.",
   "markRead": "Mark read",
-  "markUnread": "Mark unread"
+  "markUnread": "Mark unread",
+  "agentMessage": {
+    "summary": "AI agent: {{title}}",
+    "badge": "AI agent",
+    "detail": "Written by an AI agent through MCP. Officer has not verified this message.",
+    "invalid": "AI agent: invalid message"
+  }
 }

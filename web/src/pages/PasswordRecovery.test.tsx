@@ -28,7 +28,7 @@ import { ThemeProvider } from "@/theme/ThemeProvider";
 // Letters, digits and hyphens only: a URL never percent-encodes them, so a
 // secret that reached the URL would show there as written.
 const CODE = "7KQ4-MZ2P-X9RD";
-const PASSWORD = "a-new-panel-password";
+const PASSWORD = "a-new-panel-password-8";
 
 function renderRecovery(answer: () => Response | Promise<Response>) {
   const fetchMock = vi.fn<
@@ -206,9 +206,12 @@ describe("PasswordRecovery", () => {
     });
 
     it.each([
-      ["8 characters", "x".repeat(8)],
-      ["256 characters", "x".repeat(256)],
-      ["8 characters outside the basic plane", "\u{1F511}".repeat(8)],
+      ["12 characters", "x".repeat(11) + "1"],
+      ["256 characters", "x".repeat(255) + "1"],
+      [
+        "12 characters including symbols outside the basic plane",
+        "\u{1F511}".repeat(10) + "a1",
+      ],
     ])("sends a password of %s", async (_case, password) => {
       const user = userEvent.setup();
       const { fetchMock, onPasswordReset } = renderRecovery(
@@ -242,7 +245,9 @@ describe("PasswordRecovery", () => {
         await fillReset(user, password);
 
         expect(passwordField()).toHaveAccessibleDescription(
-          "The password needs 8 to 256 characters.",
+          password.length === 257
+            ? "At most 256 characters."
+            : "At least 12 characters.",
         );
         expect(passwordField()).toHaveAttribute("aria-invalid", "true");
         expect(passwordField()).toHaveFocus();
@@ -250,6 +255,40 @@ describe("PasswordRecovery", () => {
         expect(fetchMock).not.toHaveBeenCalled();
       },
     );
+
+    it("blocks only pending refusals, including edits to both fields", async () => {
+      const user = userEvent.setup();
+      const { fetchMock } = renderRecovery(
+        () => new Response(null, { status: 204 }),
+      );
+      const submit = screen.getByRole("button", {
+        name: "Set the new password",
+      });
+      await user.type(codeField(), CODE);
+      await user.type(passwordField(), PASSWORD);
+      await user.type(repeatField(), PASSWORD);
+      for (const field of [passwordField(), repeatField()]) {
+        expect(submit).toBeEnabled();
+        await user.click(field);
+        await user.paste(" bad");
+        expect(submit).toBeDisabled();
+        await user.click(submit);
+        expect(fetchMock).not.toHaveBeenCalled();
+        await user.click(field);
+        await user.paste(PASSWORD);
+        expect(submit).toBeEnabled();
+      }
+      for (const field of [passwordField(), repeatField()]) {
+        await user.click(field);
+        await user.paste(" bad");
+      }
+      await user.paste(PASSWORD);
+      expect(submit).toBeDisabled();
+      await user.click(passwordField());
+      await user.paste(PASSWORD);
+      await user.click(submit);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
 
     it("refuses passwords that differ until the repeat matches", async () => {
       const user = userEvent.setup();
@@ -319,7 +358,7 @@ describe("PasswordRecovery", () => {
               type: "about:blank",
               title: "Unprocessable Entity",
               status: 422,
-              detail: "password must have 8 to 256 characters",
+              detail: "password must have 12 to 256 characters",
               errors: [{ pointer: "/password", detail: "too short" }],
             }),
             {
@@ -332,10 +371,10 @@ describe("PasswordRecovery", () => {
       await fillReset(user, PASSWORD);
 
       expect(
-        await screen.findByText("password must have 8 to 256 characters"),
+        await screen.findByText("password must have 12 to 256 characters"),
       ).toBeInTheDocument();
       expect(passwordField()).toHaveAccessibleDescription(
-        "password must have 8 to 256 characters",
+        "password must have 12 to 256 characters",
       );
       expect(passwordField()).toHaveFocus();
       expect(passwordField()).toHaveValue("");

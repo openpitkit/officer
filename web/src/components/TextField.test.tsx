@@ -17,7 +17,7 @@
 
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createRef } from "react";
+import { createRef, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { TextField } from "@/components/TextField";
@@ -26,6 +26,7 @@ function renderTextField(props: Partial<Parameters<typeof TextField>[0]> = {}) {
   const onChange = vi.fn();
   render(
     <TextField
+      trim={false}
       id="recovery-code"
       label="Recovery code"
       type="text"
@@ -43,6 +44,46 @@ function field() {
 }
 
 describe("TextField", () => {
+  it.each([true, false])(
+    "keeps spaces between words when trim is %s",
+    async (trim) => {
+      const user = userEvent.setup();
+      const changed = vi.fn();
+      function Form() {
+        const [value, setValue] = useState("");
+        return (
+          <TextField
+            trim={trim}
+            id="name"
+            label="Name"
+            type="text"
+            disabled={false}
+            value={value}
+            onChange={(next) => {
+              setValue(next);
+              changed(next);
+            }}
+          />
+        );
+      }
+      render(<Form />);
+      const input = screen.getByLabelText("Name");
+      await user.type(input, "  Two words  ");
+      expect(input).toHaveValue("  Two words  ");
+      const sent = trim ? "Two words" : "  Two words  ";
+      expect(changed).toHaveBeenLastCalledWith(sent);
+      await user.tab();
+      expect(input).toHaveValue(sent);
+    },
+  );
+
+  it("requires a trim decision", () => {
+    type Props = Parameters<typeof TextField>[0];
+    const required: Record<never, never> extends Pick<Props, "trim">
+      ? false
+      : true = true;
+    expect(required).toBe(true);
+  });
   it("labels the input by its id", () => {
     renderTextField();
     expect(field().tagName).toBe("INPUT");

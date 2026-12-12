@@ -18,10 +18,25 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "@/i18n";
-import { codeLabel } from "@/i18n/codeLabel";
+import { codeLabel, currentPnlHaltText } from "@/i18n/codeLabel";
 import { LOCALE_CODES } from "@/i18n/locales";
 import { ALL_ORDER_STATUSES } from "@/lib/orderStatus";
 import { auditActionMeta } from "@/pages/dashboardActivity";
+
+describe("currentPnlHaltText", () => {
+  it("advises a reset only where one is possible", () => {
+    const text = (status: "active" | "archived") =>
+      currentPnlHaltText(i18n.t, { status, pnlHaltReason: "missing_fx" });
+
+    expect(text("active")).toContain(
+      "Then reset the realized P&L of the account.",
+    );
+    expect(text("archived")).toBe(
+      "P&L calculation stopped: a trade or a commission needed a quote to " +
+        "the account currency that was missing.",
+    );
+  });
+});
 
 describe("codeLabel", () => {
   afterEach(async () => {
@@ -83,6 +98,7 @@ const REJECT_CODES = [
   "unsupported_time_in_force",
   "unsupported_order_attribute",
   "duplicate_client_order_id",
+  "duplicate_order",
   "too_late_to_enter",
   "exchange_closed",
   "unknown_instrument",
@@ -176,6 +192,10 @@ const AUDIT_ACTIONS = [
   "set_panel_password",
   "issue_recovery_code",
   "use_recovery_code",
+  "save_role",
+  "set_principal_access",
+  "set_principal_state",
+  "remove_principal",
 ];
 // framework/backend/approval.go: the approval verdict, order type, recorded
 // outcome and amount kind.

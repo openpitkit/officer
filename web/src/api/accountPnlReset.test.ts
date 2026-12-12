@@ -24,6 +24,7 @@ import {
   recoverResetSchedule,
   resetRealizedAccountPnl,
 } from "@/api/accountPnlReset";
+import releasedResult from "@/test/releasedAccountPnlReset.json";
 import { jsonResponse } from "@/test/apiClient";
 describe("local P&L reset API", () => {
   it("keeps absent state explicit and refuses malformed progress", () => {
@@ -72,4 +73,46 @@ describe("local P&L reset API", () => {
     );
     expect(fetchMock.mock.calls[3][1].method).toBe("POST");
   });
+});
+
+it("decodes the released account results without inventing success counts", () => {
+  const value = {
+    runtimeError: "",
+    job: {
+      id: "daily",
+      state: "ready",
+      revision: 1,
+      completedRuns: 0,
+      spec: {
+        schedule: { time: "09:00", timezone: "UTC" },
+        termination: { mode: "forever" },
+      },
+      next: { at: "2030-01-01T09:00:00Z" },
+      last: {
+        finishedAt: "2029-12-31T09:00:00Z",
+        outcome: "failed",
+        result: releasedResult,
+      },
+    },
+  };
+  const result = decodeResetSchedule(value).job?.last?.result;
+  expect(result).toEqual({
+    skippedReason: "",
+    accounts: releasedResult.accounts,
+    selected: 2,
+    failed: 1,
+  });
+  for (const bad of [
+    { skippedReason: "", accounts: [{ account: "desk" }] },
+    { ...releasedResult, applied: 0 },
+    { skippedReason: "" },
+    { skippedReason: "", accounts: null },
+  ]) {
+    expect(() =>
+      decodeResetSchedule({
+        ...value,
+        job: { ...value.job, last: { ...value.job.last, result: bad } },
+      }),
+    ).toThrow();
+  }
 });

@@ -25,12 +25,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"go.openpit.dev/officer/framework/secret"
 	"go.openpit.dev/officer/internal/apikey"
 	"go.openpit.dev/officer/internal/vendorhttp"
 )
@@ -81,12 +81,12 @@ type Client struct {
 	baseURL     string
 	credentials Credentials
 	httpClient  *http.Client
-	redactor    *strings.Replacer
+	redactor    *secret.Redactor
 }
 
 // NewClient binds REST requests to one host. Redirects are refused so auth
 // headers cannot be forwarded to a host chosen by a response.
-func NewClient(baseURL string, credentials Credentials, httpClient *http.Client, redactor *strings.Replacer) *Client {
+func NewClient(baseURL string, credentials Credentials, httpClient *http.Client, redactor *secret.Redactor) *Client {
 	httpClient = vendorhttp.CopyClient(httpClient)
 	return &Client{strings.TrimRight(baseURL, "/"), credentials, httpClient, redactor}
 }
@@ -132,7 +132,10 @@ func (c *Client) Request(ctx context.Context, method, path string, body, result 
 		}
 	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		payload, err := io.ReadAll(resp.Body)
+		payload, err := vendorhttp.ReadResponse(resp.StatusCode, resp.Body)
+		if errors.Is(err, vendorhttp.ErrTruncated) {
+			return resp.StatusCode, &APIError{Status: resp.StatusCode, Message: vendorhttp.ErrTruncated.Error()}
+		}
 		if err != nil {
 			return resp.StatusCode, c.wrap("read error response", err)
 		}

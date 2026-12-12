@@ -40,6 +40,7 @@ import (
 	"go.openpit.dev/openpit/pretrade"
 
 	"go.openpit.dev/officer/engine"
+	"go.openpit.dev/officer/framework/alerts"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/businesscsv"
 	"go.openpit.dev/officer/framework/domain"
@@ -377,6 +378,13 @@ var clientDataAllowlist = []clientDataAllow{
 	{
 		Surface: driftBackup,
 		Entity:  "accounts",
+		Field:   "accounts.Archived",
+		Kind:    "optional-sentinel",
+		Why:     "accounts with open reservations stay active, acc-archived covers the archived state",
+	},
+	{
+		Surface: driftBackup,
+		Entity:  "accounts",
 		Field:   "accounts.Pnl",
 		Kind:    "optional-sentinel",
 		Why:     "a halted account carries no P&L number; the pair is covered by separate sentinel accounts",
@@ -388,6 +396,14 @@ var clientDataAllowlist = []clientDataAllow{
 		Kind:    "optional-sentinel",
 		Why:     "an account with a P&L number is not halted; the pair is covered by separate sentinel accounts",
 	},
+	{
+		Surface: driftBackup,
+		Entity:  "positions",
+		Field:   "positions.ShortProceeds",
+		Kind:    "optional-sentinel",
+		Why:     "a non-negative position holds no proceeds; the negative sentinel covers the field",
+	},
+
 	{
 		Surface: driftBackup,
 		Entity:  "positions",
@@ -822,10 +838,13 @@ var businessCSVEntityContracts = []businessCSVEntityContract{
 		keyValues:  []string{"acc-1"},
 		// A halted account carries no P&L number and an account with a number
 		// is not halted, so the two columns are covered by one row each.
-		omitColumns: []string{"pnl_halt_reason"},
+		omitColumns: []string{"pnl_halt_reason", "archived"},
 		extraRows: []csvSentinelRow{{
+			keyValues:   []string{"acc-archived"},
+			omitColumns: []string{"pnl_halt_reason"},
+		}, {
 			keyValues:   []string{"acc-halted"},
-			omitColumns: []string{"pnl"},
+			omitColumns: []string{"pnl", "archived"},
 		}},
 	},
 	{
@@ -833,13 +852,13 @@ var businessCSVEntityContracts = []businessCSVEntityContract{
 		table:      "balance",
 		source:     reflect.TypeOf(domain.Balance{}),
 		keyColumns: []string{"account_code", "asset"},
-		keyValues:  []string{"acc-1", "USD"},
+		keyValues:  []string{"acc-1", "AAPL"},
 		// Realized P&L and its halt reason are mutually exclusive, like the
 		// account-level accumulator above.
 		omitColumns: []string{"realized_pnl_halt_reason"},
 		extraRows: []csvSentinelRow{{
 			keyValues:   []string{"acc-halted", "AAPL"},
-			omitColumns: []string{"realized_pnl"},
+			omitColumns: []string{"realized_pnl", "short_proceeds"},
 		}},
 	},
 	{
@@ -876,6 +895,7 @@ var expectedSchemaTableNames = []string{
 	"audit",
 	"audit_action",
 	"balance",
+	"balance_short_proceeds",
 	"event_attestation",
 	"execution_report",
 	"execution_report_event",
@@ -1004,6 +1024,7 @@ var schemaClientTables = map[string]schemaSurfaceSpec{
 			"block_policy":      "BlockPolicy",
 			"block_code":        "BlockCode",
 			"block_details":     "BlockDetails",
+			"archived":          "Archived",
 		},
 		businessCSV: map[string]string{
 			"code":              "code",
@@ -1018,6 +1039,13 @@ var schemaClientTables = map[string]schemaSurfaceSpec{
 			"block_policy":      "",
 			"block_code":        "",
 			"block_details":     "",
+			"archived":          "archived",
+		},
+	},
+	"balance_short_proceeds": {
+		backup: map[string]string{
+			"account_id": "Account", "asset_id": "Asset",
+			"currency_asset_id": "ShortProceeds[].Currency", "amount": "ShortProceeds[].Amount", "cost_basis": "ShortProceeds[].CostBasis",
 		},
 	},
 	"balance": {
@@ -1070,6 +1098,7 @@ var schemaClientTables = map[string]schemaSurfaceSpec{
 			"account_id":   "Account",
 			"asset_id":     "Asset",
 			"max_position": "MaxPosition",
+			"max_short":    "MaxShort",
 		},
 	},
 	"limit_spot_funds_pnl_bound": {
@@ -1350,8 +1379,9 @@ func TestClientDataBackupRoundTripDrift(t *testing.T) {
 
 	_, target := newClientDataDriftRealm(t, ctx)
 	_, err = target.RestoreBackup(ctx, sourceArchive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true},
-		Mode:  backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true},
+		Mode:             backup.RestoreModeReplaceAll,
 	})
 	if err != nil {
 		t.Fatalf("RestoreBackup target: %v", err)
@@ -1691,6 +1721,20 @@ func newClientDataDriftRealm(
 	if err != nil {
 		t.Fatalf("ForRealm: %v", err)
 	}
+	validator, ok := realm.(interface {
+		BindAlertValidator(func(alerts.Event) error) error
+	})
+	if !ok {
+		t.Fatal("SQLite realm must accept the host alert validator")
+	}
+	if err := validator.BindAlertValidator(func(event alerts.Event) error {
+		if event.Type != "archive-sentinel" || string(event.Payload) != `{"reference":"sentinel"}` {
+			return fmt.Errorf("unrecognized archive sentinel: %w", domain.ErrInvalid)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	return st, realm
 }
 
@@ -1735,12 +1779,12 @@ func seedClientDataDriftRealm(
 	}); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
-	must(t, "SetGroupCurrency default", rs.SetGroupCurrency(ctx, "", "USD"))
+	must(t, "SetGroupCurrency default", rs.SetGroupCurrency(ctx, "", store.CurrencyChange{Currency: "USD"}))
 	// Pnl and PnlHaltReason are mutually exclusive by design: a halted
 	// accumulator has no numeric value, so the store writes pnl = NULL whenever
 	// a halt reason is set. One account cannot carry both sentinels, so the
 	// pair is split across two accounts and each surface covers the union.
-	if _, err := rs.CreateAccount(ctx, domain.Account{
+	sentinelAccount := domain.Account{
 		Code:         "acc-1",
 		Title:        "Account Sentinel",
 		Currency:     "USD",
@@ -1752,9 +1796,15 @@ func seedClientDataDriftRealm(
 		BlockCode:    domain.RejectCodePnlKillSwitchTriggered,
 		BlockDetails: "account block details sentinel",
 		Blocked:      true,
-	}); err != nil {
+	}
+	if _, err := rs.CreateAccount(ctx, sentinelAccount); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
+	sentinelAccount.Code = "acc-archived"
+	if _, err := rs.CreateAccount(ctx, sentinelAccount); err != nil {
+		t.Fatalf("CreateAccount archived: %v", err)
+	}
+	must(t, "archive sentinel", rs.SetAccountArchived(ctx, sentinelAccount.Code, true, nil))
 	if _, err := rs.CreateAccount(ctx, domain.Account{
 		Code:          "acc-halted",
 		Title:         "Halted Account Sentinel",
@@ -1779,6 +1829,14 @@ func seedClientDataDriftRealm(
 		RealizedPnl:       "2.34",
 		AverageEntryPrice: "101.23",
 		UpdatedAt:         time.Date(2026, 7, 8, 10, 11, 12, 0, time.UTC),
+	}))
+	if _, err := rs.CreateAsset(ctx, domain.Asset{Code: "EUR", Title: "Euro Sentinel", AssetClass: "equity"}); err != nil {
+		t.Fatal(err)
+	}
+	must(t, "UpsertBalance short", rs.UpsertBalance(ctx, domain.Balance{
+		Account: "acc-1", Asset: "AAPL", Available: "-9", Held: "1", Incoming: "2",
+		RealizedPnl: "3", AverageEntryPrice: "107", UpdatedAt: time.Date(2026, 7, 8, 10, 12, 10, 0, time.UTC),
+		ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "200", CostBasis: "-17.00"}, {Currency: "USD", Amount: "656", CostBasis: "0"}},
 	}))
 	must(t, "UpsertBalance halted", rs.UpsertBalance(ctx, domain.Balance{
 		Account:               "acc-halted",
@@ -1812,7 +1870,7 @@ func seedClientDataDriftRealm(
 		MaxNotional: "2500.75",
 	}))
 	must(t, "PutPositionLimit", rs.PutPositionLimit(ctx, domain.LimitPosition{Mode: domain.RuleModeReject,
-		Scope: domain.ScopeAccountAsset, Account: "acc-1", Asset: "AAPL", MaxPosition: "10.00000001",
+		Scope: domain.ScopeAccountAsset, Account: "acc-1", Asset: "AAPL", MaxPosition: "10.00000001", MaxShort: "4.5",
 	}))
 	must(t, "PutSpotFundsPnlBoundsLimit", rs.PutSpotFundsPnlBoundsLimit(
 		ctx,
@@ -1936,13 +1994,14 @@ func seedClientDataDriftRealm(
 	ed25519Key := ed25519.NewKeyFromSeed(signingKeySeed)
 	signingKeyPublic := ed25519Key.Public().(ed25519.PublicKey)
 	// The realm stays unsealed so archived credentials compare byte-exact.
-	// Archives never carry private signing material, so the key is verify-only.
-	must(t, "UpsertSigningKey", rs.UpsertSigningKey(ctx, domain.SigningKey{
-		CreatedAt: time.Date(2026, 7, 8, 10, 0, 0, 0, time.UTC),
-		KeyID:     "key-sentinel-1",
-		Alg:       "ed25519",
-		PublicKey: signingKeyPublic,
-		Active:    true,
+	// Export must strip the active seed from the archive.
+	must(t, "RotateSigningKey", rs.RotateSigningKey(ctx, domain.SigningKey{
+		PrivateKey: signingKeySeed,
+		CreatedAt:  time.Date(2026, 7, 8, 10, 0, 0, 0, time.UTC),
+		KeyID:      "key-sentinel-1",
+		Alg:        "ed25519",
+		PublicKey:  signingKeyPublic,
+		Active:     true,
 	}))
 	must(t, "PutEventAttestation", rs.PutEventAttestation(
 		ctx, event.ExternalID, domain.EventAttestation{
@@ -1990,6 +2049,7 @@ func seedClientDataDriftRealm(
 			Type:                  domain.AdjustmentTypeDeposit,
 			Asset:                 "USD",
 			AverageEntryPrice:     "101.23",
+			ShortProceeds:         &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: *adjustmentAmount(domain.AdjustmentModeDelta, "-3.00"), CostBasis: "-23.50"},
 			Balance:               adjustmentAmount(domain.AdjustmentModeDelta, "5.50"),
 			BalanceBounds:         adjustmentBounds("1", "200"),
 			Held:                  adjustmentAmount(domain.AdjustmentModeDelta, "1.25"),
@@ -2001,6 +2061,7 @@ func seedClientDataDriftRealm(
 		},
 		Accepted: &domain.AdjustmentOutcomeAccepted{
 			BalanceDelta:          "5.50",
+			ShortProceeds:         []domain.ShortProceedsOutcome{{Currency: "EUR", Delta: "-3", Absolute: "8", CostBasis: "-23.50"}},
 			BalanceResult:         "128.95",
 			HeldDelta:             "1.25",
 			HeldResult:            "8.03",
@@ -2024,6 +2085,7 @@ func seedClientDataDriftRealm(
 			Type:                  domain.AdjustmentTypeWithdrawal,
 			Asset:                 "USD",
 			AverageEntryPrice:     "102.34",
+			ShortProceeds:         &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: *adjustmentAmount(domain.AdjustmentModeAbsolute, "-5"), CostBasis: "-31.00"},
 			Balance:               adjustmentAmount(domain.AdjustmentModeDelta, "6.50"),
 			BalanceBounds:         adjustmentBounds("1", "200"),
 			Held:                  adjustmentAmount(domain.AdjustmentModeDelta, "2.25"),
@@ -2123,7 +2185,7 @@ func seedClientDataDriftRealm(
 		VenueAccount:  "venue-account-sentinel",
 		Route:         `{"strategy":"sentinel"}`,
 		ClientOrderID: "client-order-sentinel",
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("CreateVenueOrder: %v", err)
 	}
 	must(t, "MarkVenueOrderSendAttempted", rs.MarkVenueOrderSendAttempted(
@@ -2209,6 +2271,9 @@ func buildBusinessCSVColumnSpecs() []csvColumnSpec {
 			}
 			spec.omitted[field] = "not carried by the business CSV contract"
 		}
+		if contract.entity == string(businesscsv.EntityPositions) {
+			spec.fields["ShortProceeds"] = "short_proceeds"
+		}
 		out = append(out, spec)
 	}
 	return out
@@ -2226,6 +2291,9 @@ func buildBusinessCSVSentinelSpecs() map[string][]csvSentinelSpec {
 			if column != "" {
 				columns = append(columns, column)
 			}
+		}
+		if contract.entity == string(businesscsv.EntityPositions) {
+			columns = append(columns, "short_proceeds")
 		}
 		sort.Strings(columns)
 		rows := append(
@@ -3127,4 +3195,30 @@ func adjustmentAmount(mode domain.AdjustmentAmountMode, value string) *domain.Ad
 
 func adjustmentBounds(lower, upper string) *domain.AdjustmentBounds {
 	return &domain.AdjustmentBounds{Lower: lower, Upper: upper}
+}
+
+func TestShortProceedsHistoryJSON(t *testing.T) {
+	const request = `{"type":"correction","asset":"AAPL","balance":{"mode":"delta","value":"1"}}`
+	const accepted = `{"balance_delta":"1","balance_result":"2","held_delta":"","held_result":"","incoming_delta":"","incoming_result":"","realized_pnl_delta":"","realized_pnl_result":""}`
+	for _, with := range []bool{false, true} {
+		req, result := request, accepted
+		if with {
+			req = `{"short_proceeds":{"currency":"USD","amount":{"mode":"delta","value":"-3.00"},"cost_basis":"-7"},` + request[1:]
+			result = `{"short_proceeds":[{"currency":"USD","delta":"-3","result":"8","cost_basis":"-7"}],` + accepted[1:]
+		}
+		var r domain.AdjustmentRequest
+		var a domain.AdjustmentOutcomeAccepted
+		for want, value := range map[string]any{req: &r, result: &a} {
+			if err := json.Unmarshal([]byte(want), value); err != nil {
+				t.Fatal(err)
+			}
+			got, err := json.Marshal(value)
+			if err != nil || string(got) != want {
+				t.Fatalf("history JSON %s, %v, want %s", got, err, want)
+			}
+		}
+		if with && (r.ShortProceeds == nil || r.ShortProceeds.Amount.Value != "-3.00" || len(a.ShortProceeds) != 1 || a.ShortProceeds[0].Absolute != "8") {
+			t.Fatal("lost history fields")
+		}
+	}
 }

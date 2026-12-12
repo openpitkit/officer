@@ -32,7 +32,7 @@ func TestLocalNode_SetSettingStoresAndAudits(t *testing.T) {
 	ctx := context.Background()
 	before := auditRowCount(t, ctx, realm)
 
-	if err := n.SetSetting(ctx, "example_key", "example-value", testCaller); err != nil {
+	if err := n.SetSetting(ctx, NewMutationKey(), "example_key", "example-value", testCaller); err != nil {
 		t.Fatalf("SetSetting: %v", err)
 	}
 
@@ -61,7 +61,7 @@ func TestLocalNode_SettingRejectsEmptyKey(t *testing.T) {
 	ctx := context.Background()
 	before := auditRowCount(t, ctx, realm)
 
-	err := n.SetSetting(ctx, "", "value", testCaller)
+	err := n.SetSetting(ctx, NewMutationKey(), "", "value", testCaller)
 	if !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("SetSetting empty key error = %v, want ErrInvalid", err)
 	}
@@ -93,7 +93,7 @@ func TestLocalNode_SetSettingRefusesSigningOwnedKey(t *testing.T) {
 		refused = "1"
 	}
 
-	err = n.SetSetting(ctx, domain.SettingKeyNoESign, refused, testCaller)
+	err = n.SetSetting(ctx, NewMutationKey(), domain.SettingKeyNoESign, refused, testCaller)
 	if !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("SetSetting no_esign error = %v, want ErrInvalid", err)
 	}
@@ -114,6 +114,41 @@ func TestLocalNode_SetSettingRefusesSigningOwnedKey(t *testing.T) {
 	}
 }
 
+func TestDuplicateOrderSettingRefusals(t *testing.T) {
+	t.Parallel()
+	n, realm := newTestNode(t, newFakeEngine())
+	ctx := context.Background()
+	const key = domain.SettingKeyDuplicateOrders
+	const enabled = `{"enabled":true,"threshold":3,"windowMs":1000}`
+	const invalid = `{"enabled":true,"threshold":1,"windowMs":1000}`
+	for _, tc := range []struct {
+		name   string
+		caller domain.Caller
+		value  string
+		want   error
+	}{
+		{"MCP", agentCaller, `{"enabled":false}`, domain.ErrForbidden},
+		{"noncanonical", testCaller, `{"enabled":false,"threshold":0}`, domain.ErrInvalid},
+		{"threshold", testCaller, invalid, domain.ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := realm.SetSetting(ctx, key, enabled); err != nil {
+				t.Fatal(err)
+			}
+			err := n.SetSetting(ctx, NewMutationKey(), key, tc.value, tc.caller)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("SetSetting error = %v, want %v", err, tc.want)
+			}
+			if got, ok, err := realm.GetSetting(ctx, key); err != nil || !ok || got != enabled {
+				t.Errorf("setting changed after refusal: %q, %v, %v", got, ok, err)
+			}
+			if rows := setSettingAuditRows(t, ctx, realm); len(rows) != 0 {
+				t.Errorf("set_setting audit after refused write = %+v, want none", rows)
+			}
+		})
+	}
+}
+
 func TestLocalNode_SetSettingRefusesSpotFundsLimitModeKey(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
@@ -124,7 +159,7 @@ func TestLocalNode_SetSettingRefusesSpotFundsLimitModeKey(t *testing.T) {
 		t.Fatalf("%s before = ok %v, err %v; want absent", key, ok, err)
 	}
 
-	err := n.SetSetting(ctx, key, string(domain.SpotFundsLimitModeTrackOnly), testCaller)
+	err := n.SetSetting(ctx, NewMutationKey(), key, string(domain.SpotFundsLimitModeTrackOnly), testCaller)
 	if !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("SetSetting %s error = %v, want ErrInvalid", key, err)
 	}
@@ -149,7 +184,7 @@ func TestLocalNode_SetSettingRejectedWhileRestarting(t *testing.T) {
 	ctx := context.Background()
 
 	n.restarting.Store(true)
-	err := n.SetSetting(ctx, "example_key", "example-value", testCaller)
+	err := n.SetSetting(ctx, NewMutationKey(), "example_key", "example-value", testCaller)
 	n.restarting.Store(false)
 	if !errors.Is(err, domain.ErrEngineRestarting) {
 		t.Fatalf("SetSetting while restarting error = %v, want ErrEngineRestarting", err)
@@ -168,7 +203,7 @@ func TestLocalNode_SetSettingStoreFailureNotAudited(t *testing.T) {
 	ctx := context.Background()
 	n.realm = &failSetSettingRealm{RealmStore: realm}
 
-	err := n.SetSetting(ctx, "example_key", "example-value", testCaller)
+	err := n.SetSetting(ctx, NewMutationKey(), "example_key", "example-value", testCaller)
 	if !errors.Is(err, errSetSettingStore) {
 		t.Fatalf("SetSetting with failing store error = %v, want %v", err, errSetSettingStore)
 	}

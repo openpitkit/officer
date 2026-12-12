@@ -30,6 +30,7 @@ import (
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/alertdelivery"
 )
 
 // Event is immutable until a registered action resolves it. Producers assign
@@ -143,7 +144,7 @@ func New(st Store, types []Type, channels []Channel) (*Service, error) {
 		typ.Actions = actions
 		s.types[typ.Name] = typ
 	}
-	s.channels = []Channel{{Name: "panel", Deliver: func(ctx context.Context, e Event) error { return st.PublishAlert(ctx, e.ID) }}}
+	s.channels = []Channel{{Name: "panel", Deliver: func(ctx context.Context, e Event) error { return st.PublishAlert(context.WithoutCancel(ctx), e.ID) }}}
 	seen := map[string]bool{"panel": true}
 	for _, ch := range channels {
 		if !validName(ch.Name) || ch.Deliver == nil || seen[ch.Name] {
@@ -171,6 +172,16 @@ func personalCaller(ctx context.Context) (domain.Caller, error) {
 	}
 	return c, nil
 }
+
+// ValidateStored checks a persisted or archived event with the active type
+// registry, without publishing it, resolving it or calling a delivery channel.
+func (s *Service) ValidateStored(e Event) error {
+	if _, err := s.typ(e); err != nil {
+		return fmt.Errorf("alert %q: invalid payload: %w", e.ID, errors.Join(domain.ErrInvalid, err))
+	}
+	return nil
+}
+
 func (s *Service) typ(e Event) (Type, error) {
 	t, ok := s.types[e.Type]
 	if !ok {
@@ -247,14 +258,17 @@ func (s *Service) Publish(ctx context.Context, e Event) error {
 			code = domain.AuditDetailAlertDeliveryFailed
 		}
 		audit := store.AuditEntry{Actor: caller.Principal, Source: caller.Source, Action: domain.AuditActionAlertDelivery, Detail: domain.NewAuditDetail(code, domain.AuditDetailParams{"alert": e.ID, "channel": ch.Name})}
-		if err := s.store.RecordAlertDelivery(ctx, e.ID, d, audit); err != nil {
+		if err := s.store.RecordAlertDelivery(context.WithoutCancel(ctx), e.ID, d, audit); err != nil {
 			failures = append(failures, fmt.Errorf("alerts: recording delivery %s: %w", ch.Name, err))
 		}
 		if deliveryErr != nil {
 			failures = append(failures, fmt.Errorf("alerts: delivery failed for channel %s", ch.Name))
 		}
 	}
-	return errors.Join(failures...)
+	if err := errors.Join(failures...); err != nil {
+		return &alertdelivery.Error{ID: e.ID, Cause: err}
+	}
+	return nil
 }
 
 // List never changes read state.
@@ -340,6 +354,40 @@ func (s *Service) Resolve(ctx context.Context, id, name string, input json.RawMe
 	if _, err := s.Detail(ctx, id); err != nil {
 		return Resolution{}, err
 	}
+	return s.resolve(ctx, caller, id, name, input)
+}
+
+// Open returns the unresolved events of one type to their trusted producer,
+// whatever their reader visibility.
+func (s *Service) Open(ctx context.Context, name string) ([]Event, error) {
+	caller, err := auth.CallerFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.store.ListAlerts(ctx, caller.Principal)
+	if err != nil {
+		return nil, err
+	}
+	var events []Event
+	for _, row := range rows {
+		if row.Type == name {
+			events = append(events, row.Event)
+		}
+	}
+	return events, nil
+}
+
+// Complete is Resolve for the trusted producer of the event: its caller may be
+// the system, and reader visibility does not apply.
+func (s *Service) Complete(ctx context.Context, id, name string, input json.RawMessage) (Resolution, error) {
+	caller, err := auth.CallerFromContext(ctx)
+	if err != nil {
+		return Resolution{}, err
+	}
+	return s.resolve(ctx, caller, id, name, input)
+}
+
+func (s *Service) resolve(ctx context.Context, caller domain.Caller, id, name string, input json.RawMessage) (Resolution, error) {
 	if !json.Valid(input) {
 		return Resolution{}, fmt.Errorf("alerts: malformed action input: %w", domain.ErrInvalid)
 	}

@@ -30,7 +30,6 @@ export function buildMcpAgentPrompt(): string {
 compliance control plane for trading operations.
 
 Transport: streamable HTTP at the /mcp endpoint of this service.
-Alternatively available as \`pit-officer mcp\` over stdio.
 
 Principles:
 - Least-privilege surface. The server carries no secrets or credentials.

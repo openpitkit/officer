@@ -194,7 +194,7 @@ func (s *startupStore) EarliestVenueOrderTime(ctx context.Context, id domain.Ext
 func TestRuntimeRestartUsesBaseContext(t *testing.T) {
 	f := newFixture(t)
 	st := &startupStore{Store: f.st}
-	r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, slog.New(slog.NewJSONHandler(f.logs, nil)))
+	r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.New(slog.NewJSONHandler(f.logs, nil)))
 	must(t, err)
 	t.Cleanup(r.Stop)
 	type contextKey struct{}
@@ -223,7 +223,7 @@ func TestRuntimeStartReadFailures(t *testing.T) {
 			c := f.addConnection("fake", "disabled", false)
 			must(t, f.st.SetTradingConnectionEnabled(testCtx, c.ExternalID, false))
 			st := &startupStore{Store: f.st, fail: fail}
-			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, slog.New(slog.NewJSONHandler(f.logs, nil)))
+			r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.New(slog.NewJSONHandler(f.logs, nil)))
 			must(t, err)
 			t.Cleanup(r.Stop)
 			if err := r.Start(testCtx); !errors.Is(err, errStartupRead) {
@@ -246,7 +246,7 @@ func TestRuntimeRestartReadFailure(t *testing.T) {
 	f := newFixture(t)
 	f.addConnection("fake", "secondary", false)
 	st := &startupStore{Store: f.st}
-	r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+	r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 		slog.New(slog.NewJSONHandler(f.logs, nil)))
 	must(t, err)
 	t.Cleanup(r.Stop)
@@ -335,7 +335,7 @@ func TestRuntimeSendStoppedDuringDestinationRead(t *testing.T) {
 		defer releaseCaller()
 		caller := &stoppedSendContext{Context: testCtx, release: release}
 		st := &stoppedSendStore{Store: f.st, caller: caller, entered: make(chan struct{})}
-		r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+		r, err := trading.NewRuntime(f.registry, st, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 			slog.New(slog.NewJSONHandler(f.logs, nil)))
 		must(t, err)
 		t.Cleanup(r.Stop)
@@ -361,6 +361,55 @@ func TestRuntimeSendStoppedDuringDestinationRead(t *testing.T) {
 	}
 	if workerResults == 0 {
 		t.Fatal("no stopped worker result carried ErrNotSent")
+	}
+}
+
+func TestRuntimeRedactsProviderFailures(t *testing.T) {
+	const credentials = `{"key":"start-middle","secret":"middle-end","token":"marker/\"a"}`
+	const echo = `start-middle-end marker/"a marker/\"a marker%2f%22a marker%252F%2522a`
+	for _, stage := range []string{"build", "subscribe", "fee read", "fee detail"} {
+		t.Run(stage, func(t *testing.T) {
+			f, v := newFeeFixture(t)
+			connection := f.connection
+			switch stage {
+			case "build", "subscribe":
+				broken := newVenue()
+				build := broken.build
+				if stage == "build" {
+					build = func(trading.BuildContext) (trading.Connector, error) { return nil, errors.New(echo) }
+				} else {
+					broken.subscribeErr = errors.New(echo)
+				}
+				f.registry = trading.NewRegistry()
+				must(t, f.registry.Register(trading.Provider{Type: connection.Provider, Build: build}))
+			case "fee read":
+				v.err = errors.New(echo)
+			case "fee detail":
+				fee := postedFee("fee", "USD", "-1")
+				fee.Status, fee.Detail = trading.FeeNotApplicable, echo
+				v.fees = []trading.Fee{fee}
+			}
+			must(t, f.st.UpdateTradingConnectionSettings(testCtx, connection.ExternalID, connection.Label, credentials))
+			f.start()
+			if strings.HasPrefix(stage, "fee") {
+				f.send(f.submit("1"))
+				f.venue.push(trading.Event{Kind: trading.EventConnected})
+				f.flush()
+			}
+			logs := f.logs.text()
+			if !strings.Contains(logs, "[redacted]") {
+				t.Fatal("provider failure was not logged with a redaction")
+			}
+			observed := logs + fmt.Sprint(f.runtime.ConnectionStatuses())
+			if stage == "fee detail" {
+				observed += feeSkipRows(t, f, 1)[0].Detail.Text
+			}
+			for _, fragment := range []string{"marker/", "marker%", "start-middle", "middle-end", "-end"} {
+				if strings.Contains(observed, fragment) {
+					t.Fatal("credential fragment escaped into logs, audit or connection status")
+				}
+			}
+		})
 	}
 }
 

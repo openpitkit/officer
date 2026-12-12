@@ -48,7 +48,7 @@ func (n *localNode) GetMarketDataInstance(
 }
 
 func (n *localNode) CreateMarketDataInstance(
-	ctx context.Context, instance domain.MarketDataInstance, caller domain.Caller,
+	ctx context.Context, _ MutationKey, instance domain.MarketDataInstance, caller domain.Caller,
 ) (domain.MarketDataInstance, error) {
 	if err := n.beginMutation(); err != nil {
 		return domain.MarketDataInstance{}, err
@@ -72,7 +72,7 @@ func (n *localNode) CreateMarketDataInstance(
 }
 
 func (n *localNode) SetMarketDataInstanceEnabled(
-	ctx context.Context, id domain.ExternalID, enabled bool, caller domain.Caller,
+	ctx context.Context, _ MutationKey, id domain.ExternalID, enabled bool, caller domain.Caller,
 ) error {
 	if err := n.beginMutation(); err != nil {
 		return err
@@ -92,7 +92,8 @@ func (n *localNode) SetMarketDataInstanceEnabled(
 }
 
 func (n *localNode) UpdateMarketDataInstanceSettings(
-	ctx context.Context, id domain.ExternalID, label, credentials string, caller domain.Caller,
+	ctx context.Context, _ MutationKey,
+	id domain.ExternalID, label, credentials string, caller domain.Caller,
 ) error {
 	if err := n.beginMutation(); err != nil {
 		return err
@@ -115,7 +116,7 @@ func (n *localNode) UpdateMarketDataInstanceSettings(
 }
 
 func (n *localNode) DeleteMarketDataInstance(
-	ctx context.Context, id domain.ExternalID, caller domain.Caller,
+	ctx context.Context, _ MutationKey, id domain.ExternalID, caller domain.Caller,
 ) error {
 	if err := n.beginMutation(); err != nil {
 		return err
@@ -148,8 +149,12 @@ func (n *localNode) ListMarketDataInstruments(
 }
 
 func (n *localNode) UpsertMarketDataInstrument(
-	ctx context.Context, instrument domain.MarketDataInstrument, caller domain.Caller,
+	ctx context.Context, _ MutationKey, instrument domain.MarketDataInstrument, caller domain.Caller,
+	missingAsset domain.MissingAssetPolicy,
 ) error {
+	if err := domain.ValidateMarketDataInstrument(instrument); err != nil {
+		return err
+	}
 	// An unknown instance is refused before its assets are created, so a
 	// refused upsert leaves no asset behind.
 	if _, ok, err := n.realm.GetMarketDataInstance(ctx, instrument.Instance); err != nil {
@@ -157,9 +162,9 @@ func (n *localNode) UpsertMarketDataInstrument(
 	} else if !ok {
 		return fmt.Errorf("market data instance %s: %w", instrument.Instance, domain.ErrNotFound)
 	}
-	if err := n.ensureInstrumentAssetsRegisteredExclusive(
-		ctx, instrument.BaseAsset, instrument.QuoteAsset,
-		"market-data instrument upsert", caller,
+	if err := n.registerRequestedAssetsExclusive(
+		ctx, missingAsset, "market-data instrument upsert", caller,
+		instrument.BaseAsset, instrument.QuoteAsset,
 	); err != nil {
 		return err
 	}
@@ -186,7 +191,8 @@ func (n *localNode) UpsertMarketDataInstrument(
 // anything changes: an enable widens the quotes the engine prices orders with.
 // A disable passes.
 func (n *localNode) SetMarketDataInstrumentEnabled(
-	ctx context.Context, instance domain.ExternalID, externalSymbol string, enabled bool, caller domain.Caller,
+	ctx context.Context, _ MutationKey,
+	instance domain.ExternalID, externalSymbol string, enabled bool, caller domain.Caller,
 ) error {
 	if enabled && caller.TightenOnly() {
 		return fmt.Errorf(
@@ -215,7 +221,8 @@ func (n *localNode) SetMarketDataInstrumentEnabled(
 }
 
 func (n *localNode) DeleteMarketDataInstrument(
-	ctx context.Context, instance domain.ExternalID, externalSymbol string, caller domain.Caller,
+	ctx context.Context, _ MutationKey,
+	instance domain.ExternalID, externalSymbol string, caller domain.Caller,
 ) error {
 	if err := n.beginMutation(); err != nil {
 		return err

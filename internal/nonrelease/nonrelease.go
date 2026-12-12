@@ -59,9 +59,9 @@ func ReleaseDatabaseExists(releasePath string) (bool, error) {
 }
 
 // RemoveStale removes entries with the release database's non-release prefix,
-// preserving the own database, its sidecars and timestamped reset backups.
-// Removed paths are sorted.
-// It stops at the first removal error and names the failed path.
+// preserving the own database, a database another Officer instance uses, their
+// sidecars and timestamped reset backups. Removed paths are sorted.
+// It stops at the first error and names the failed path.
 func RemoveStale(releasePath, commit string) ([]string, error) {
 	own, err := DatabasePath(releasePath, commit)
 	if err != nil {
@@ -74,7 +74,8 @@ func RemoveStale(releasePath, commit string) ([]string, error) {
 	}
 	prefix := filepath.Base(releasePath) + ".non-release-"
 	preserved := sqlite.DatabaseFiles(filepath.Clean(own))
-	var removed []string
+	var removed, sidecars []string
+	// Entries are sorted by name, so a database precedes its sidecars.
 	for _, entry := range entries {
 		if !strings.HasPrefix(entry.Name(), prefix) {
 			continue
@@ -85,6 +86,18 @@ func RemoveStale(releasePath, commit string) ([]string, error) {
 		path := filepath.Join(dir, entry.Name())
 		if slices.Contains(preserved, path) {
 			continue
+		}
+		if entry.Type().IsRegular() && !slices.Contains(sidecars, path) {
+			inUse, err := sqlite.DatabaseInUse(path)
+			if err != nil {
+				return removed, fmt.Errorf("nonrelease: check stale database %q: %w", path, err)
+			}
+			files := sqlite.DatabaseFiles(path)
+			if inUse {
+				preserved = append(preserved, files...)
+				continue
+			}
+			sidecars = append(sidecars, files[1:]...)
 		}
 		if err := os.Remove(path); err != nil {
 			return removed, fmt.Errorf("nonrelease: remove stale database entry %q: %w", path, err)

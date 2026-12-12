@@ -46,7 +46,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "get_account_state",
 			Title:            "Get account state",
-			AgentDescription: "Read an account row and its account-scoped risk barriers.",
+			AgentDescription: "Read an account, its risk barriers and the realm-wide duplicate order limit.",
 			Mutating:         false,
 			Protective:       false,
 			Implemented:      true,
@@ -55,7 +55,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "get_limits",
 			Title:            "Get limits",
-			AgentDescription: "List configured risk barriers, optionally filtered by account.",
+			AgentDescription: "List risk barriers by account or for all accounts. Always include the realm-wide duplicate order limit.",
 			Mutating:         false,
 			Protective:       false,
 			Implemented:      true,
@@ -107,6 +107,12 @@ func TestCatalogParity(t *testing.T) {
 			DefaultEnabled:   true,
 		},
 		{
+			Name:             "list_balances",
+			Title:            "List balances",
+			AgentDescription: "Filter Positions by account, group, asset, amounts or update time. Sort and page through matching rows, including those with only held funds or only realized P&L. Positions show unrealized P&L when available.",
+			Mutating:         false, Protective: false, Implemented: true, DefaultEnabled: true,
+		},
+		{
 			Name:             "list_accounts",
 			Title:            "List accounts",
 			AgentDescription: "List accounts with filters, including the trading-connection filter, sorting and paging.",
@@ -127,7 +133,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "check_order",
 			Title:            "Check order",
-			AgentDescription: "Run a non-mutating pre-trade dry-run for an order (pass/reject + reasons; review marks mean do not send); changes no state.",
+			AgentDescription: "Preview the current pre-trade verdict (accept, review or reject) without creating an order or reserving funds.",
 			Mutating:         false,
 			Protective:       false,
 			Implemented:      true,
@@ -136,7 +142,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "add_limit",
 			Title:            "Add limit",
-			AgentDescription: "Add a risk barrier at a new address. A duplicate returns limit_exists. Use update_limit to change it.",
+			AgentDescription: "Add a risk barrier at a new address. A duplicate returns limit_exists. update_limit changes an existing barrier.",
 			Mutating:         true,
 			Protective:       true,
 			Implemented:      true,
@@ -145,7 +151,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "update_limit",
 			Title:            "Update limit",
-			AgentDescription: "Tighten an existing risk barrier or switch Spot Funds back to Check funds. For keyed policies, a missing barrier returns not_found. Use add_limit to create it.",
+			AgentDescription: "Tighten an existing risk barrier or switch Spot Funds back to Check funds. For keyed policies, a missing barrier returns not_found. add_limit creates a new barrier.",
 			Mutating:         true,
 			Protective:       true,
 			Implemented:      true,
@@ -163,16 +169,31 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "update_account",
 			Title:            "Update account",
-			AgentDescription: "Change an account's code and title; a code change is refused while it or its group is blocked, its group carries a group-scoped P&L bound, or it carries its own barrier.",
+			AgentDescription: "Archived accounts refuse edits. Change an account's code and title; a code change is refused while it or its group is blocked, its group carries a group-scoped P&L bound, or it carries its own barrier.",
 			Mutating:         true,
 			Protective:       true,
 			Implemented:      true,
 			DefaultEnabled:   false,
 		},
 		{
+			Name:             "set_account_status",
+			Title:            "Set account status",
+			AgentDescription: "Archive without changing the block. Refused for unfinished orders, reservations, fee duties, single-account defaults or any rate limit. Agents cannot request active, even as a no-op.",
+			Mutating:         true, Protective: true, Implemented: true, DefaultEnabled: false,
+		},
+		{
 			Name:             "delete_account",
 			Title:            "Delete account",
-			AgentDescription: "Delete an account; refused while it or its group is blocked, its group carries a group-scoped P&L bound, it carries its own barrier, or a rate barrier is configured.",
+			AgentDescription: "Delete an account; refused if archived, while it or its group is blocked, its group carries a group-scoped P&L bound, it carries its own barrier, or a rate barrier is configured.",
+			Mutating:         true,
+			Protective:       true,
+			Implemented:      true,
+			DefaultEnabled:   false,
+		},
+		{
+			Name:             "arm_killswitch",
+			Title:            "Block an account",
+			AgentDescription: "Block an existing account immediately. MCP cannot unblock it.",
 			Mutating:         true,
 			Protective:       true,
 			Implemented:      true,
@@ -190,7 +211,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "apply_adjustment",
 			Title:            "Apply adjustment",
-			AgentDescription: "Apply a withdrawal, venue fee or correction that lowers the balances of an account's own currency; any other asset, a raise, or a change of the average entry price or realized P&L is refused for an agent.",
+			AgentDescription: "Apply a withdrawal, venue fee or correction that lowers the balances of an account's own currency; any other asset, a raise, any shortProceeds object, or a change of the average entry price or realized P&L is refused for an agent.",
 			Mutating:         true,
 			Protective:       true,
 			Implemented:      true,
@@ -262,7 +283,7 @@ func TestCatalogParity(t *testing.T) {
 		{
 			Name:             "submit_order",
 			Title:            "Submit order",
-			AgentDescription: "Submit an order intent through pre-trade and obtain an approval envelope.",
+			AgentDescription: "Submit an order locally for a pre-trade decision without sending it to a venue.",
 			Mutating:         true,
 			Protective:       true,
 			Implemented:      true,
@@ -307,8 +328,8 @@ func TestCatalogParity(t *testing.T) {
 	}
 
 	want = append(want,
-		catalog.CatalogCommand{Name: "send_paper_order", Title: "Send paper order", AgentDescription: "Check, hold and send an order to a paper venue.", Mutating: true, Protective: true, Implemented: true, DefaultEnabled: false},
-		catalog.CatalogCommand{Name: "send_live_order", Title: "Send live order", AgentDescription: "Check, hold and send an order to a live venue, with real money.", Mutating: true, Protective: true, Implemented: true, DefaultEnabled: false},
+		catalog.CatalogCommand{Name: "send_paper_order", Title: "Send paper order", AgentDescription: "Run pre-trade risk checks and send an accepted order to a paper venue.", Mutating: true, Protective: false, Implemented: true, DefaultEnabled: true},
+		catalog.CatalogCommand{Name: "send_live_order", Title: "Send live order", AgentDescription: "Run pre-trade risk checks and send an accepted order to a live venue with real money. An Execution connection handles the order inside Officer and nothing reaches a venue.", Mutating: true, Protective: true, Implemented: true, DefaultEnabled: false},
 		catalog.CatalogCommand{Name: "get_trading", Title: "Get trading", AgentDescription: "Read trading providers and connections.", Mutating: false, Protective: false, Implemented: true, DefaultEnabled: true},
 		catalog.CatalogCommand{Name: "get_credential_storage", Title: "Get credential storage", AgentDescription: "Read whether stored credentials are sealed and which hold plaintext keys.", Mutating: false, Protective: false, Implemented: true, DefaultEnabled: true},
 		catalog.CatalogCommand{Name: "create_trading_connection", Title: "Create trading connection", AgentDescription: "Create a trading connection with write-only credentials; refused for an agent.", Mutating: true, Protective: true, Implemented: true, DefaultEnabled: false},
@@ -326,8 +347,8 @@ func TestCatalogParity(t *testing.T) {
 		catalog.CatalogCommand{Name: "list_trading_destinations", Title: "List trading destinations", AgentDescription: "List the trading destinations available to an Officer account.", Mutating: false, Protective: false, Implemented: true, DefaultEnabled: true},
 	)
 	want = append(want,
-		catalog.CatalogCommand{Name: "get_test_execution_policy", Title: "Get test execution policy", AgentDescription: "Read a test connection's execution policy.", Implemented: true, DefaultEnabled: true},
-		catalog.CatalogCommand{Name: "set_test_execution_policy", Title: "Set test execution policy", AgentDescription: "Replace only a test connection's execution policy.", Mutating: true, Protective: true, Implemented: true},
+		catalog.CatalogCommand{Name: "get_test_execution_policy", Title: "Get execution policy", AgentDescription: "Read an Execution connection's execution policy.", Implemented: true, DefaultEnabled: true},
+		catalog.CatalogCommand{Name: "set_test_execution_policy", Title: "Set execution policy", AgentDescription: "Replace only an Execution connection's execution policy.", Mutating: true, Protective: true, Implemented: true},
 	)
 
 	if got := openCatalog().All(); !reflect.DeepEqual(got, want) {
@@ -357,6 +378,7 @@ func TestImplementedDescriptorOrder(t *testing.T) {
 		"get_audit",
 		"list_orders",
 		"list_trades",
+		"list_balances",
 		"list_accounts",
 		"list_groups",
 		"check_order",
@@ -364,7 +386,9 @@ func TestImplementedDescriptorOrder(t *testing.T) {
 		"update_limit",
 		"create_account",
 		"update_account",
+		"set_account_status",
 		"delete_account",
+		"arm_killswitch",
 		"set_account_currency",
 		"apply_adjustment",
 		"create_asset",

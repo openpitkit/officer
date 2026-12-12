@@ -21,6 +21,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -30,17 +32,62 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
+	frameworkmcp "go.openpit.dev/officer/framework/mcp"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
 
-// listRowsSource serves one fixed page from each of the four list reads,
+func TestListBalancesAccountRestriction(t *testing.T) {
+	scope := &recordingScope{account: scopeResolvedAccount}
+	svc, fn, _ := newScopeTestService(t, scope)
+	fn.balanceRowsPage = listRowsFixture().balances
+	src := frameworkmcp.SourceFor(svc)
+	result := callTool[listBalancesWire](t, src, "list_balances", map[string]any{})
+	requireNotToolError(t, result.IsError)
+	if fn.lastBalanceFilter.Restriction.Account != scopeResolvedAccount || !fn.lastBalanceFilter.IncludeUnrealizedPnl {
+		t.Fatalf("MCP balance restriction/valuation = %+v", fn.lastBalanceFilter)
+	}
+	rec := httptest.NewRecorder()
+	restRouter(t, svc, nil).ServeHTTP(rec, httptest.NewRequestWithContext(systemCtx(), http.MethodGet, "/balances", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("REST balances = %d: %s", rec.Code, rec.Body)
+	}
+	if !reflect.DeepEqual(jsonValue(t, result.Wire), jsonValue(t, rec.Body.Bytes())) {
+		t.Fatalf("REST/MCP balance values differ: %s / %s", rec.Body, result.Wire)
+	}
+}
+
+type listBalancesWire struct {
+	Balances []httpx.BalanceDTO `json:"balances"`
+	Total    int                `json:"total"`
+}
+
+func TestListBalancesReportsScopeRefusal(t *testing.T) {
+	scope := &recordingScope{err: domain.ErrForbidden}
+	svc, fn, _ := newScopeTestService(t, scope)
+	result := callTool[listBalancesWire](t, frameworkmcp.SourceFor(svc), "list_balances", map[string]any{
+		"account": map[string]any{"fragments": []string{"", "desk-17", ""}, "anchorStart": true, "anchorEnd": true},
+	})
+	if !result.IsError || textContent(result.Content) != "forbidden: forbidden" {
+		t.Fatalf("scope refusal = %+v", result)
+	}
+	if len(scope.calls) != 1 || scope.calls[0].method != "List" || scope.calls[0].raw != "desk-17" {
+		t.Fatalf("scope calls = %+v", scope.calls)
+	}
+	if !reflect.DeepEqual(fn.lastBalanceFilter, store.BalanceListFilter{}) {
+		t.Fatalf("refused filter reached the node: %+v", fn.lastBalanceFilter)
+	}
+}
+
+// listRowsSource serves one fixed page from each of the list reads,
 // counting the reads, over fakeSource, whose list stubs return zero pages.
 type listRowsSource struct {
 	*fakeSource
 	reads    int
 	orders   backend.OrderListPage
 	trades   store.TradeListPage
+	balances store.BalanceListPage
 	accounts store.AccountListPage
 	groups   store.GroupListPage
 }
@@ -57,6 +104,11 @@ func (s *listRowsSource) ListTradeRows(
 ) (store.TradeListPage, error) {
 	s.reads++
 	return s.trades, nil
+}
+
+func (s *listRowsSource) ListBalanceRows(context.Context, store.BalanceListFilter) (store.BalanceListPage, error) {
+	s.reads++
+	return s.balances, nil
 }
 
 func (s *listRowsSource) ListAccountRows(
@@ -103,6 +155,13 @@ func listRowsFixture() *listRowsSource {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	return &listRowsSource{
 		fakeSource: &fakeSource{},
+		balances: store.BalanceListPage{Rows: []store.BalanceListRow{{
+			Balance:       domain.Balance{Account: "acc-1", Asset: "AAPL", AverageEntryPrice: "10", AccountCurrency: "USD"},
+			UnrealizedPnl: "6",
+		}, {
+			Balance:                 domain.Balance{Account: "acc-1", Asset: "MSFT", AverageEntryPrice: "10", AccountCurrency: "USD"},
+			UnrealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
+		}, {Balance: domain.Balance{Account: "acc-1", Asset: "USD"}}}, Total: 3},
 		orders: backend.OrderListPage{Rows: []backend.OrderListRow{{
 			Order: domain.Order{
 				At: at, ExternalID: "order-1", Account: "acc-1", BaseAsset: "BTC",
@@ -151,6 +210,9 @@ func TestListToolsOverMCP(t *testing.T) {
 		}},
 		{"list_trades", map[string]any{
 			"trades": []httpx.TradeDTO{httpx.ToTradeRowDTO(src.trades.Rows[0])}, "total": 2,
+		}},
+		{"list_balances", map[string]any{
+			"balances": []httpx.BalanceDTO{httpx.ToBalanceRowDTO(src.balances.Rows[0]), httpx.ToBalanceRowDTO(src.balances.Rows[1]), httpx.ToBalanceRowDTO(src.balances.Rows[2])}, "total": 3,
 		}},
 		{"list_accounts", map[string]any{
 			"accounts": []httpx.AccountDTO{httpx.ToAccountRowDTO(src.accounts.Rows[0], noBlock)}, "total": 3,
@@ -204,7 +266,7 @@ func TestListToolsSessionContract(t *testing.T) {
 		for _, tool := range list.Tools {
 			listed[tool.Name] = true
 		}
-		for _, name := range []string{"list_orders", "list_trades", "list_accounts", "list_groups"} {
+		for _, name := range []string{"list_orders", "list_trades", "list_balances", "list_accounts", "list_groups"} {
 			if !listed[name] {
 				t.Errorf("tools/list has no %s", name)
 			}
@@ -231,4 +293,116 @@ func TestListToolsSessionContract(t *testing.T) {
 			t.Fatalf("Source read %d time(s) for a string limit", src.reads)
 		}
 	})
+}
+
+func TestListBalancesIncludesClosedAndHeldOnlyRows(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"multi", "single"} {
+		t.Run(mode, func(t *testing.T) {
+			// Seed through the session's own store: a second one on the same
+			// database would compete with its writes for SQLite's file lock.
+			var st store.Store
+			_, session, _ := standaloneSession(t, mode, func(_ context.Context, own store.Store, _ node.Node) error {
+				st = own
+				return nil
+			})
+			ctx := testCtx(t)
+			realm, err := st.ForRealm(ctx, domain.DefaultRealm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const foreign = "foreign-account"
+			for _, account := range []domain.AccountID{"default", foreign} {
+				if mode == "single" && account == "default" {
+					continue
+				}
+				if _, err := realm.CreateAccount(ctx, domain.Account{Code: account}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, asset := range []string{"CASH", "CLOSED", "HELD", "SHORT"} {
+				if _, err := realm.CreateAsset(ctx, domain.Asset{Code: asset}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+			values := []domain.Balance{
+				{Account: "default", Asset: "CASH", Available: "17", Held: "0", Incoming: "0"},
+				{Account: "default", Asset: "CLOSED", Available: "0", Held: "0", Incoming: "0", RealizedPnl: "138.66"},
+				{Account: "default", Asset: "HELD", Available: "0", Held: "3", Incoming: "0"},
+				{Account: "default", Asset: "SHORT", Available: "0", Held: "0", Incoming: "0",
+					ShortProceeds: []domain.ShortProceeds{{Currency: "HELD", Amount: "5.00"}, {Currency: "CASH", Amount: "2"}}},
+				{Account: foreign, Asset: "CASH", Available: "1", Held: "0", Incoming: "0"},
+			}
+			for _, b := range values {
+				b.UpdatedAt = at
+				if err := realm.UpsertBalance(ctx, b); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result, wire := callSessionTool(t, session, "list_balances", map[string]any{})
+			requireNotToolError(t, result.IsError)
+			var page listBalancesWire
+			if err := json.Unmarshal(wire, &page); err != nil {
+				t.Fatal(err)
+			}
+			want := values
+			if mode == "single" {
+				want = values[:4]
+				denied, _ := callSessionTool(t, session, "list_balances", map[string]any{"account": map[string]any{"fragments": []string{"", foreign, ""}, "anchorStart": true, "anchorEnd": true}})
+				message := textContent(denied.Content)
+				if !denied.IsError || !strings.HasPrefix(message, "validation: single-account mode") || strings.Contains(message, foreign) {
+					t.Fatalf("foreign account refusal = %s", message)
+				}
+				unfiltered, rows := callSessionTool(t, session, "list_balances", map[string]any{"account": map[string]any{"fragments": []string{""}, "anchorStart": true, "anchorEnd": true}})
+				requireNotToolError(t, unfiltered.IsError)
+				var emptyMatch listBalancesWire
+				if err := json.Unmarshal(rows, &emptyMatch); err != nil || emptyMatch.Total != len(want) {
+					t.Fatalf("empty matcher = %s, error %v", rows, err)
+				}
+				for _, match := range []map[string]any{
+					{"fragments": []string{"a"}},
+					{"fragments": []string{"e", "a"}},
+					{"fragments": []string{"de", "lt"}, "anchorStart": true, "anchorEnd": true},
+					{"fragments": []string{"default"}, "anchorStart": true, "anchorEnd": true},
+				} {
+					res, wire := callSessionTool(t, session, "list_balances", map[string]any{
+						"account": match, "sort": map[string]any{"column": "asset"}, "page": 2, "limit": 1,
+					})
+					requireNotToolError(t, res.IsError)
+					var filtered listBalancesWire
+					if err := json.Unmarshal(wire, &filtered); err != nil || filtered.Total != 4 ||
+						len(filtered.Balances) != 1 || filtered.Balances[0].Account != "default" || filtered.Balances[0].Asset != "CLOSED" {
+						t.Fatalf("account filter %+v page 2 = %s, error %v", match, wire, err)
+					}
+				}
+			}
+
+			if page.Total != len(want) || len(page.Balances) != len(want) {
+				t.Fatalf("page = %s", wire)
+			}
+			var raw struct {
+				Balances []map[string]any `json:"balances"`
+			}
+			if err := json.Unmarshal(wire, &raw); err != nil {
+				t.Fatal(err)
+			}
+			for i, b := range want {
+				bucket := []any{}
+				if b.Asset == "SHORT" {
+					bucket = []any{map[string]any{"currency": "CASH", "amount": "2", "costBasis": ""}, map[string]any{"currency": "HELD", "amount": "5.00", "costBasis": ""}}
+				}
+				assertUnvaluedBalance(t, raw.Balances[i], map[string]any{
+					"accountArchived": false,
+					"account":         b.Account.String(), "asset": b.Asset, "available": b.Available, "held": b.Held, "incoming": b.Incoming,
+					"averageEntryPrice": "", "realizedPnl": b.RealizedPnl, "realizedPnlHaltReason": "",
+					"accountCurrency": "", "updatedAt": "2026-01-02T03:04:05Z", "shortProceeds": bucket,
+				})
+				r := page.Balances[i]
+				if r.Account != b.Account.String() || r.Asset != b.Asset || r.Available != b.Available || r.Held != b.Held || r.Incoming != b.Incoming || r.RealizedPnl != b.RealizedPnl {
+					t.Fatalf("row %d = %+v, want %+v", i, r, b)
+				}
+			}
+		})
+	}
 }

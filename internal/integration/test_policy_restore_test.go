@@ -34,34 +34,27 @@ import (
 	"go.openpit.dev/officer/internal/store/sqlite"
 )
 
-type policyRestoreAuditStore struct {
+type restoreAuditStore struct {
 	store.Store
-	cause      error
-	applied    *domain.TestExecutionPolicyState
-	connection domain.ExternalID
+	onRestore func(store.RealmStore) error
 }
 
-func (s *policyRestoreAuditStore) ForRealm(ctx context.Context, realm domain.RealmID) (store.RealmStore, error) {
+func (s restoreAuditStore) ForRealm(ctx context.Context, realm domain.RealmID) (store.RealmStore, error) {
 	r, err := s.Store.ForRealm(ctx, realm)
 	if err != nil {
 		return nil, err
 	}
-	return &policyRestoreAuditRealm{RealmStore: r, owner: s}, nil
+	return restoreAuditRealm{r, s.onRestore}, nil
 }
 
-type policyRestoreAuditRealm struct {
+type restoreAuditRealm struct {
 	store.RealmStore
-	owner *policyRestoreAuditStore
+	onRestore func(store.RealmStore) error
 }
 
-func (r *policyRestoreAuditRealm) AppendAudit(ctx context.Context, entry store.AuditEntry) error {
+func (r restoreAuditRealm) AppendAudit(ctx context.Context, entry store.AuditEntry) error {
 	if entry.Action == domain.AuditActionRestoreBackup {
-		state, err := r.GetTestExecutionPolicy(ctx, r.owner.connection)
-		if err != nil {
-			return err
-		}
-		r.owner.applied = &state
-		return r.owner.cause
+		return r.onRestore(r.RealmStore)
 	}
 	return r.RealmStore.AppendAudit(ctx, entry)
 }
@@ -99,9 +92,9 @@ func TestNodeFailedRestoreKeepsTestPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fills := 2
+	fills, percent := 2, "0.1"
 	_, want, err := realm.ReplaceTestExecutionPolicy(ctx, connection.ExternalID, domain.TestExecutionPolicy{
-		Rules: []domain.TestExecutionRule{{Mask: mask, Mode: "split", PriceVariant: "best", Fills: &fills}},
+		Rules: []domain.TestExecutionRule{{Mask: mask, Mode: "split", PriceVariant: "best", Fills: &fills, CommissionPercent: &percent}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -117,20 +110,28 @@ func TestNodeFailedRestoreKeepsTestPolicy(t *testing.T) {
 		Connection: connection.ExternalID, Revision: 73, Rules: json.RawMessage("[]"),
 	}}
 	cause := errors.New("restore audit refused")
-	wrapped := &policyRestoreAuditStore{Store: st, cause: cause, connection: connection.ExternalID}
+	var applied *domain.TestExecutionPolicyState
+	wrapped := restoreAuditStore{st, func(r store.RealmStore) error {
+		state, err := r.GetTestExecutionPolicy(ctx, connection.ExternalID)
+		if err != nil {
+			return err
+		}
+		applied = &state
+		return cause
+	}}
 	target, _, err := node.NewLocalNode(ctx, domain.DefaultRealm, wrapped,
 		engine.NewOpenPitEngineBuildFunc(), func(err error) { t.Errorf("unexpected fatal: %v", err) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = target.Close() })
-	if _, _, err := target.RestoreBackup(ctx, archive, backup.RestoreOptions{
+	if _, _, err := target.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{
 		Scope: scope, Mode: backup.RestoreModeOverwrite,
 	}, auth.SystemCaller()); !errors.Is(err, cause) {
 		t.Fatalf("restore error = %v, want audit failure", err)
 	}
-	if wrapped.applied == nil || wrapped.applied.Revision != 73 || len(wrapped.applied.Policy.Rules) != 0 {
-		t.Fatalf("forward restore was not applied before failure: %+v", wrapped.applied)
+	if applied == nil || applied.Revision != 73 || len(applied.Policy.Rules) != 0 {
+		t.Fatalf("forward restore was not applied before failure: %+v", applied)
 	}
 	got, err := realm.GetTestExecutionPolicy(ctx, connection.ExternalID)
 	if err != nil || !reflect.DeepEqual(got, want) {

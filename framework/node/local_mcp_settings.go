@@ -41,7 +41,7 @@ func (n *localNode) ListMcpAccess(ctx context.Context) (map[string]bool, error) 
 // so the store is the sole authority and nothing is applied to or reverted
 // from the engine.
 func (n *localNode) SetMcpAccess(
-	ctx context.Context, command string, enabled bool, caller domain.Caller,
+	ctx context.Context, _ MutationKey, command string, enabled bool, caller domain.Caller,
 ) error {
 	if err := n.beginMutation(); err != nil {
 		return err
@@ -56,6 +56,49 @@ func (n *localNode) SetMcpAccess(
 		Detail: setMcpAccessDetail(command, enabled),
 	}); err != nil {
 		return fmt.Errorf("audit set mcp access: %w", err)
+	}
+	return nil
+}
+
+// AccountModeHost binds the composition's account settings before serving.
+type AccountModeHost interface {
+	SetAccountModeGuard(AccountModeGuard) error
+}
+
+// AccountModeGuard identifies protected accounts in live and saved settings.
+type AccountModeGuard struct {
+	Key             string
+	Default         func(string) (domain.AccountID, error)
+	Current         func() domain.AccountID
+	ArchivedDefault func(domain.AccountID) error
+}
+
+func (n *localNode) SetAccountModeGuard(guard AccountModeGuard) error {
+	if guard.Key == "" || guard.Current == nil || guard.Default == nil || guard.ArchivedDefault == nil {
+		return fmt.Errorf("incomplete account mode guard")
+	}
+	n.accountMode = &guard
+	return nil
+}
+
+func (n *localNode) checkArchiveMode(ctx context.Context, code domain.AccountID) error {
+	guard := n.accountMode
+	if guard == nil {
+		return nil
+	}
+	if guard.Current() == code {
+		return guard.ArchivedDefault(code)
+	}
+	value, ok, err := n.Setting(ctx, guard.Key)
+	if err != nil || !ok {
+		return err
+	}
+	saved, err := guard.Default(value)
+	if err != nil {
+		return err
+	}
+	if saved == code {
+		return guard.ArchivedDefault(code)
 	}
 	return nil
 }
@@ -78,16 +121,40 @@ func (n *localNode) Setting(ctx context.Context, key string) (string, bool, erro
 // to or reverted from the engine. A key reserved for its owner's dedicated
 // write path is refused before anything is written or audited.
 func (n *localNode) SetSetting(
-	ctx context.Context, key, value string, caller domain.Caller,
+	ctx context.Context, _ MutationKey, key, value string, caller domain.Caller,
 ) error {
 	if err := domain.ValidateSettingWriteKey(key); err != nil {
 		return err
+	}
+	if key == domain.SettingKeyDuplicateOrders {
+		if caller.TightenOnly() {
+			return fmt.Errorf("only an operator may change the duplicate order limit: %w", domain.ErrForbidden)
+		}
+		if _, err := domain.StoredDuplicateOrderLimit(value, true); err != nil {
+			return domain.NewValidationError("/duplicateOrders", "format", "invalid duplicate order limit")
+		}
 	}
 	if err := n.beginMutation(); err != nil {
 		return err
 	}
 	defer n.endMutation()
 
+	// Recheck under the same lock as archive, after the caller's selection.
+	if guard := n.accountMode; guard != nil && key == guard.Key {
+		code, err := guard.Default(value)
+		if err != nil {
+			return err
+		}
+		if code != "" {
+			account, ok, err := n.realm.GetAccount(ctx, code)
+			if err != nil {
+				return err
+			}
+			if ok && account.Archived {
+				return guard.ArchivedDefault(code)
+			}
+		}
+	}
 	if err := n.realm.SetSetting(ctx, key, value); err != nil {
 		return fmt.Errorf("set setting: %w", err)
 	}

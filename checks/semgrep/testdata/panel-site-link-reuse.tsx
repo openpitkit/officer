@@ -34,4 +34,4 @@ const shared = siteLink("officer", "/questions/");
 // ok: shared-panel-site-link
 const github = "https://github.com/openpitkit/officer/issues?officer";
 // ok: shared-panel-site-link
-const youtube = "https://www.youtube.com/watch?v=v34IdYhH5so";
+const youtube = "https://www.youtube.com/watch?v=AILRFZbGxJs";

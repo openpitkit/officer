@@ -53,6 +53,12 @@ const TradingProviderIB = "ib"
 // TradingProviderEtoro is the eToro trading-provider discriminator.
 const TradingProviderEtoro = "etoro"
 
+// TradingProviderKraken selects Kraken Spot.
+const TradingProviderKraken = "kraken"
+
+// TradingProviderBitget selects Bitget Classic Spot.
+const TradingProviderBitget = "bitget"
+
 // TradingProviderOKX is the OKX trading-provider discriminator.
 const TradingProviderOKX = "okx"
 

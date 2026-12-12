@@ -23,32 +23,86 @@ import (
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/framework/web/httpapi/dto"
 )
 
 // The DTOs below are the JSON wire shapes of account, group, order and trade
 // rows. The REST surface and the MCP tools share them so both return the same
 // row.
 
+// BalanceDTO is the wire shape of one per-(account, asset) holdings snapshot.
+// All amounts are exact decimal strings passed through verbatim. Available,
+// held and incoming are quantities of Asset; realizedPnl and averageEntryPrice
+// are denominated in AccountCurrency, which is empty when the account's
+// currency cascade sets no tier and the two values therefore carry no unit.
+// ShortProceeds lists short-sale proceeds received in each currency, kept
+// apart from free money.
+type BalanceDTO struct {
+	ShortProceeds              []dto.ShortProceedsDTO `json:"shortProceeds"`
+	UpdatedAt                  time.Time              `json:"updatedAt"`
+	Account                    string                 `json:"account"`
+	AccountArchived            bool                   `json:"accountArchived"`
+	Asset                      string                 `json:"asset"`
+	Available                  string                 `json:"available"`
+	Held                       string                 `json:"held"`
+	Incoming                   string                 `json:"incoming"`
+	RealizedPnl                string                 `json:"realizedPnl"`
+	RealizedPnlHaltReason      string                 `json:"realizedPnlHaltReason"`
+	AverageEntryPrice          string                 `json:"averageEntryPrice"`
+	AccountCurrency            string                 `json:"accountCurrency"`
+	UnrealizedPnl              string                 `json:"unrealizedPnl,omitempty"`
+	UnrealizedPnlHaltReason    string                 `json:"unrealizedPnlHaltReason,omitempty"`
+	UnrealizedPnlMissingQuotes []string               `json:"unrealizedPnlMissingQuotes,omitempty"`
+}
+
+// ToBalanceRowDTO adds account status and read-time valuation to the holdings DTO.
+func ToBalanceRowDTO(row store.BalanceListRow) BalanceDTO {
+	dto := ToBalanceDTO(row.Balance)
+	dto.AccountArchived = row.AccountArchived
+	dto.UnrealizedPnl = row.UnrealizedPnl
+	dto.UnrealizedPnlHaltReason = string(row.UnrealizedPnlHaltReason)
+	dto.UnrealizedPnlMissingQuotes = row.UnrealizedPnlMissingQuotes
+	return dto
+}
+
+// ToBalanceDTO maps a domain.Balance onto the wire DTO.
+func ToBalanceDTO(b domain.Balance) BalanceDTO {
+	return BalanceDTO{
+		ShortProceeds:         dto.ToShortProceedsDTOs(b.ShortProceeds),
+		UpdatedAt:             b.UpdatedAt,
+		Account:               string(b.Account),
+		Asset:                 b.Asset,
+		Available:             b.Available,
+		Held:                  b.Held,
+		Incoming:              b.Incoming,
+		RealizedPnl:           b.RealizedPnl,
+		RealizedPnlHaltReason: string(b.RealizedPnlHaltReason),
+		AverageEntryPrice:     b.AverageEntryPrice,
+		AccountCurrency:       b.AccountCurrency,
+	}
+}
+
 // AccountDTO is the wire shape of a single account. An account is a dictionary
 // record: its public handle is the code, paired with a mutable title.
 // The engine account id and the store surrogate id are never serialized.
 //
 // The blocked/blockReason/blockSource triple is the EFFECTIVE kill-switch
-// state: the account's own block joined with its group's, so a consumer that
-// reads only blocked gets the answer to "can this account trade right now".
+// state of the account and its group. Trading also requires active status.
 // The per-tier fields carry the two independent underlying blocks.
 type AccountDTO struct {
-	Code              string             `json:"code"`
-	Title             string             `json:"title"`
-	Pnl               string             `json:"pnl"`
-	PnlHaltReason     string             `json:"pnlHaltReason"`
-	Group             string             `json:"group"`
-	Currency          string             `json:"currency"`
-	EffectiveCurrency string             `json:"effectiveCurrency"`
-	CurrencyOrigin    string             `json:"currencyOrigin"`
-	CurrencyCascade   CurrencyCascadeDTO `json:"currencyCascade"`
-	Notes             string             `json:"notes"`
-	PositionCount     int                `json:"positionCount"`
+	Status            domain.AccountStatus `json:"status"`
+	Code              string               `json:"code"`
+	Title             string               `json:"title"`
+	Pnl               string               `json:"pnl"`
+	PnlHaltReason     string               `json:"pnlHaltReason"`
+	Group             string               `json:"group"`
+	Currency          string               `json:"currency"`
+	EffectiveCurrency string               `json:"effectiveCurrency"`
+	CurrencyOrigin    string               `json:"currencyOrigin"`
+	CurrencyCascade   CurrencyCascadeDTO   `json:"currencyCascade"`
+	Notes             string               `json:"notes"`
+	// PositionCount is measured on list rows only.
+	PositionCount *int `json:"positionCount,omitempty"`
 	// VenueAccess is set on list rows only (ToAccountRowDTO), nil on a
 	// single-account read: a grant on at least one trading connection, the
 	// account's own or its group's.
@@ -76,6 +130,7 @@ type CurrencyCascadeDTO struct {
 // read; the account row alone carries only the account's own latched flag.
 func ToAccountDTO(a domain.Account, block domain.AccountBlockState) AccountDTO {
 	return AccountDTO{
+		Status:            a.Status(),
 		Code:              string(a.Code),
 		Title:             a.Title,
 		Pnl:               a.Pnl,
@@ -105,7 +160,7 @@ func ToAccountRowDTO(
 	row store.AccountListRow, block domain.AccountBlockState,
 ) AccountDTO {
 	dto := ToAccountDTO(row.Account, block)
-	dto.PositionCount = row.PositionCount
+	dto.PositionCount = &row.PositionCount
 	dto.VenueAccess = &row.VenueAccess
 	return dto
 }
@@ -114,12 +169,13 @@ func ToAccountRowDTO(
 // record: its public handle is the code, paired with a mutable title.
 // The engine group id and the store surrogate id are never serialized.
 type GroupDTO struct {
-	Code          string `json:"code"`
-	Title         string `json:"title"`
-	Currency      string `json:"currency"`
-	Notes         string `json:"notes"`
-	AccountCount  int    `json:"accountCount"`
-	PositionCount int    `json:"positionCount"`
+	Code     string `json:"code"`
+	Title    string `json:"title"`
+	Currency string `json:"currency"`
+	Notes    string `json:"notes"`
+	// Group reads count the returned members. Only lists count positions.
+	AccountCount  *int `json:"accountCount,omitempty"`
+	PositionCount *int `json:"positionCount,omitempty"`
 	// VenueAccess is set on list rows only (ToGroupRowDTO), nil on a
 	// single-group read: a grant on at least one trading connection to the
 	// group itself.
@@ -144,8 +200,8 @@ func ToGroupDTO(g domain.AccountGroup) GroupDTO {
 // ToGroupRowDTO maps a list row onto the group wire DTO.
 func ToGroupRowDTO(row store.GroupListRow) GroupDTO {
 	dto := ToGroupDTO(row.Group)
-	dto.AccountCount = row.AccountCount
-	dto.PositionCount = row.PositionCount
+	dto.AccountCount = &row.AccountCount
+	dto.PositionCount = &row.PositionCount
 	dto.VenueAccess = &row.VenueAccess
 	return dto
 }

@@ -49,7 +49,7 @@ const (
 type openAlgoConnector struct {
 	credentials  openalgo.Credentials
 	client       *openalgo.Client
-	redact       *strings.Replacer
+	redact       *secret.Redactor
 	report       health.StatusReporter
 	diagReport   health.DiagnosticReporter
 	cancel       context.CancelFunc
@@ -172,21 +172,10 @@ func (c *openAlgoConnector) Close() {
 }
 
 func (c *openAlgoConnector) run(ctx context.Context, instruments []openalgo.Instrument, subs map[openalgo.Instrument][]fwmarketdata.Subscription, out chan<- fwmarketdata.QuoteUpdate) {
-	attempt := 0
-	for ctx.Err() == nil {
-		delivered, err := c.stream(ctx, instruments, subs, out)
-		if err == nil || ctx.Err() != nil {
-			return
-		}
-		if delivered {
-			attempt = 0
-		}
-		c.reportStatus(false, "stream error: "+err.Error())
-		attempt++
-		if c.sleep(ctx, backoff.Delay(attempt, openAlgoReconnectMin, openAlgoReconnectMax)) != nil {
-			return
-		}
-	}
+	backoff.RunStream(ctx, openAlgoReconnectMin, openAlgoReconnectMax, c.sleep,
+		func() (bool, error) { return c.stream(ctx, instruments, subs, out) },
+		func(err error) { c.reportStatus(false, "stream error: "+err.Error()) },
+	)
 }
 
 func (c *openAlgoConnector) stream(ctx context.Context, instruments []openalgo.Instrument, subs map[openalgo.Instrument][]fwmarketdata.Subscription, out chan<- fwmarketdata.QuoteUpdate) (delivered bool, err error) {
@@ -247,7 +236,7 @@ func (c *openAlgoConnector) stream(ctx context.Context, instruments []openalgo.I
 	sessionCtx, cancelSession := context.WithCancel(ctx)
 	defer cancelSession()
 	pingErr := make(chan error, 1)
-	go pingLoop(sessionCtx, c.pingInterval, func(ctx context.Context) error {
+	go vendorhttp.PingLoop(sessionCtx, c.pingInterval, func(ctx context.Context) error {
 		return openalgo.WriteStreamFrame(ctx, conn, struct {
 			Action string `json:"action"`
 		}{"ping"})

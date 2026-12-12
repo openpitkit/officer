@@ -26,6 +26,32 @@ import (
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
 
+// PublicSigningKeys supplies the public keys clients need to verify envelopes,
+// including envelopes issued before rotation.
+type PublicSigningKeys interface {
+	ActivePublicKey(ctx context.Context, format string) (string, error)
+	PublicKeyByID(ctx context.Context, keyID, format string) (string, error)
+}
+
+// ApprovalSubmitter evaluates and records an order and returns its approval.
+type ApprovalSubmitter interface {
+	AccountFeatures() backend.AccountFeatures
+	SubmitOrder(context.Context, domain.Order, string, domain.MissingAccountPolicy) (backend.SignedApproval, error)
+}
+
+// RegisterApprovalSubmitRoute exposes the order submission endpoint to hosts
+// that supply their own authentication and authorization.
+func RegisterApprovalSubmitRoute(registry *httpx.RouteRegistry, svc ApprovalSubmitter) {
+	register(registry, "orders.submit.post", http.MethodPost, "/orders/submit", handleSubmitOrder(svc))
+}
+
+// RegisterPublicSigningKeyRoutes registers the two public-key reads. The
+// embedding host supplies authentication and authorization for both routes.
+func RegisterPublicSigningKeyRoutes(registry *httpx.RouteRegistry, svc PublicSigningKeys) {
+	registerDuringSetup(registry, "signing.keys.active-public.get", http.MethodGet, "/signing/keys/active/public", handleGetActivePublicKey(svc))
+	registerDuringSetup(registry, "signing.keys.public.get", http.MethodGet, "/signing/keys/{keyId}/public", handleGetSigningKeyPublic(svc))
+}
+
 func handleGenerateSigningKey(svc backend.ControlPlane) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		key, err := svc.GenerateSigningKey(r.Context())
@@ -83,7 +109,7 @@ func handleListSigningKeys(svc backend.ControlPlane) http.HandlerFunc {
 // handleGetActivePublicKey handles GET /api/v1/signing/keys/active/public. The
 // optional ?format= parameter selects the export format
 // (pem-pkcs8 | openssh | raw-base64); the default is pem-pkcs8.
-func handleGetActivePublicKey(svc backend.ControlPlane) http.HandlerFunc {
+func handleGetActivePublicKey(svc PublicSigningKeys) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		format := signingKeyFormatOrDefault(r)
 		if !validSigningKeyFormat(format) {
@@ -92,7 +118,7 @@ func handleGetActivePublicKey(svc backend.ControlPlane) http.HandlerFunc {
 			)
 			return
 		}
-		pub, err := svc.ActivePublicKey(format)
+		pub, err := svc.ActivePublicKey(r.Context(), format)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return
@@ -108,7 +134,7 @@ func handleGetActivePublicKey(svc backend.ControlPlane) http.HandlerFunc {
 // ?format= parameter selects the export format (pem-pkcs8 | openssh |
 // raw-base64); the default is pem-pkcs8. Only public material is ever returned;
 // an unknown id is a 404.
-func handleGetSigningKeyPublic(svc backend.ControlPlane) http.HandlerFunc {
+func handleGetSigningKeyPublic(svc PublicSigningKeys) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		keyID, err := httpx.PathSigningKeyID(r)
 		if err != nil {
@@ -201,7 +227,7 @@ func handleSetSigningConfig(svc backend.ControlPlane) http.HandlerFunc {
 // order, then issues an approval envelope on accept. The returned id is the one
 // actually used (the supplied one when valid, else a generated one), so
 // confirm/cancel resolve the same order. There is no separate persisting create before submit.
-func handleSubmitOrder(svc backend.ControlPlane) http.HandlerFunc {
+func handleSubmitOrder(svc ApprovalSubmitter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req submitOrderRequestDTO
 		if !httpx.DecodeBody(w, r, &req) {
@@ -374,12 +400,12 @@ func handleCancelOrder(svc backend.ControlPlane) http.HandlerFunc {
 }
 
 // handleDecideOrderReview handles POST /api/v1/orders/{id}/review/confirm and
-// POST /api/v1/orders/{id}/review/force. The decide function is the backend's
-// confirm or force decision. It writes the shared decision response: the order,
-// its signed decision, and venueSend for an accepted trading order.
+// POST /api/v1/orders/{id}/review/force. It calls the backend's confirm or
+// force method at request time and writes the order, its signed decision, and
+// venueSend for an accepted trading order.
 func handleDecideOrderReview(
 	svc backend.ControlPlane,
-	decide func(context.Context, string) (domain.Order, backend.VenueSendResult, error),
+	decide func(backend.ControlPlane, context.Context, string) (domain.Order, backend.VenueSendResult, error),
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		orderID, err := httpx.PathOrderExternalID(r)
@@ -387,7 +413,7 @@ func handleDecideOrderReview(
 			httpx.WriteBadRequestProblem(w, err.Error(), "url_encoding")
 			return
 		}
-		order, result, err := decide(r.Context(), orderID)
+		order, result, err := decide(svc, r.Context(), orderID)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return

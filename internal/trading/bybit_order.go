@@ -92,20 +92,8 @@ func bybitOrderSide(side domain.OrderSide) (string, bool) {
 	}
 }
 
-func bybitDigits(value string) bool {
-	if value == "" {
-		return false
-	}
-	for _, digit := range value {
-		if digit < '0' || digit > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 func bybitMilliseconds(value string) (int64, bool) {
-	if !bybitDigits(value) {
+	if !isDecimalID(value) {
 		return 0, false
 	}
 	ms, err := strconv.ParseInt(value, 10, 64)

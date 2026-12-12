@@ -25,6 +25,7 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"strings"
@@ -41,6 +42,95 @@ import (
 	"go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/logtest"
 )
+
+func TestAccountingMarkResolution(t *testing.T) {
+	ctx := context.Background()
+	eng, err := newTestOpenPitEngineBuildFunc(t)(pnlModeSnapshot("0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := eng.(*openPitEngine)
+	base, err := e.res.asset(testBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote, err := e.res.asset(testQuote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instrument := param.NewInstrument(base, quote)
+	service := e.marketDataService.service
+	if _, found, err := e.AccountingMark(ctx, testAccount, testBase, testQuote); err != nil || found {
+		t.Fatalf("unregistered mark = found %v, %v", found, err)
+	}
+	if _, registered := service.Resolve(instrument); registered {
+		t.Fatal("read registered an instrument")
+	}
+	id, err := service.Register(instrument)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := e.AccountingMark(ctx, testAccount, testBase, testQuote); err != nil || found {
+		t.Fatalf("unavailable mark = found %v, %v", found, err)
+	}
+	accountID, err := e.res.account(testAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := e.res.group("desk-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []struct {
+		mark     string
+		accounts []param.AccountID
+		groups   []param.AccountGroupID
+	}{
+		{mark: "3"}, {mark: "5", groups: []param.AccountGroupID{group}}, {mark: "7", accounts: []param.AccountID{accountID}},
+	} {
+		price, err := param.NewPriceFromString(target.mark)
+		if err != nil {
+			t.Fatal(err)
+		}
+		observation := bindmd.NewQuote().WithMark(price)
+		if len(target.accounts) == 0 && len(target.groups) == 0 {
+			err = service.Push(id, observation, time.Hour)
+		} else {
+			err = service.PushFor(id, observation, time.Hour, target.accounts, target.groups)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		mark, found, err := e.AccountingMark(ctx, testAccount, testBase, testQuote)
+		if err != nil || !found || mark.String() != target.mark {
+			t.Fatalf("resolved expired mark = %v, %v, %v, want %s", mark, found, err, target.mark)
+		}
+		mark, found, err = e.AccountingMark(ctx, "", testBase, testQuote)
+		if err != nil || !found || mark.String() != "3" {
+			t.Fatalf("shared mark = %v, %v, %v, want 3", mark, found, err)
+		}
+		if _, _, err := e.AccountingMark(ctx, "unknown", testBase, testQuote); err == nil {
+			t.Fatal("an account the engine does not hold was priced")
+		}
+	}
+	service.Clear(id)
+	if err := service.Push(id, bindmd.NewQuote(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := e.AccountingMark(ctx, testAccount, testBase, testQuote); err != nil || found {
+		t.Fatalf("unpriced quote = found %v, %v", found, err)
+	}
+	e.Stop()
+	for _, account := range []domain.AccountID{testAccount, ""} {
+		if _, _, err := e.AccountingMark(ctx, account, testBase, testQuote); err == nil {
+			t.Fatalf("a stopped engine priced %q", account)
+		}
+	}
+	e.CloseMarketDataService()
+	if _, found, err := e.AccountingMark(ctx, testAccount, testBase, testQuote); !errors.Is(err, bindmd.ErrServiceClosed) || found {
+		t.Fatalf("closed accounting service = found %v, %v", found, err)
+	}
+}
 
 // newTestSink builds a real market-data service (through the engine builder, as
 // buildEngine does) and wraps it in the sink. The service is closed via
@@ -617,8 +707,14 @@ func TestMarketDataSink_InvalidPriceErrors(t *testing.T) {
 	t.Parallel()
 	sink, _ := newTestSink(t)
 
-	if err := sink.Push(marketdata.QuoteUpdate{Base: testMarketDataAssetID("AAPL"), Quote: testMarketDataAssetID("USD"), Mark: "not-a-number"}); !errors.Is(err, param.ErrInvalidFormat) {
-		t.Fatalf("Push with malformed mark price: got %v, want param.ErrInvalidFormat", err)
+	for _, update := range []marketdata.QuoteUpdate{
+		{Mark: "1e3"}, {Bid: "1E3"}, {Ask: "1e3"},
+		{Mark: "1..2"}, {Bid: "1..2"}, {Ask: "1..2"},
+	} {
+		update.Base, update.Quote = testMarketDataAssetID("AAPL"), testMarketDataAssetID("USD")
+		if err := sink.Push(update); !errors.Is(err, param.ErrInvalidFormat) || errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("Push %+v: %v, want provider format error", update, err)
+		}
 	}
 }
 

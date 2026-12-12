@@ -23,19 +23,24 @@ import {
   SigningKeysPanel,
   useSigningKeysPanel,
 } from "@/components/SigningKeysPanel";
+import { canReadSigningKeys } from "@/components/signingKeysRights";
+import { useCan } from "@/framework";
 
 export function SigningKeys() {
   const { t } = useTranslation("approvalKeys");
   const controller = useSigningKeysPanel();
+  const canRead = canReadSigningKeys(useCan());
 
   return (
     <Page
       title={t("title")}
       actions={
-        <RefreshButton
-          onClick={controller.refresh}
-          busy={controller.isLoading}
-        />
+        canRead ? (
+          <RefreshButton
+            onClick={controller.refresh}
+            busy={controller.isLoading}
+          />
+        ) : undefined
       }
     >
       <SigningKeysPanel controller={controller} />

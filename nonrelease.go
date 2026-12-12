@@ -265,7 +265,7 @@ func (g *NonReleaseGate) choose(fromRelease bool) (nonrelease.Status, error) {
 
 // prepareAndBuild leaves preparation failures alone: prepare owns its cleanup
 // and may have refused an existing file. A build failure removes the prepared
-// own database and joins cleanup errors so a new choice can prepare again.
+// own database unless another process owns it, and joins cleanup errors.
 // Cancellation after preparation skips build and keeps the prepared database.
 func (g *NonReleaseGate) prepareAndBuild(fromRelease bool) {
 	defer g.work.Done()
@@ -278,7 +278,7 @@ func (g *NonReleaseGate) prepareAndBuild(fromRelease bool) {
 			if err == nil && handler == nil {
 				err = errors.New("officer: non-release build returned no handler")
 			}
-			if err != nil {
+			if err != nil && !errors.Is(err, sqlite.ErrDatabaseInUse) {
 				err = errors.Join(err, sqlite.RemoveDatabaseFiles(g.cfg.SQLitePath))
 			}
 		}

@@ -20,6 +20,9 @@ package backend
 import (
 	"context"
 	"fmt"
+
+	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/trading"
 )
 
 // CredentialStorage reports how stored credentials sit at rest. Both plaintext
@@ -52,7 +55,7 @@ func (s *Service) CredentialStorage(ctx context.Context) (CredentialStorage, err
 		return CredentialStorage{}, fmt.Errorf("backend: list trading connections: %w", err)
 	}
 	for _, c := range connections {
-		secrets, _, err := tradingCredentialRedactor(c)
+		secrets, _, err := trading.ConnectionRedactor(c)
 		if err != nil {
 			return CredentialStorage{}, fmt.Errorf("backend: trading connection %s: %w", c.ExternalID, err)
 		}
@@ -65,11 +68,10 @@ func (s *Service) CredentialStorage(ctx context.Context) (CredentialStorage, err
 		return CredentialStorage{}, fmt.Errorf("backend: list market-data instances: %w", err)
 	}
 	for _, instance := range instances {
-		secrets, err := MarketDataSecrets(instance)
-		if err != nil {
+		if _, err := MarketDataSecrets(instance); err != nil {
 			return CredentialStorage{}, fmt.Errorf("backend: market-data source %s: %w", instance.ExternalID, err)
 		}
-		if holdsSecret(secrets) {
+		if domain.HasMarketDataSecret(instance.Provider, instance.Credentials) {
 			storage.PlaintextMarketDataKeys = true
 		}
 	}

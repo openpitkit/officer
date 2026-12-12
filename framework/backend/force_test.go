@@ -28,7 +28,7 @@ import (
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
-	"go.openpit.dev/officer/framework/engine"
+
 	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 )
@@ -61,22 +61,34 @@ type forceTestNode struct {
 	onAudit  func()
 }
 
-func (n *forceTestNode) DeleteAccount(_ context.Context, id domain.AccountID, force bool, caller domain.Caller) error {
+func (n *forceTestNode) DeleteAccount(
+	_ context.Context, _ node.MutationKey,
+	id domain.AccountID, force bool, caller domain.Caller,
+) error {
 	n.calls = append(n.calls, forceNodeCall{domain.AuditActionDeleteAccount, string(id), force, caller})
 	return nil
 }
 
-func (n *forceTestNode) DeleteGroup(_ context.Context, code string, force bool, caller domain.Caller) error {
+func (n *forceTestNode) DeleteGroup(
+	_ context.Context, _ node.MutationKey,
+	code string, force bool, caller domain.Caller,
+) error {
 	n.calls = append(n.calls, forceNodeCall{domain.AuditActionDeleteGroup, code, force, caller})
 	return nil
 }
 
-func (n *forceTestNode) DeleteAsset(_ context.Context, code string, force bool, caller domain.Caller) error {
+func (n *forceTestNode) DeleteAsset(
+	_ context.Context, _ node.MutationKey,
+	code string, force bool, caller domain.Caller,
+) error {
 	n.calls = append(n.calls, forceNodeCall{domain.AuditActionDeleteAsset, code, force, caller})
 	return nil
 }
 
-func (n *forceTestNode) DeleteAssetClass(_ context.Context, code string, force bool, caller domain.Caller) error {
+func (n *forceTestNode) DeleteAssetClass(
+	_ context.Context, _ node.MutationKey,
+	code string, force bool, caller domain.Caller,
+) error {
 	n.calls = append(n.calls, forceNodeCall{domain.AuditActionDeleteAssetClass, code, force, caller})
 	return nil
 }
@@ -85,12 +97,18 @@ func (n *forceTestNode) GetOrder(context.Context, domain.ExternalID) (domain.Ord
 	return n.order, nil
 }
 
-func (n *forceTestNode) ApplyExecutionReport(_ context.Context, in domain.ExecutionReportInput, caller domain.Caller) (engine.ExecutionReportResult, error) {
+func (n *forceTestNode) ApplyExecutionReport(
+	_ context.Context, _ node.MutationKey,
+	in domain.ExecutionReportInput, caller domain.Caller,
+) (node.ExecutionReportOutcome, error) {
 	n.calls = append(n.calls, forceNodeCall{domain.AuditActionExecutionReport, string(in.Order), in.Force, caller})
-	return engine.ExecutionReportResult{}, nil
+	return node.ExecutionReportOutcome{}, nil
 }
 
-func (n *forceTestNode) AppendAudit(ctx context.Context, entry store.AuditEntry, caller domain.Caller) error {
+func (n *forceTestNode) AppendAudit(
+	ctx context.Context, _ node.MutationKey,
+	entry store.AuditEntry, caller domain.Caller,
+) error {
 	n.audits = append(n.audits, forceAuditCall{entry, caller, ctx})
 	if n.onAudit != nil {
 		n.onAudit()

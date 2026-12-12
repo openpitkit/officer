@@ -37,7 +37,7 @@ func reportFillChain(t *testing.T) (*backend.Service, frameworkmcp.Source, strin
 	t.Helper()
 	ctx := systemCtx()
 	target, realm := newLocalNode(t)
-	signer, err := appsigning.New(realm)
+	signer, err := appsigning.New(ctx, realm)
 	if err != nil {
 		t.Fatalf("signing.New: %v", err)
 	}
@@ -55,7 +55,7 @@ func reportFillChain(t *testing.T) (*backend.Service, frameworkmcp.Source, strin
 			t.Fatalf("create asset %s: %v", code, err)
 		}
 	}
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account desk-1: %v", err)
 	}
 	for _, command := range []string{"submit_order", "submit_drop_copy_order", "report_fill"} {
@@ -274,7 +274,7 @@ func TestReportFillOrdinaryOrderOnControlPlane(t *testing.T) {
 	service, src, keyID := reportFillChain(t)
 	// The pre-trade check reserves each buy's 50 USD from desk-1's 100.
 	if _, err := service.ApplyAdjustment(ctx, "desk-1", domain.ExternalID(""),
-		sampleAdjustmentRequest(), domain.MissingAccountReject); err != nil {
+		sampleAdjustmentRequest(), domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("deposit into desk-1: %v", err)
 	}
 	for _, tc := range []struct {

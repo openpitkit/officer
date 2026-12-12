@@ -1,9 +1,10 @@
 {
   "currencyChange": {
+    "short_proceeds": "Cuenta {{account}}: ingresos por ventas en corto de {{asset}} = {{value}} {{currency}}.",
     "halt_missing_fx": "no está disponible una cotización de divisas necesaria",
     "halt_missing_account_currency": "no se ha establecido la moneda de la cuenta",
     "halt_missing_initial_pnl": "no está disponible un valor inicial autorizado de P&L",
-    "halt_missing_cost_basis": "no está disponible la base de coste de la posición",
+    "halt_missing_cost_basis": "no está disponible la base de coste de la posición o el coste de sus ingresos por ventas en corto",
     "halt_arithmetic_overflow": "el cálculo exacto superó el rango numérico admitido",
     "available": "Cuenta {{account}}: saldo disponible de {{asset}} = {{value}}.",
     "held": "Cuenta {{account}}: saldo retenido de {{asset}} = {{value}}.",
@@ -24,6 +25,14 @@
     "invalid": "El servidor devolvió un diagnóstico inválido del bloqueo del cambio de moneda."
   },
   "code": {
+    "loosening_refused": "Solo se permite endurecer los controles de riesgo.",
+    "accounts_not_managed": "No se pueden gestionar cuentas ni grupos en este modo.",
+    "reserved_group": "El grupo de cuentas predeterminado está reservado.",
+    "pnl_bound_currency_mismatch": "La moneda del límite de P&L no coincide con la de la cuenta.",
+    "venue_order_managed": "La conexión de trading gestiona esta orden.",
+    "trading_access_notification_failed": "Se guardó el acceso, pero no se pudo enviar el aviso. Revise el acceso y las alertas antes de reintentar.",
+    "trading_access_completion_failed": "Se guardó el acceso, pero la operación no terminó. Revise el acceso, las alertas y el estado del servicio antes de reintentar.",
+    "unknown": "El servicio devolvió un código de error desconocido.",
     "currency_change_blocked": "El siguiente estado de las cuentas impide el cambio de moneda.",
     "non_release_archive": "Este archivo se creó con una compilación no publicada cuyos datos son desechables. Una versión publicada no puede restaurarlo.",
     "non_release_confirmation_required": "Habilitar la negociación en una compilación no publicada requiere su confirmación en el panel.",
@@ -33,6 +42,7 @@
     "conflict": "La solicitud entra en conflicto con el estado actual.",
     "limit_exists": "Esta política ya existe. Edite la política existente.",
     "fee_account_required": "Se requiere una cuenta de comisiones.",
+    "trading_mapping_pending": "No se puede cambiar la asignación del instrumento hasta conocer el resultado de la orden en el mercado.",
     "trading_mode_mismatch": "La conexión usa un modo de negociación distinto.",
     "destination_ambiguous": "Varios destinos de negociación coinciden con la solicitud.",
     "no_destination": "No hay ningún destino de negociación disponible.",

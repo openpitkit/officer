@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.openpit.dev/officer/internal/vendorhttp"
 	"io"
 	"log/slog"
 	"net/http"
@@ -427,5 +428,16 @@ func TestBybitCredentialsAndAPIError(t *testing.T) {
 		if tc.err.Error() != tc.want {
 			t.Errorf("error=%q, want %q", tc.err.Error(), tc.want)
 		}
+	}
+}
+
+func TestHTTP200ErrorMessageBound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"retCode": 10001, "retMsg": strings.Repeat("x", vendorhttp.ErrorBodyLimit+1)})
+	}))
+	defer srv.Close()
+	_, err := signedClient(t, srv.URL, srv.Client()).Get(t.Context(), "/test", nil, nil)
+	if err == nil || !strings.Contains(err.Error(), vendorhttp.ErrTruncated.Error()) || len(err.Error()) > 1024 {
+		t.Fatalf("unbounded response error")
 	}
 }

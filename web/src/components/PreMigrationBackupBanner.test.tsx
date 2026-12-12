@@ -294,3 +294,52 @@ describe("PreMigrationBackupBanner", () => {
     expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
   });
 });
+
+describe("PreMigrationBackupBanner under split rights", () => {
+  function renderSplit(denied: string) {
+    return renderWithApi(
+      <I18nextProvider i18n={i18n}>
+        <PreMigrationBackupBanner />
+      </I18nextProvider>,
+      {
+        api: {
+          listPreMigrationBackups,
+          downloadPreMigrationBackup,
+          deletePreMigrationBackup,
+        },
+        auth: { can: (id) => id !== denied },
+      },
+    );
+  }
+
+  it("offers no Download while the download route is denied, keeping Delete", async () => {
+    listPreMigrationBackups.mockResolvedValue([newest]);
+    renderSplit("database.pre-migration-backups.download.post");
+
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Download" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+  });
+
+  it("offers no Delete while the delete route is denied, keeping Download", async () => {
+    listPreMigrationBackups.mockResolvedValue([newest]);
+    renderSplit("database.pre-migration-backups.delete");
+
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Delete" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
+  });
+
+  it("shows nothing and requests nothing while the list route is denied", async () => {
+    listPreMigrationBackups.mockResolvedValue([newest]);
+    const { container } = renderSplit("database.pre-migration-backups.get");
+    await act(async () => {});
+
+    expect(listPreMigrationBackups).not.toHaveBeenCalled();
+    expect(container).toBeEmptyDOMElement();
+  });
+});

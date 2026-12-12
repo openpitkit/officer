@@ -223,6 +223,21 @@ paths:
         The trading runtime stops before restore and restarts afterwards,
         after both success and failure.
         Trading scope restrictions are described by BackupScope.
+        Changing the amount or cost of active short-sale proceeds, or clearing the average entry price
+        or P&L halt of an open position and leaving neither, checks all resulting
+        active balances before commit, including untouched rows, then rebuilds
+        the engine.
+        Tighten-only callers cannot do this if any rate limit existed before
+        restore, including on archived accounts. They also cannot raise or
+        remove a stored maxPosition, nor add, raise or remove maxShort.
+        Rebuilds seed stored averages, including halted open positions, may
+        relatch a cleared P&L breach and may resume halted P&L on another account's
+        closed position.
+        A rebuild resets rate-limit windows for all accounts. An operator can
+        restore account status with rate limits. A tighten-only caller cannot
+        reactivate accounts or change status with rate limits before or after
+        restore. The resulting single-account default cannot be archived.
+        Each changed status is audited after history import, before commit.
         A release build refuses the archive it would restore (archiveFile when
         non-empty, otherwise archive) if marked nonRelease, with 422
         non_release_archive before decoding its data. Such disposable archives
@@ -675,6 +690,9 @@ paths:
     delete:
       operationId: deleteAsset
       summary: Delete an asset
+      description: >
+        Currency references (account_currency, account_group_currency and
+        balance_short_proceeds) block asset deletion even with force.
       tags: [assets]
       parameters:
         - $ref: "#/components/parameters/ForceCascade"
@@ -920,12 +938,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for account P&L.
+          description: Exact decimal lower bound for account P&L. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: pnlMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for account P&L.
+          description: Exact decimal upper bound for account P&L. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: pnlCurrency
           in: query
           schema:
@@ -1006,7 +1024,10 @@ paths:
                   accounts:
                     type: array
                     items:
-                      $ref: "#/components/schemas/Account"
+                      allOf:
+                        - $ref: "#/components/schemas/Account"
+                        - type: object
+                          required: [positionCount, venueAccess]
                   total:
                     type: integer
                     description: Total rows matching the filters before paging.
@@ -1027,6 +1048,8 @@ paths:
       operationId: createAccount
       summary: Create an account
       tags: [accounts]
+      parameters:
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         required: true
         content:
@@ -1059,6 +1082,8 @@ paths:
                     $ref: "#/components/schemas/Account"
         "400":
           $ref: "#/components/responses/MalformedRequestError"
+        "404":
+          $ref: "#/components/responses/CurrencyAssetMissingError"
         "422":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -1079,11 +1104,11 @@ paths:
       - $ref: "#/components/parameters/AccountCode"
     get:
       operationId: getAccount
-      summary: Get account detail and its typed limit barriers
+      summary: Get account detail, account barriers and the realm-wide duplicate order limit
       tags: [accounts]
       responses:
         "200":
-          description: Account and its limits.
+          description: Account, its barriers and the realm-wide duplicate order setting in limits.duplicateOrders.
           content:
             application/json:
               schema:
@@ -1196,6 +1221,10 @@ paths:
     post:
       operationId: blockAccount
       summary: Block an account
+      description: >-
+        Refuses every new order of the account, including one that reduces a
+        position. Orders already sent stay at the venue and can still fill:
+        cancel them there.
       tags: [accounts]
       parameters:
         - $ref: "#/components/parameters/MissingAccount"
@@ -1434,6 +1463,65 @@ paths:
         "503":
           $ref: "#/components/responses/SetupRequiredError"
 
+  /accounts/{code}/status:
+    parameters:
+      - $ref: "#/components/parameters/AccountCode"
+    put:
+      operationId: setAccountStatus
+      summary: Archive an idle account or return it to service
+      description: >
+        Keeps the account, history and kill-switch state. Outstanding orders,
+        reservations and fee duties prevent archival. Reactivation restores the
+        account in the engine. The running and saved single-account defaults
+        cannot be archived. An operator's status change rebuilds the engine
+        and resets rate-limit windows on all accounts, including other accounts.
+        Requesting active as an agent is refused even if already active. An
+        agent cannot change status while any stored rate limit exists.
+      tags: [accounts]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [active, archived]
+      responses:
+        "200":
+          description: Account after the status change.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account]
+                properties:
+                  account:
+                    $ref: "#/components/schemas/Account"
+        "400":
+          $ref: "#/components/responses/MalformedRequestError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForeignRequestError"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaTypeError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "501":
+          $ref: "#/components/responses/NotImplementedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequiredError"
+
   /accounts/{code}/group:
     parameters:
       - $ref: "#/components/parameters/AccountCode"
@@ -1442,9 +1530,10 @@ paths:
       summary: Set (or clear) account group membership
       description: >
         Assigns the account to a group. Pass an empty string to clear group
-        membership. The move returns 409 `currency_change_blocked` when it would
+        membership. An archived account returns 409 `conflict`.
+        The move returns 409 `currency_change_blocked` when it would
         alter the account's effective currency while the account has any
-        non-zero balance, position, cost-basis, or P&L value. An account with a
+        non-zero balance, position, cost-basis, short-sale proceeds, or P&L value. An account with a
         currency of its own resolves through no group tier, so its membership
         moves freely. The move changes the account's trading access inherited
         through a group grant; an own grant of the account is unaffected.
@@ -1487,7 +1576,7 @@ paths:
         "404":
           $ref: "#/components/responses/AccountMissingOrNotFoundError"
         "409":
-          $ref: "#/components/responses/CurrencyChangeBlockedOrAccountsNotManagedError"
+          $ref: "#/components/responses/AccountGroupConflictError"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
@@ -1502,9 +1591,16 @@ paths:
       description: >
         Sets the account-level currency asset code. Pass an empty string to clear
         the account tier and inherit from group/default tiers. Changing the
-        effective currency returns 409 when the account has any non-zero balance,
-        position, cost-basis, or P&L value.
+        effective currency resets a non-zero or halted realized P&L of the
+        account to 0. The change returns 409 `currency_change_blocked` and resets
+        nothing when the account has any non-zero balance, position, cost-basis,
+        position P&L or short-sale proceeds, a position P&L halt, an active
+        order, or an applicable Spot Funds P&L bound. A first effective currency
+        may keep the available cash already held in it. Setting or clearing
+        currency on an archived account returns 409 `conflict`.
       tags: [accounts]
+      parameters:
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         required: true
         content:
@@ -1537,9 +1633,9 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/NotFoundError"
+          $ref: "#/components/responses/CurrencyAssetMissingError"
         "409":
-          $ref: "#/components/responses/CurrencyChangeBlockedError"
+          $ref: "#/components/responses/CurrencyChangeBlockedOrArchivedError"
         "422":
           $ref: "#/components/responses/ValidationError"
         "500":
@@ -1636,14 +1732,17 @@ paths:
       description: >
         Runs the adjustment through the engine. A policy reject is a successful
         call: the rejected record is returned in the body with `status` =
-        `"rejected"`. HTTP errors indicate only system-level failures. The request
+        `"rejected"`. The request
         may carry an optional `id`: when supplied it is used as-is and a
-        duplicate is rejected with 409; when omitted the server generates one and
-        returns it on the record. If the engine returns no account modifications,
+        duplicate is rejected with 409, code `conflict`, and changes no balance;
+        when the recorded adjustment differs from the one sent, the message names
+        each differing field with both values. When omitted the server generates
+        one and returns it on the record. If the engine returns no account modifications,
         Officer records nothing and returns 204.
       tags: [adjustments]
       parameters:
         - $ref: "#/components/parameters/MissingAccount"
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         required: true
         content:
@@ -1674,7 +1773,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingOrNotFoundError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
         "409":
           $ref: "#/components/responses/ConflictError"
         "500":
@@ -1765,7 +1864,10 @@ paths:
                   groups:
                     type: array
                     items:
-                      $ref: "#/components/schemas/Group"
+                      allOf:
+                        - $ref: "#/components/schemas/Group"
+                        - type: object
+                          required: [accountCount, positionCount, venueAccess]
                   total:
                     type: integer
                     description: >
@@ -1788,6 +1890,8 @@ paths:
       operationId: createGroup
       summary: Create an account group
       tags: [groups]
+      parameters:
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         required: true
         content:
@@ -1828,6 +1932,8 @@ paths:
                     $ref: "#/components/schemas/Group"
         "400":
           $ref: "#/components/responses/MalformedRequestError"
+        "404":
+          $ref: "#/components/responses/CurrencyAssetMissingError"
         "422":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -1860,7 +1966,10 @@ paths:
                 required: [group, accounts]
                 properties:
                   group:
-                    $ref: "#/components/schemas/Group"
+                    allOf:
+                      - $ref: "#/components/schemas/Group"
+                      - type: object
+                        required: [accountCount]
                   accounts:
                     type: array
                     items:
@@ -1940,7 +2049,7 @@ paths:
         Deletes a group and clears the group assignment of its member accounts.
         Accounts and their trading and compliance history remain intact. The
         request is rejected when detaching members would alter their effective
-        currency while they carry protected state. A group-scoped Spot Funds
+        currency while they carry protected state, including short-sale proceeds. A group-scoped Spot Funds
         P&L bound is a dependent row: deletion returns `has_dependents` until
         the caller explicitly passes `force=true`. The group's trading access
         grants are deleted with it and never return `has_dependents`; its
@@ -1986,10 +2095,15 @@ paths:
       summary: Set or clear the reserved default group currency
       description: >
         Sets the reserved default account group currency asset code. Pass an
-        empty string to clear the default tier. Changing effective currency is
-        rejected with 409 for accounts that resolve through this tier and have
-        any non-zero balance, position, cost-basis, or P&L value.
+        empty string to clear the default tier. The change resets to 0 every
+        non-zero or halted realized P&L of the accounts whose effective currency
+        it changes. It returns 409 and resets nothing when any such account has a
+        non-zero balance, position, cost-basis, position P&L or short-sale
+        proceeds, a position P&L halt, an active order, or an applicable Spot
+        Funds P&L bound.
       tags: [groups]
+      parameters:
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         required: true
         content:
@@ -2015,6 +2129,8 @@ paths:
                     $ref: "#/components/schemas/Group"
         "400":
           $ref: "#/components/responses/MalformedRequestError"
+        "404":
+          $ref: "#/components/responses/CurrencyAssetMissingError"
         "422":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -2039,9 +2155,14 @@ paths:
       description: >
         Sets the group-level currency asset code. Pass an empty string to clear
         the group tier and inherit from the reserved default group. The change
-        returns 409 when any member account has a non-zero balance, position,
-        cost-basis, or P&L value, including members with their own currency.
+        resets to 0 every non-zero or halted realized P&L of the members whose
+        effective currency it changes. It returns 409 and resets nothing when
+        any such member has a non-zero balance, position, cost-basis, position
+        P&L or short-sale proceeds, a position P&L halt, an active order, or an
+        applicable Spot Funds P&L bound.
       tags: [groups]
+      parameters:
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         required: true
         content:
@@ -2074,7 +2195,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/NotFoundError"
+          $ref: "#/components/responses/CurrencyAssetMissingError"
         "409":
           $ref: "#/components/responses/CurrencyChangeBlockedOrAccountsNotManagedError"
         "422":
@@ -2139,6 +2260,10 @@ paths:
     post:
       operationId: blockGroup
       summary: Block all accounts in a group
+      description: >-
+        Refuses every new order of the group's accounts, including one that
+        reduces a position. Orders already sent stay at the venue and can still
+        fill: cancel them there.
       tags: [groups]
       requestBody:
         required: true
@@ -2234,12 +2359,13 @@ paths:
       summary: Set realized P&L for a balance row
       description: >
         Stores the current realized P&L snapshot for one per-(account, asset)
-        balance row as an Officer control-plane record. This endpoint does not
-        call the SDK account adjustment API and does not seed the SpotFunds
+        balance row through the SDK account adjustment API as a correction.
+        This does not seed the SpotFunds
         account-currency P&L kill-switch accumulator.
       tags: [balances]
       parameters:
         - $ref: "#/components/parameters/MissingAccount"
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         required: true
         content:
@@ -2268,7 +2394,9 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingOrNotFoundError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
@@ -2283,12 +2411,25 @@ paths:
       operationId: listBalances
       summary: List spot-funds balance snapshots
       tags: [balances]
+      description: >-
+        Each served position row (averageEntryPrice set,
+        realizedPnlHaltReason nonempty, or a short in the account-currency
+        asset holding foreign proceeds) carries exactly one of unrealizedPnl and
+        unrealizedPnlHaltReason. Other balances carry neither. Valuation uses
+        the engine's resolved quotes and SDK rule at request time, including
+        expired quotes. It is a snapshot: a later order may see a newer quote.
+        updatedAt remains the holdings timestamp. Unrealized P&L is not stored,
+        sortable or filterable. A quote-service read failure fails the request.
+        Numeric filter bounds must fit the engine decimal range and use at
+        most 64 characters.
       parameters:
         - name: account
           in: query
           description: >-
             Exact account code. In single-account mode no other account's rows
             are returned.
+            The value holds at most 4096 Unicode code points; a longer value,
+            or one containing NUL, is refused with 422 `validation`.
           schema:
             type: string
         - name: groupCode
@@ -2300,7 +2441,10 @@ paths:
             type: string
         - name: asset
           in: query
-          description: Exact asset symbol.
+          description: >-
+            Exact asset symbol.
+            The value holds at most 4096 Unicode code points; a longer value,
+            or one containing NUL, is refused with 422 `validation`.
           schema:
             type: string
         - name: availableMode
@@ -2314,12 +2458,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for available amount.
+          description: Exact decimal lower bound for available amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: availableMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for available amount.
+          description: Exact decimal upper bound for available amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: heldMode
           in: query
           schema:
@@ -2331,12 +2475,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for held amount.
+          description: Exact decimal lower bound for held amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: heldMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for held amount.
+          description: Exact decimal upper bound for held amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: incomingMode
           in: query
           schema:
@@ -2348,12 +2492,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for incoming amount.
+          description: Exact decimal lower bound for incoming amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: incomingMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for incoming amount.
+          description: Exact decimal upper bound for incoming amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: averageEntryPriceMode
           in: query
           schema:
@@ -2365,12 +2509,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for average entry price.
+          description: Exact decimal lower bound for average entry price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: averageEntryPriceMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for average entry price.
+          description: Exact decimal upper bound for average entry price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: averageEntryPriceCurrency
           in: query
           schema:
@@ -2393,12 +2537,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for realized P&L.
+          description: Exact decimal lower bound for realized P&L. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: realizedPnlMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for realized P&L.
+          description: Exact decimal upper bound for realized P&L. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: realizedPnlCurrency
           in: query
           schema:
@@ -2654,12 +2798,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for order amount.
+          description: Exact decimal lower bound for order amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: amountMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for order amount.
+          description: Exact decimal upper bound for order amount. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: priceMode
           in: query
           schema:
@@ -2671,12 +2815,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for order price.
+          description: Exact decimal lower bound for order price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: priceMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for order price.
+          description: Exact decimal upper bound for order price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: atMode
           in: query
           schema:
@@ -2741,10 +2885,10 @@ paths:
       summary: Check an order against pre-trade risk evaluation (non-mutating)
       description: >
         Runs the order through the engine pre-trade checks as a dry-run and
-        reports whether it would pass. Nothing is recorded and no state changes:
-        no order is placed and no funds are reserved. An engine reject is a
-        successful call returning `passed` = `false` with the reasons; HTTP
-        errors indicate only system-level failures. The request body uses the
+        returns the verdict, review marks or reject reasons, and whether a review
+        would hold funds on a permitted submission with the same risk result.
+        The check creates no order and reserves nothing.
+        A risk rejection is a successful call with `passed` = `false`. The request body uses the
         same order economics as `POST /orders/submit`, without its
         caller-supplied request id.
       tags: [orders]
@@ -2781,7 +2925,11 @@ paths:
                   description: Exact decimal string.
                 price:
                   type: string
-                  description: Exact decimal string. Omit for market orders.
+                  description: >
+                    Exact decimal string. Omit for market orders. A market buy
+                    given as a quantity is checked at the mark price plus 15%,
+                    or at the ask if the ask is higher, so an account that can
+                    pay the market price but not that one lacks funds.
       responses:
         "200":
           description: Dry-run outcome (would-pass or would-reject).
@@ -2803,6 +2951,8 @@ paths:
           $ref: "#/components/responses/ForeignRequestError"
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
@@ -2869,14 +3019,13 @@ paths:
           type: string
     get:
       operationId: getOrderEventReproduction
-      summary: Reproduce, byte-for-byte, what a robot received for this event
+      summary: Reconstruct the response and reproduce signed artifacts for this event
       description: >
         Returns the controller-facing reproduction bundle for one order-history
-        event's attestation: byte-for-byte what a robot or AI agent received from
-        the live APIs for the request that produced this event, assembled from
-        persisted state through the same serializers the live endpoints use so it
-        can never drift from real API output. Nothing is re-issued or re-signed,
-        and only public artifacts appear. Shares the order-read authorization: a
+        event's attestation. The envelope, canonical approval and signature retain
+        their exact bytes. The response is reconstructed from recorded state;
+        unsigned outcomes are omitted. Nothing is re-issued or re-signed, and
+        only public artifacts appear. Shares the order-read authorization: a
         controller cannot reproduce an event they could not already read.
       tags: [orders]
       responses:
@@ -2914,11 +3063,19 @@ paths:
         venue_order_managed.
         An order awaiting review refuses execution reports with 409 conflict.
 
+        An approved order starts as committed. Until its first fill, a report
+        may record it as submitted to the venue, accepted by the venue or
+        committed, repeatedly and in any order. After partially_filled, all three
+        return 409 conflict. This holds for a report that only carries a commission:
+        after a partial fill, send the commission with the next fill or with
+        the final report.
+
         Reports are serialized on the account pipeline. Caller-reported
-        `leavesQuantity` is recorded verbatim when supplied. Reservation
-        accounting follows the order's engine-applied movements independently:
-        a fill consumes its portion, and finalization releases only the actual
-        remaining reservation. Reports for ordinary orders are signed and attested
+        `leavesQuantity` is recorded verbatim when supplied. For quantity
+        orders, the SDK receives the stored base reserve. For volume orders, it
+        receives the quote budget left after recorded trades, capped by the
+        stored base reserve at the lock price. Reports for ordinary orders are
+        signed and attested
         fail-closed. Reports for drop-copy orders remain unsigned and unattested
         because drop-copy did not enforce a pre-trade verdict.
       tags: [orders]
@@ -3018,10 +3175,11 @@ paths:
                     Caller-reported open base quantity. Required and non-empty
                     for `filled` or `partially_filled`; otherwise optional.
                     Officer records a supplied value verbatim on the order, in
-                    the report event, and in the attestation. This value never
-                    sets the financial reservation to release: the SDK receives
-                    the order's own recorded reservation remainder, which Officer
-                    tracks from the engine's balance movements. Empty means absent.
+                    the report event, and in the attestation. Empty means
+                    absent. For quantity orders, the SDK receives the stored
+                    base reserve. For volume orders, it receives the quote
+                    budget left after recorded trades, capped by the stored
+                    base reserve at the lock price.
                 lockPrice:
                   type: string
                   description: >
@@ -3181,12 +3339,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for trade quantity.
+          description: Exact decimal lower bound for trade quantity. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: quantityMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for trade quantity.
+          description: Exact decimal upper bound for trade quantity. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: priceMode
           in: query
           schema:
@@ -3198,12 +3356,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for trade price.
+          description: Exact decimal lower bound for trade price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: priceMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for trade price.
+          description: Exact decimal upper bound for trade price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: lockPriceMode
           in: query
           schema:
@@ -3215,12 +3373,12 @@ paths:
           in: query
           schema:
             type: string
-          description: Exact decimal lower bound for trade lock price.
+          description: Exact decimal lower bound for trade lock price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: lockPriceMax
           in: query
           schema:
             type: string
-          description: Exact decimal upper bound for trade lock price.
+          description: Exact decimal upper bound for trade lock price. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335.
         - name: sort
           in: query
           schema:
@@ -3318,7 +3476,9 @@ paths:
           schema:
             type: string
             enum: [policy, scope, account, accountGroup, asset, maxOrders, maxQuantity, maxNotional, maxPosition, lowerBound, upperBound]
-          description: Policy list sort key. Unknown keys are rejected.
+          description: >-
+            Policy list sort key. Unknown keys are rejected; `maxShort` is not
+            a sort key.
         - name: mode
           in: query
           description: >-
@@ -3447,6 +3607,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         $ref: "#/components/requestBodies/RateLimitWrite"
       responses:
@@ -3463,7 +3624,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
         "409":
           $ref: "#/components/responses/LimitExistsError"
         "501":
@@ -3487,6 +3648,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         $ref: "#/components/requestBodies/RateLimitWrite"
       responses:
@@ -3503,7 +3665,9 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
         "501":
           $ref: "#/components/responses/NotImplementedError"
         "503":
@@ -3523,6 +3687,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         $ref: "#/components/requestBodies/OrderSizeLimitWrite"
       responses:
@@ -3539,7 +3704,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
         "409":
           $ref: "#/components/responses/LimitExistsError"
         "501":
@@ -3569,6 +3734,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
+        - $ref: "#/components/parameters/MissingAssetOptional"
       requestBody:
         $ref: "#/components/requestBodies/OrderSizeLimitWrite"
       responses:
@@ -3585,7 +3751,9 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
         "501":
           $ref: "#/components/responses/NotImplementedError"
         "503":
@@ -3603,6 +3771,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         $ref: "#/components/requestBodies/PositionLimitWrite"
       responses:
@@ -3619,7 +3788,7 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
         "409":
           $ref: "#/components/responses/LimitExistsError"
         "501":
@@ -3633,18 +3802,42 @@ paths:
       summary: Create or replace a position barrier
       description: >
         Use PUT to edit the barrier at the key or create it if absent.
-        Sets a Spot Funds position ceiling for one (account, asset) pair on
-        scope `account_asset`, keyed by rule mode. `maxPosition` is a required
-        non-negative exact decimal string in plain notation; zero is valid. Officer stores the
-        ceiling; the SDK computes and enforces the worst-case position from
+        Sets the Spot Funds position ceilings for one (account, asset) pair on
+        scope `account_asset`, keyed by rule mode: `maxPosition`, `maxShort` or
+        both. The request replaces the whole barrier, so a ceiling it leaves
+        absent or empty is removed: send both current ceilings to keep them.
+        A barrier carrying neither ceiling is refused with 422 validation.
+        Each ceiling is a non-negative exact decimal string in plain notation;
+        zero is valid. Officer stores the
+        ceilings; the SDK computes and enforces the worst-case position from
         the next order, without a restart. Every engine build takes the
         stored set, including after a restart or backup restore. A buy adds
         the order to the owned position (`available + held`) plus open
         positive `incoming`; a sell
         subtracts the order from the owned position less open positive `held`.
-        A projection above the ceiling or below minus the ceiling respectively
-        triggers the barrier; equality passes. The barrier refuses the order
-        in `reject` mode and requests review in either review mode.
+        `maxPosition` bounds the absolute position on both sides: a buy
+        projected above it or a sell projected below minus it exceeds it.
+        `maxShort` bounds sells only: a sell projected below minus it exceeds
+        it. A projection equal to a ceiling does not exceed that ceiling.
+        Within one rule mode the smaller of `maxPosition` and `maxShort`
+        bounds a sale below zero; the modes act independently. An exceeded
+        ceiling refuses the order in `reject` mode and requests review in
+        either review mode.
+
+        One `maxShort` on the account and asset, whatever its mode, lifts only
+        the availability check of the sold asset. The settlement side of the
+        sale still follows the funds mode, as a negative price needs money.
+        Removing the last `maxShort` restores `insufficient_funds` in
+        `enforce`. A buy within the part of the open short that the asset's
+        positive `incoming`, usually from open buys, does not cover yet is
+        not refused for funds in any mode; only the rest needs money, checked
+        per the global funds mode. A working buy-back holds its whole cost
+        without that check, and releases no short-sale proceeds until
+        its fill, so free money can go negative while it works, even when it
+        is profitable, and after a losing one. While free money in a currency
+        is negative, a sale that opens or extends a short settled in that
+        currency triggers `short_sale_restriction` per the global funds mode.
+
         The reject is policy `SpotFundsPolicy`,
         scope `order`, code `position_limit_exceeded`, reason "position limit
         exceeded", with details "asset {asset}, side long|short, projected
@@ -3656,6 +3849,7 @@ paths:
       tags: [limits]
       parameters:
         - $ref: "#/components/parameters/MissingAccountOptional"
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         $ref: "#/components/requestBodies/PositionLimitWrite"
       responses:
@@ -3672,7 +3866,9 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaTypeError"
         "404":
-          $ref: "#/components/responses/AccountMissingError"
+          $ref: "#/components/responses/WriteIdentityMissingError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
         "501":
           $ref: "#/components/responses/NotImplementedError"
         "503":
@@ -3906,6 +4102,59 @@ paths:
           $ref: "#/components/responses/SetupRequiredOrEngineRestartingError"
         "500":
           $ref: "#/components/responses/LimitWriteInternalError"
+
+  /limits/duplicate-orders:
+    get:
+      operationId: getDuplicateOrderLimit
+      summary: Read the global duplicate order limit
+      description: Returns enabled false when the setting is absent.
+      tags: [limits]
+      responses:
+        "200":
+          description: The effective duplicate order limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DuplicateOrderLimit"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForeignHostError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequiredError"
+    put:
+      operationId: putDuplicateOrderLimit
+      summary: Replace the global duplicate order limit
+      tags: [limits]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DuplicateOrderLimit"
+      responses:
+        "400":
+          $ref: "#/components/responses/MalformedRequestError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "200":
+          description: The effective duplicate order limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DuplicateOrderLimit"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForeignRequestError"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaTypeError"
+        "503":
+          $ref: "#/components/responses/SetupRequiredOrEngineRestartingError"
+        "500":
+          $ref: "#/components/responses/InternalError"
 
   /limits/spot-funds-limit-mode:
     get:
@@ -4324,7 +4573,8 @@ paths:
         designed but not yet built, with its metadata - whether it is
         implemented included - and its current effective enabled state. A
         command with no stored override resolves to its catalogue default
-        (read-only commands on, mutating commands off).
+        (read-only commands, send_paper_order and notify_operator on, the
+        other mutating commands off).
       tags: [mcp-access]
       responses:
         "200":
@@ -4447,17 +4697,18 @@ paths:
         service whose `GET /account-mode` answers `live: true`, the running
         process takes the stored mode at once and the answer carries `live:
         true`. Otherwise the running process keeps the mode it started with:
-        the change takes effect after `POST /service/restart`. A stdio MCP
-        process picks it up at its own next start. `multi` lets clients see
+        the change takes effect after `POST /service/restart`. In `multi` mode, clients see
         and choose every account and group, and takes no account. `single` makes
         every client request act on one default account: the named account,
         which must exist (404 `account_missing`); with none named, the one
         existing account, or a new account `default` when there is none -
         several accounts without one named are refused with 422 `required` at
-        `/account`. While the process
-        runs single-account mode only its own default account is accepted:
-        choosing another one needs multi-account mode in effect first (409
-        `accounts_not_managed`). A refused request stores nothing.
+        `/account`. An archived default, named or selected automatically,
+        returns 409 `conflict`. In single-account mode only the running
+        default can be selected, even if a restore removed it. Officer
+        recreates a missing default on startup. Choosing another account
+        requires multi-account mode in effect first (409 `accounts_not_managed`).
+        A refused request stores nothing.
       tags: [account-mode]
       requestBody:
         required: true
@@ -4489,7 +4740,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/AccountMissingError"
         "409":
-          $ref: "#/components/responses/AccountsNotManagedError"
+          $ref: "#/components/responses/AccountSetConflictError"
         "422":
           $ref: "#/components/responses/ValidationError"
         "500":
@@ -4760,8 +5011,10 @@ paths:
         duplicate is rejected with 409; when omitted the server generates one. The
         returned `id` is the id actually used, so confirm/cancel
         resolve the same order.
-        A review verdict records awaiting_review and holds nothing. Any verdict
-        other than accept means do not send.
+        A review verdict records `awaiting_review` pending an operator decision.
+        `review_with_hold` reserves while the order waits. `review_without_hold`
+        reserves nothing and takes precedence when both review marks are present.
+        Local submission never sends to a venue. External routing requires acceptance.
       tags: [signing]
       parameters:
         - $ref: "#/components/parameters/MissingAccountWhenNamed"
@@ -4776,9 +5029,10 @@ paths:
           description: >
             Order created and signed submit decision issued. A risk reject is a
             successful pre-trade decision with `verdict: reject` and structured
-            `reasons`; `verdict: review` returns `reviews` and waits without
-            holding or sending. Invalid input and signing/attestation failures
-            are errors.
+            `reasons`; `verdict: review` returns `reviews` and the order waits
+            without sending. It reserves while waiting only when all review
+            marks are `review_with_hold`. Invalid input and signing/attestation
+            failures are errors.
           content:
             application/json:
               schema:
@@ -4878,6 +5132,8 @@ paths:
       description: >
         POST /orders/send-paper for live connections: the same checks, hold and
         send, through a live destination, with real money at the venue.
+        An Execution connection handles the order inside Officer and nothing
+        reaches a venue.
         Omitting the connection requires exactly one enabled live destination;
         ambiguity returns destination_ambiguous with candidates. A paper
         connection returns trading_mode_mismatch. A pre-trade reject or review returns
@@ -4949,11 +5205,12 @@ paths:
         because its pre-trade decision was not enforced. Its later
         execution reports are also unsigned and unattested. The SDK rejects
         market orders for drop-copy because they cannot be reconciled without a
-        limit price. Requests without a price therefore return the SDK
-        validation error instead of creating an order. `missingAccount` is
-        required when the request names an account and accepts only `create`:
-        a drop-copy reports an execution that already happened, so it cannot
-        refuse an unknown account.
+        limit price. A request without a price therefore still returns 201, but
+        the order is created as `rejected` and reserves nothing; its
+        `pre_trade_rejected` event carries the reject code
+        `missing_required_field`. `missingAccount` is required when the request
+        names an account and accepts only `create`: a drop-copy reports an
+        execution that already happened, so it cannot refuse an unknown account.
       tags: [orders]
       parameters:
         - $ref: "#/components/parameters/MissingAccountCreate"
@@ -5210,12 +5467,18 @@ paths:
       operationId: cancelOrder
       summary: Cancel an untouched order from Officer's stored signed approval
       description: >
+        Call only after the venue has confirmed the cancellation. Officer sends
+        nothing to the venue and releases the reserve at once: while the order
+        still trades there, the same money can pay for another one.
         Authorizes the shortcut from the signed hold-mode accept approval
         Officer recorded at submit, then records a terminal cancellation report
         for an order with no prior execution-report activity. Optional
         caller-reported `leavesQuantity` is recorded verbatim in the order,
-        report event, and attestation when supplied. Cancellation releases the
-        actual reservation; omitted or empty `leavesQuantity` remains absent.
+        report event, and attestation when supplied. Omitted or empty
+        `leavesQuantity` remains absent. For quantity orders, the SDK receives
+        the stored base reserve. For volume orders, it receives the quote
+        budget left after recorded trades, capped by the stored base reserve at
+        the lock price.
         If no such approval is recorded, or activity already exists, the caller
         must submit a complete execution report through the order workflow
         instead.
@@ -5432,9 +5695,9 @@ paths:
       - $ref: "#/components/parameters/TradingConnectionId"
     get:
       operationId: getTestExecutionPolicy
-      summary: Read the test execution policy
+      summary: Read the execution policy
       tags: [trading]
-      description: Requires a visible test trading connection.
+      description: Requires a visible Execution connection.
       responses:
         "200":
           description: The stored policy and its revision.
@@ -5466,12 +5729,12 @@ paths:
           $ref: "#/components/responses/SetupRequiredError"
     put:
       operationId: replaceTestExecutionPolicy
-      summary: Replace the entire test execution policy
+      summary: Replace the entire execution policy
       tags: [trading]
       description: >-
-        Requires a visible test trading connection. Each successful write
+        Requires a visible Execution connection. Each successful write
         increments the revision, even when the rules are unchanged. This
-        operation alone permits a tighten-only caller to replace test rules.
+        operation alone permits a tighten-only caller to replace execution rules.
         Audit follows the policy commit; an audit failure returns an error
         while GET exposes the saved revision, and retrying creates a new revision.
       requestBody:
@@ -5617,10 +5880,11 @@ paths:
       summary: Create or replace a venue symbol mapping
       tags: [trading]
       description: >
-        A base or quote asset Officer does not know is created, as a
-        market-data instrument mapping does, and audited as `create_asset`. An
+        The missingAsset choice covers both base and quote assets. An
         asset code Officer cannot accept is refused with `validation`, and an
         unknown connection with `not_found`; neither creates an asset.
+      parameters:
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         required: true
         content:
@@ -6305,6 +6569,8 @@ paths:
       operationId: upsertMarketDataInstrument
       summary: Add or replace one market-data instrument mapping
       tags: [market-data]
+      parameters:
+        - $ref: "#/components/parameters/MissingAsset"
       requestBody:
         required: true
         content:
@@ -6324,6 +6590,8 @@ paths:
                     $ref: "#/components/schemas/MarketData"
         "400":
           $ref: "#/components/responses/MalformedRequestError"
+        "404":
+          $ref: "#/components/responses/AssetMissingOrNotFoundError"
         "422":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -6483,7 +6751,9 @@ paths:
       description: >
         Records the restart request in the audit log, drains HTTP, closes the
         current app runtime, and replaces the running process with the same
-        executable and arguments.
+        executable and arguments. A request still running 10 seconds later loses
+        its connection without an answer, and the restart goes on: read the
+        state again before repeating such a request.
       tags: [dashboard]
       responses:
         "202":
@@ -6508,8 +6778,10 @@ paths:
       operationId: stopService
       summary: Request graceful service shutdown
       description: >
-        Requests the running serve process to drain HTTP and exit normally. The
-        service may remain offline until an administrator starts it manually.
+        Requests the running serve process to drain HTTP and exit normally. A
+        request still running 10 seconds later loses its connection without an
+        answer, and the exit is still normal. The service may remain offline
+        until an administrator starts it manually.
       tags: [dashboard]
       responses:
         "202":
@@ -6825,10 +7097,10 @@ components:
     SourceFilter:
       name: source
       in: query
-      description: "Filter by originating surface: `panel`, `api`, `mcp`, or `system`."
+      description: "Filter by originating surface. Omit or pass `all` for every source."
       schema:
         type: string
-        enum: [panel, api, mcp, system]
+        enum: [panel, api, mcp, system, all]
 
     VenueFilter:
       name: venue
@@ -6862,6 +7134,30 @@ components:
       schema:
         type: boolean
         default: false
+
+    MissingAsset:
+      name: missingAsset
+      in: query
+      required: true
+      description: >
+        Use reject to return 404 asset_missing for an unknown asset or create
+        to register and audit each missing asset named by this write.
+        For applyAdjustment only, this covers only the adjusted asset.
+        The shortProceeds currency must already exist even with create.
+      schema:
+        type: string
+        enum: [create, reject]
+
+    MissingAssetOptional:
+      name: missingAsset
+      in: query
+      description: >
+        Required whenever a non-empty currency or limit asset is named,
+        even for a known asset. Use reject to return 404 asset_missing
+        with the unknown code, or create to register it and audit the creation.
+      schema:
+        type: string
+        enum: [create, reject]
 
     MissingAccount:
       name: missingAccount
@@ -7056,7 +7352,8 @@ components:
     LimitExistsError:
       description: >-
         A barrier with this key already exists (`limit_exists`).
-        Use PUT to change it.
+        Use PUT to change it. An archived account refuses new barriers
+        (`conflict`).
       content:
         application/json:
           schema:
@@ -7067,6 +7364,7 @@ components:
         A barrier with this key already exists (`limit_exists`). Use PUT to
         change it. For `pnl_bound_currency_mismatch`, see the currency
         requirement for Spot Funds P&L bounds in `PnlBoundCurrencyMismatchError`.
+        An archived account refuses new bounds (`conflict`).
       content:
         application/json:
           schema:
@@ -7078,7 +7376,8 @@ components:
         currency (account, group, then default group). An account a
         `missingAccount=create` request would create takes the default group's
         currency. No resolved currency or a different bound currency is refused
-        (pnl_bound_currency_mismatch).
+        (`pnl_bound_currency_mismatch`). An archived account refuses changes
+        to its bounds (`conflict`).
       content:
         application/json:
           schema:
@@ -7185,8 +7484,9 @@ components:
 
     AccountSetConflictError:
       description: >-
-        Resource conflict (`conflict`), including an existing code, protected
-        runtime state, or a configured dependency that prevents the mutation;
+        Resource conflict (`conflict`), including an archived account,
+        an existing code, protected runtime state, or a configured dependency
+        that prevents the mutation;
         or, when the server runs in single-account mode, a refused change of
         the account set (`accounts_not_managed`).
       content:
@@ -7194,12 +7494,28 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
 
-    CurrencyChangeBlockedError:
-      description: Currency change rejected because economic state is non-empty.
+    AccountGroupConflictError:
+      description: >-
+        The account is archived (`conflict`), economic state blocks a change
+        to its effective currency (`currency_change_blocked`), or single-account
+        mode prevents a group membership change (`accounts_not_managed`).
       content:
         application/json:
           schema:
-            $ref: "#/components/schemas/CurrencyChangeBlockedError"
+            anyOf:
+              - $ref: "#/components/schemas/CurrencyChangeBlockedError"
+              - $ref: "#/components/schemas/Error"
+
+    CurrencyChangeBlockedOrArchivedError:
+      description: >-
+        Economic state blocks the currency change (`currency_change_blocked`)
+        or the account is archived (`conflict`).
+      content:
+        application/json:
+          schema:
+            anyOf:
+              - $ref: "#/components/schemas/CurrencyChangeBlockedError"
+              - $ref: "#/components/schemas/Error"
 
     CurrencyChangeBlockedOrAccountsNotManagedError:
       description: >-
@@ -7287,7 +7603,10 @@ components:
             $ref: "#/components/schemas/Error"
 
     HasDependentsError:
-      description: Delete would remove dependent rows without force.
+      description: >
+        Delete would remove dependent rows without force.
+        Currency references (account_currency, account_group_currency and
+        balance_short_proceeds) block asset deletion even with force.
       content:
         application/json:
           schema:
@@ -7328,12 +7647,36 @@ components:
               - $ref: "#/components/schemas/Error"
               - $ref: "#/components/schemas/AccountMissingError"
 
+    WriteIdentityMissingError:
+      description: >
+        The target was not found, or a request with reject
+        named a missing account (account_missing) or asset (asset_missing).
+        For applyAdjustment only, a missing shortProceeds currency also
+        returns asset_missing even with create.
+      content:
+        application/json:
+          schema:
+            anyOf:
+              - $ref: "#/components/schemas/Error"
+              - $ref: "#/components/schemas/AccountMissingError"
+              - $ref: "#/components/schemas/AssetMissingError"
+
+    CurrencyAssetMissingError:
+      description: >
+        The target was not found, or the named currency does not exist
+        and missingAsset is reject (asset_missing).
+      content:
+        application/json:
+          schema:
+            anyOf:
+              - $ref: "#/components/schemas/Error"
+              - $ref: "#/components/schemas/AssetMissingError"
+
     AssetMissingOrNotFoundError:
       description: >
         Either the addressed resource does not exist (`not_found`) or the
         request named an asset Officer does not know (`asset_missing`, with
-        the asset code in the envelope). Officer never creates the asset
-        itself: create it, then repeat the request.
+        the asset code in the envelope). Check the code before retrying.
       content:
         application/json:
           schema:
@@ -7368,6 +7711,9 @@ components:
         required unlinked-fee target returns fee_account_required. A venue-linked
         order refuses manual execution reports, confirm and cancel with
         venue_order_managed.
+        Moving a symbol mapping to another asset pair or removing it while an active
+        venue order awaits acknowledgement returns trading_mapping_pending.
+        Enabling or disabling the same pair is allowed.
         Execution policy operations refuse providers without this capability
         with execution_policy_unsupported and an unavailable registered provider
         with trading_provider_unavailable.
@@ -7637,6 +7983,7 @@ components:
                 `unsupported_media_type`, `reserved_group`, `loosening_refused`,
                 `non_release_archive`,
                 `non_release_confirmation_required`, `trading_mode_mismatch`,
+                `trading_mapping_pending`,
                 `fee_account_required`, `venue_order_managed`, `no_destination`,
                 `destination_ambiguous`, `accounts_not_managed`,
                 `setup_required`, `engine_restarting`, `signing`, `upstream`,
@@ -7709,7 +8056,7 @@ components:
           type: string
           enum:
             [available, held, incoming, average_entry_price, realized_pnl,
-             balance_pnl_halt, account_pnl, account_pnl_halt, active_order, pnl_limit]
+             balance_pnl_halt, account_pnl, account_pnl_halt, active_order, pnl_limit, short_proceeds]
         asset:
           type: string
           description: Asset code for a balance or position fact.
@@ -7734,7 +8081,7 @@ components:
           enum: [realized, unrealized, total]
         currency:
           type: string
-          description: P&L limit currency.
+          description: P&L limit currency or proceeds currency for short_proceeds.
         lowerBound:
           type: string
           description: Exact lower limit bound; absent when unset.
@@ -8488,7 +8835,7 @@ components:
               description: Claimed occurrence identifier and start instant.
             last:
               type: object
-              description: Last execution including outcome, reason, error and independent per-account results. Partial failure does not count as success.
+              description: Last execution including outcome, reason, error and selected, applied, already-recorded and failed counts plus duration; the audit records per-account evidence. Partial failure does not count as success. After an upgrade from 0.4.0, last.result retains accounts (entries with account and error) and skippedReason until the next run.
             error:
               type: string
 
@@ -8496,11 +8843,15 @@ components:
 
     Account:
       type: object
-      required: [code, title, pnl, pnlHaltReason, group, currency, effectiveCurrency, currencyOrigin, currencyCascade, notes, positionCount, blocked, blockReason, blockSource, accountBlocked, accountBlockReason, groupBlocked, groupBlockReason]
+      required: [code, title, status, pnl, pnlHaltReason, group, currency, effectiveCurrency, currencyOrigin, currencyCascade, notes, blocked, blockReason, blockSource, accountBlocked, accountBlockReason, groupBlocked, groupBlockReason]
       properties:
         code:
           type: string
           description: Account public code.
+        status:
+          type: string
+          enum: [active, archived]
+          description: Only active accounts participate in trading. This status is independent of blocking.
         title:
           type: string
           description: Mutable display name.
@@ -8514,7 +8865,21 @@ components:
         pnlHaltReason:
           type: string
           enum: ["", missing_fx, missing_account_currency, missing_initial_pnl, missing_cost_basis, arithmetic_overflow]
-          description: Engine-reported reason account P&L calculation is halted; empty when the P&L value is current.
+          description: >-
+            Engine-reported reason account P&L calculation is halted; empty
+            when the P&L value is current. missing_fx: a trade, commission or proceeds release
+            needed a quote to the account currency that was missing. A Spot
+            Funds bound on realized or total P&L then blocks the account. The
+            engine does not name the pair. GET /balances reports
+            unrealizedPnlMissingQuotes for missing marks of a served position's
+            asset or counted proceeds currencies against accountCurrency.
+            Served rows have an average, a realized halt, or a short in the
+            account-currency asset holding foreign proceeds. Other rows need
+            inspection through GET /market-data. To resume, add the pair to a market-data source,
+            apply it with POST /market-data/restart, wait for its quote, then use
+            adjustments to restore all lost average entry prices and short proceeds costs,
+            then halted position realized P&L. Reset account realized P&L next
+            and unblock the account last if this stop blocked it.
         group:
           type: string
           description: Group code, or empty string when not in a group.
@@ -8547,7 +8912,7 @@ components:
         positionCount:
           type: integer
           minimum: 0
-          description: Number of stored position/balance rows for the account.
+          description: Stored position/balance rows for the account. Only on GET /accounts list rows.
         venueAccess:
           type: boolean
           description: >-
@@ -8560,8 +8925,8 @@ components:
           description: >-
             Effective kill-switch state: the account's own block OR the block of
             the group it belongs to. The engine rejects every order from a
-            member of a blocked group before any policy runs, so this is the
-            answer to "can this account trade right now".
+            member of a blocked group before any policy runs. An archived account
+            cannot trade even if its kill switch is clear.
         blockReason:
           type: string
           description: >-
@@ -8574,7 +8939,7 @@ components:
           description: >-
             Tier the effective block came from. `account` when the account
             carries its own block (it wins attribution over a group block),
-            `group` when only its group is blocked, `none` when it can trade.
+            `group` when only its group is blocked, `none` when neither is blocked.
         accountBlocked:
           type: boolean
           description: >-
@@ -8596,7 +8961,7 @@ components:
 
     Group:
       type: object
-      required: [code, title, notes, currency, accountCount, positionCount, blocked, blockReason]
+      required: [code, title, notes, currency, blocked, blockReason]
       properties:
         code:
           type: string
@@ -8612,11 +8977,11 @@ components:
         accountCount:
           type: integer
           minimum: 0
-          description: Number of accounts assigned to the group.
+          description: Number of member accounts in a group list row or group detail response. Omitted on writes.
         positionCount:
           type: integer
           minimum: 0
-          description: Total stored position/balance rows across group accounts.
+          description: Stored position/balance rows across group accounts. Only on GET /groups list rows.
         venueAccess:
           type: boolean
           description: >-
@@ -8631,12 +8996,38 @@ components:
 
     # Balance
 
+    ShortProceeds:
+      type: object
+      required: [currency, amount, costBasis]
+      properties:
+        currency:
+          type: string
+          minLength: 1
+          description: Currency asset code.
+        amount:
+          type: string
+          description: Strictly positive decimal string in units of this currency, as stored.
+        costBasis:
+          type: string
+          description: Signed cost of the whole amount in account currency. Empty when unknown; "0" is a known zero.
+
     Balance:
       type: object
-      required: [account, asset, available, held, incoming, realizedPnl, realizedPnlHaltReason, averageEntryPrice, accountCurrency, updatedAt]
+      required: [account, accountArchived, asset, available, held, incoming, realizedPnl, realizedPnlHaltReason, averageEntryPrice, accountCurrency, updatedAt, shortProceeds]
       properties:
+        shortProceeds:
+          type: array
+          description: >-
+            Short-sale proceeds received in each currency, kept apart from free
+            money and ordered by unique currency code. Empty when none. Cannot
+            be sorted or filtered.
+          items:
+            $ref: "#/components/schemas/ShortProceeds"
         account:
           type: string
+        accountArchived:
+          type: boolean
+          description: An archived account takes no adjustments.
         asset:
           type: string
           description: Balance asset symbol.
@@ -8659,6 +9050,52 @@ components:
         averageEntryPrice:
           type: string
           description: Exact decimal string, denominated in `accountCurrency`.
+        unrealizedPnl:
+          type: string
+          description: >-
+            GET /balances only. Position unrealized P&L in accountCurrency,
+            computed at request time by the engine's rule from available +
+            held, averageEntryPrice and engine-resolved marks, including marks of
+            foreign proceeds. Short rows add amount times rate minus cost for
+            counted foreign proceeds. A short counts its foreign proceeds when
+            it has an average, is in the account-currency asset, or its realized
+            halt is not missing_cost_basis. Exactly one
+            of this value and unrealizedPnlHaltReason is present on a position
+            row (averageEntryPrice set, realizedPnlHaltReason nonempty, or a short
+            in the account-currency asset holding foreign proceeds);
+            both are absent on other rows. A flat position has value "0" even
+            without currency, quote or cost basis. The account-currency asset
+            prices at one without a quote; its missing average reads as one.
+            Otherwise valuation uses a direct
+            mark, then a reciprocal reverse mark, with no third-currency chain.
+            This snapshot may differ from a later order's quote; updatedAt
+            stays the holdings timestamp. Not sortable or filterable.
+        unrealizedPnlHaltReason:
+          type: string
+          enum: [missing_fx, missing_cost_basis, missing_account_currency, arithmetic_overflow]
+          description: >-
+            GET /balances only. The position's unrealized P&L cannot be
+            computed; this is never a zero value. missing_account_currency:
+            configure the account's effective currency. missing_fx: supply a
+            direct or reverse mark against that currency. missing_cost_basis:
+            correct the position's missing average entry price or the cost of its
+            proceeds.
+            arithmetic_overflow: correct values exceeding the SDK decimal
+            range. Priority is arithmetic_overflow, missing_account_currency,
+            missing_fx, missing_cost_basis. A realized halt's reason is not
+            copied into the unrealized halt; see unrealizedPnl for which
+            proceeds count.
+            Absent when a value is present, and on every non-position row.
+            Not sortable or filterable.
+        unrealizedPnlMissingQuotes:
+          type: array
+          items:
+            type: string
+          description: >-
+            GET /balances only, present only with missing_fx. Assets with no
+            direct or reverse mark to accountCurrency, in row order: the row
+            asset followed by counted proceeds currencies. Never guess a pair
+            from the row asset alone.
         accountCurrency:
           type: string
           description: >-
@@ -8689,17 +9126,19 @@ components:
 
     AdjustmentAmount:
       type: object
+      additionalProperties: false
       required: [mode, value]
       properties:
         mode:
           type: string
-          description: Adjustment mode (e.g. `set`, `delta`).
+          enum: [absolute, delta]
         value:
           type: string
           description: Exact decimal string.
 
     AdjustmentBounds:
       type: object
+      additionalProperties: false
       properties:
         lower:
           type: string
@@ -8717,11 +9156,51 @@ components:
         `correction` - a manual correction of the books.
       enum: [venue_fee, deposit, withdrawal, correction]
 
+    ShortProceedsAdjustment:
+      type: [object, "null"]
+      additionalProperties: false
+      required: [currency, amount]
+      properties:
+        currency:
+          type: string
+          minLength: 1
+          description: Registered currency distinct from the adjusted asset.
+        amount:
+          $ref: "#/components/schemas/AdjustmentAmount"
+        costBasis:
+          type: string
+          description: >-
+            Optional signed cost of the whole resulting amount in account currency.
+            Empty or omitted preserves the engine's cost per unit, unknown when
+            the currency had no proceeds. Ignored for proceeds in account currency.
+            A cost with an absolute zero is refused with validation at
+            /shortProceeds/costBasis. To set only cost, use delta with value "0".
+
+    ShortProceedsResult:
+      type: object
+      required: [currency, delta, result, costBasis]
+      properties:
+        currency:
+          type: string
+        delta:
+          type: string
+          description: Exact signed decimal change.
+        result:
+          type: string
+          description: Exact nonnegative decimal amount after the operation.
+        costBasis:
+          type: string
+          description: Published signed cost in account currency. Empty when unknown or result is zero; "0" is a known zero.
+
     AdjustmentRequest:
+      description: Repeated member names are refused at every level, ignoring case.
       type: object
       additionalProperties: false
       required: [type, asset]
       properties:
+        shortProceeds:
+          $ref: "#/components/schemas/ShortProceedsAdjustment"
+          description: One currency per operation. Null or omitted leaves proceeds unchanged.
         id:
           $ref: "#/components/schemas/Id"
           description: >
@@ -8740,13 +9219,18 @@ components:
           description: Asset whose spot-funds balances are adjusted.
         averageEntryPrice:
           type: string
-          description: Exact decimal string.
+          description: >
+            Exact decimal string. When omitted, the position keeps its average
+            entry price while `available + held` stays on the same side of zero
+            and loses it once that sum reaches zero or changes sign. After a
+            change of sign the position has no cost basis, so its next reduction
+            can stop the account P&L with `missing_cost_basis`. The account
+            currency gets 1 on its new side instead, if it had a price.
         realizedPnl:
           type: string
           description: >
-            Optional exact decimal snapshot for persisted cumulative realized
-            P&L on the adjusted asset. This is recorded with the adjustment
-            history and is not sent to the SDK account-adjustment API.
+            Optional exact decimal value that replaces the realized P&L of the
+            adjusted asset, in the engine and in the stored balance.
         balance:
           description: Requested available-balance change or target.
           $ref: "#/components/schemas/AdjustmentAmount"
@@ -8768,8 +9252,14 @@ components:
 
     AdjustmentAccepted:
       type: object
-      required: [balanceDelta, balanceResult, heldDelta, heldResult, incomingDelta, incomingResult, realizedPnlResult]
+      required: [balanceDelta, balanceResult, heldDelta, heldResult, incomingDelta, incomingResult, realizedPnlResult, shortProceeds]
       properties:
+        shortProceeds:
+          type: array
+          maxItems: 1
+          description: Reported movement in the requested currency, empty when none.
+          items:
+            $ref: "#/components/schemas/ShortProceedsResult"
         balanceDelta:
           type: string
           description: Exact decimal string.
@@ -8812,7 +9302,7 @@ components:
       properties:
         asset:
           type: string
-          description: Asset this balance effect applies to (base or quote leg).
+          description: Asset this balance effect applies to, including a commission or released-proceeds currency.
         balanceDelta:
           type: string
           description: Exact decimal string.
@@ -8896,6 +9386,9 @@ components:
           enum: [accepted, rejected]
         request:
           $ref: "#/components/schemas/AdjustmentRequest"
+          properties:
+            shortProceeds:
+              type: object
         outcome:
           $ref: "#/components/schemas/AdjustmentOutcome"
 
@@ -8976,7 +9469,7 @@ components:
           description: >
             Human-readable pre-trade lock price derived by restoring the opaque
             SDK lock. The current Spot Funds lock contract contains exactly one
-            price; an unexpected count is logged as an engine/adapter bug. The
+            price; an unexpected count fails the read as an engine/adapter error. The
             raw lock blob is never exposed.
         dropCopy:
           type: boolean
@@ -9320,11 +9813,18 @@ components:
 
     CheckResult:
       type: object
-      required: [passed, rejects, wouldDisplayPrice, wouldBlock]
+      required: [passed, verdict, held, rejects, wouldDisplayPrice, wouldBlock]
       properties:
         passed:
           type: boolean
-          description: Whether the order would pass pre-trade.
+          description: True when there are no pre-trade rejects, including a review verdict.
+        verdict:
+          type: string
+          enum: [accept, review, reject]
+          description: Pre-trade decision at the time of this check.
+        held:
+          type: boolean
+          description: True for a review that would hold funds on a permitted submission with the same risk result. The check reserves nothing.
         rejects:
           type: array
           items:
@@ -9377,9 +9877,8 @@ components:
           items:
             $ref: "#/components/schemas/ExecutionOutcome"
           description: >
-            Per-asset balance effects of the fill. A spot fill settles both
-            legs, so each outcome is tagged with its own asset (the base asset
-            bought and the quote asset spent).
+            Per-asset balance effects of the fill. Each outcome names its asset,
+            including base, quote, commission and released-proceeds currencies.
 
     ExecutionReportResponse:
       type: object
@@ -9452,7 +9951,8 @@ components:
       type: string
       description: >
         Rate-limit scope discriminator: `broker` (global), `asset`, `account`,
-        or `account_asset`.
+        or `account_asset`. The asset is the settlement asset of an order, not
+        the traded one: a limit on BTC does not stop BTC/USD orders.
       enum: [broker, asset, account, account_asset]
 
     OrderSizeLimitScope:
@@ -9504,6 +10004,8 @@ components:
           description: >
             Rate-limit window in milliseconds: a fixed window for the broker and
             asset scopes, a rolling one for the account and account_asset scopes.
+            Around the end of a fixed window up to `2 * maxOrders` orders can pass
+            in a row.
         maxOrders:
           type: integer
           minimum: 1
@@ -9512,6 +10014,12 @@ components:
 
     OrderSizeLimit:
       type: object
+      description: >
+        Bounds one order at a time: the total of several orders is not bounded,
+        and the order price is not compared with the market. A market order is
+        refused with `order_value_calculation_failed` when `maxNotional` applies
+        and its amount is a quantity, or `maxQuantity` applies and its amount is
+        a volume; send a limit order instead.
       additionalProperties: false
       required: [scope, asset, maxQuantity, maxNotional]
       properties:
@@ -9557,7 +10065,7 @@ components:
     PositionLimit:
       type: object
       additionalProperties: false
-      required: [scope, asset, maxPosition]
+      required: [scope, asset, maxPosition, maxShort]
       properties:
         mode:
           $ref: "#/components/schemas/LimitBarrierMode"
@@ -9576,17 +10084,38 @@ components:
         maxPosition:
           type: string
           description: >
-            Required non-negative exact decimal ceiling; zero is valid.
+            Ceiling on the absolute position, on both sides - exact decimal
+            string; empty when unset. Non-negative; zero is valid. A projection
+            equal to it does not exceed it; an order projected beyond it is
+            refused in `reject` mode and goes to review in either review mode.
             Plain notation only: an optional leading sign, digits with at most
             one point, at most 28 digits after the point and all digits, read as
             one integer as written, below 2^96. Exponent notation is refused
             with validation.
             Officer stores the value and the SDK computes the position and
             enforces the ceiling. Negative or non-decimal values are refused
-            with 422 validation.
+            with 422 validation. A barrier carrying neither ceiling is refused
+            with 422.
+        maxShort:
+          type: string
+          description: >
+            Ceiling on the depth below zero a sale may take the position to -
+            exact decimal string; empty when unset. Non-negative; zero is valid.
+            A set value, zero included, replaces the check of the asset's
+            holdings. A depth equal to it does not exceed it; a deeper sale is
+            refused in `reject` mode and goes to review in either review mode,
+            so zero refuses every sale below zero only in `reject`. Written and
+            refused as `maxPosition` is. The smaller of the two ceilings bounds
+            a sale within the rule mode. A barrier carrying neither ceiling is
+            refused with 422.
 
     SpotFundsPnlBoundsLimit:
       type: object
+      description: >
+        P&L includes the commission reported with a fill. Venue fees booked as
+        account adjustments, such as those of Alpaca, change the balance and are
+        not counted as a cost. OpenAlgo reports no commission, and eToro none on
+        sells. OpenAlgo fills are recorded when the order ends.
       additionalProperties: false
       required: [scope, accountGroup, currency, lowerBound, upperBound]
       properties:
@@ -9635,7 +10164,12 @@ components:
         drop-copy orders use `track_only` without a review mark. Overflow
         still rejects. `track_only` records every hold and permits negative
         available funds. P&L-bound, rate, order-size and position barriers
-        apply in all four modes according to their own rule modes.
+        apply in all four modes according to their own rule modes. A sale of
+        an asset under a position barrier's `maxShort` is bounded by it, not
+        by holdings. A buy within the part of the open short that the asset's
+        positive `incoming`, usually from open buys, does not cover yet is
+        not refused for funds in any mode; only the rest needs money, checked
+        per the mode in force.
 
     SpotFundsLimitModeState:
       type: object
@@ -9670,10 +10204,45 @@ components:
         mode:
           $ref: "#/components/schemas/SpotFundsLimitMode"
 
+    DuplicateOrderLimit:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      description: >
+        When enabled, each submission with at least threshold - 1 earlier matches
+        in the rolling window is rejected with duplicate_order. Rejected orders
+        count. Checks and drop copies do not.
+        Send only enabled false to turn the limit off.
+      properties:
+        enabled:
+          type: boolean
+        threshold:
+          type: integer
+          minimum: 2
+          maximum: 2147483647
+        windowMs:
+          type: integer
+          minimum: 1
+          maximum: 9223372036854
+      oneOf:
+        - properties:
+            enabled:
+              enum: [true]
+          required: [threshold, windowMs]
+        - properties:
+            enabled:
+              enum: [false]
+          not:
+            anyOf:
+              - required: [threshold]
+              - required: [windowMs]
     AccountLimits:
       type: object
-      required: [rateLimits, orderSizeLimits, positionLimits, spotFundsPnlBoundsLimits, spotFundsUnrealizedPnlBoundsLimits, spotFundsTotalPnlBoundsLimits, spotFundsLimitModes]
+      description: An account filter narrows barriers but always includes the realm-wide duplicateOrders setting.
+      required: [duplicateOrders, rateLimits, orderSizeLimits, positionLimits, spotFundsPnlBoundsLimits, spotFundsUnrealizedPnlBoundsLimits, spotFundsTotalPnlBoundsLimits, spotFundsLimitModes]
       properties:
+        duplicateOrders:
+          $ref: "#/components/schemas/DuplicateOrderLimit"
         rateLimits:
           type: array
           description: Rate-limit barriers (always a non-null array).
@@ -9779,11 +10348,18 @@ components:
                   description: Maximum order notional - exact decimal string; empty when unset.
             position:
               type: object
-              required: [maxPosition]
+              required: [maxPosition, maxShort]
               properties:
                 maxPosition:
                   type: string
-                  description: Non-negative exact decimal ceiling in plain notation; zero is valid.
+                  description: >
+                    Ceiling on the absolute position - exact decimal string;
+                    empty when unset. Zero is a value.
+                maxShort:
+                  type: string
+                  description: >
+                    Depth below zero that a sale may reach - exact decimal
+                    string; empty when unset. Zero is a value.
             spotFundsPnlBounds:
               type: object
               description: >
@@ -9939,8 +10515,8 @@ components:
         accountsActive:
           type: integer
           description: >-
-            Accounts that can trade: neither blocked themselves nor members of
-            a blocked group.
+            Accounts with active status and neither an individual block nor a
+            group block.
         groups:
           type: integer
           description: Total account groups.
@@ -10073,8 +10649,13 @@ components:
         plaintextMarketDataKeys:
           type: boolean
           description: >-
-            Credentials are not sealed and at least one market-data source holds
-            a key.
+            Credentials are not sealed and at least one market-data source has
+            a non-empty credential outside its public settings. This includes
+            opaque credentials on BYO and custom sources. Null, blank strings
+            and empty containers do not count. IB connection and contract
+            settings, Bybit category, OANDA accountID and environment, and
+            OpenAlgo url and wsUrl are public settings. Sealing encrypts every
+            record and uses this same rule to count exposed sources.
         sealedAt:
           type: [string, "null"]
           format: date-time
@@ -10163,9 +10744,11 @@ components:
 
     TradingState:
       type: string
-      enum: [running, degraded, unavailable, stopped]
+      enum: [connecting, running, degraded, unavailable, stopped]
       description: |
         Runtime state of a trading connection.
+        - `connecting`: the first stream handshake is pending. The worker
+          accepts send requests.
         - `running`: the connection runs, sends and receives venue updates.
         - `degraded`: the connection runs and sends, but its venue stream is
           failing and reconnecting.
@@ -10189,6 +10772,9 @@ components:
         OpenAlgo's url and wsUrl are non-secret settings returned under settings;
         its API key is write-only.
         An OpenAlgo update that changes url is refused; a changed wsUrl must carry apiKey.
+        Kraken spot uses {apiKey, apiSecret} in live mode only. Bitget spot
+        uses {apiKey, apiSecret, passphrase} with demo keys in paper mode
+        and live keys in live mode.
         OKX uses {apiKey, apiSecret, passphrase, site}, all required.
         site is the OKX site the account is registered on: www.okx.com for
         global accounts, my.okx.com for EEA accounts or app.okx.com for US and
@@ -10199,8 +10785,11 @@ components:
     TradingProvider:
       type: object
       additionalProperties: false
-      required: [type, title, executionPolicy, venueAccounts, verifiesSymbols, searchesSymbols, unlinkedFees, liveOnly]
+      required: [type, title, executionPolicy, venueAccounts, verifiesSymbols, searchesSymbols, unlinkedFees, liveOnly, volumeOrders]
       properties:
+        volumeOrders:
+          type: boolean
+          description: Accepts orders sized in the quote asset. The executed cost never exceeds the order amount.
         executionPolicy:
           type: boolean
           description: Uses Officer execution-policy masks instead of external symbol mappings.
@@ -10331,8 +10920,11 @@ components:
     TradingDestination:
       type: object
       additionalProperties: false
-      required: [connection, label, provider, mode, enabled, venueAccount, state]
+      required: [connection, label, provider, mode, enabled, venueAccount, state, volumeOrders]
       properties:
+        volumeOrders:
+          type: boolean
+          description: Accepts orders sized in the quote asset. The executed cost never exceeds the order amount.
         connection:
           $ref: "#/components/schemas/Id"
         label:
@@ -10459,6 +11051,13 @@ components:
         priceVariant:
           type: string
           enum: [normal, best, worst]
+        commissionPercent:
+          type: string
+          description: >-
+            Commission as a percent of each fill's trade value, in the quote
+            asset: "0.1" means 0.1%; absent or "0" means none; use a plain decimal
+            string from 0 to 100, no exponent or minus sign, at most 26 decimal places.
+            Charged on every fill without advance reservation; forbidden for infinite rest.
         fills:
           type: integer
           enum: [2, 3]
@@ -10501,6 +11100,7 @@ components:
             anyOf:
               - required: [fills]
               - required: [priceVariant]
+              - required: [commissionPercent]
 
     TestExecutionPolicy:
       type: object
@@ -10512,7 +11112,7 @@ components:
           description: >-
             Checked from top to bottom against Officer asset codes, without
             external symbol mappings. The first matching mask wins. An unknown
-            symbol is refused with test_policy_no_match.
+            symbol is refused with execution_policy_no_match.
           items:
             $ref: "#/components/schemas/TestExecutionRule"
 
@@ -10888,7 +11488,7 @@ components:
         type:
           type: string
           description: Provider type identifier.
-          enum: [ib, binance, kraken, coinbase, alpaca, okx, bybit, oanda, finnhub, openalgo, byo, mock]
+          enum: [ib, binance, kraken, coinbase, alpaca, okx, bitget, bybit, oanda, finnhub, openalgo, byo, mock]
         title:
           type: string
 
@@ -10906,13 +11506,18 @@ components:
         provider:
           type: string
           description: Provider discriminator.
-          enum: [ib, binance, kraken, coinbase, alpaca, okx, bybit, oanda, finnhub, openalgo, byo, mock]
+          enum: [ib, binance, kraken, coinbase, alpaca, okx, bitget, bybit, oanda, finnhub, openalgo, byo, mock]
         label:
           type: string
           description: Unique human-readable label shown in the operator panel.
         credentials:
           type: string
-          description: Opaque provider-specific connection settings JSON.
+          description: >-
+            Provider-specific connection settings JSON. IB and Bybit accept
+            null for no settings. IB, Bybit, OANDA and Finnhub match field
+            names without regard to case, including fields of IB contract
+            overrides, and refuse unknown fields and names that differ only by
+            case. Alpaca and OpenAlgo require exact field names.
         enabled:
           type: boolean
           description: Whether the source instance should start enabled.
@@ -10958,6 +11563,7 @@ components:
             - coinbase
             - alpaca
             - okx
+            - bitget
             - bybit
             - oanda
             - finnhub
@@ -11025,7 +11631,7 @@ components:
       properties:
         level:
           type: string
-          description: Severity level (e.g. `info`, `warn`, `error`).
+          enum: [info, warn, error]
         code:
           type: string
           description: Machine-readable diagnostic code.
@@ -11372,7 +11978,12 @@ components:
           description: Exact decimal string.
         price:
           type: string
-          description: Exact decimal string. Omit for market orders.
+          description: >
+            Exact decimal string. Omit for market orders. A market buy given as
+            a quantity is checked and reserved at the mark price plus 15%, or at
+            the ask if the ask is higher, so an account that can pay the market
+            price but not that one lacks funds, and the funds mode decides the
+            order.
 
     SubmitMode:
       type: string
@@ -11428,7 +12039,11 @@ components:
                     GTC, IOC or FOK for a limit order and an empty object for a
                     market order. Bybit, Coinbase and OKX also require
                     timeInForce GTC, IOC or FOK for a limit order and an empty
-                    object for a market order. eToro uses {} for market or
+                    object for a market order. Kraken accepts GTC or IOC on limits
+                    and {} for market orders. Bitget accepts GTC, IOC or FOK on
+                    limits and {} for market sells. Bitget buys require a limit
+                    price because market buys take a quote budget.
+                    eToro uses {} for market or
                     {"timeInForce":"ioc"} for an IOC limit buy.
                     OpenAlgo requires {"product":"CNC"}
                     or {"product":"MIS"}, with no default or timeInForce field.
@@ -11470,7 +12085,7 @@ components:
           description: Stored venue link; omitted when absent, never null.
         refusal:
           $ref: "#/components/schemas/TestExecutionRefusal"
-          description: Immediate test execution refusal; omitted for venue providers.
+          description: Immediate Execution refusal; omitted for venue providers.
 
     TestExecutionRefusal:
       type: object
@@ -11495,8 +12110,8 @@ components:
         - $ref: "#/components/schemas/OrderSubmissionRequest"
         - type: object
           description: >
-            `price` remains optional at the REST boundary, but the SDK rejects a
-            missing price for drop-copy orders as a validation error.
+            `price` remains optional at the REST boundary, but a drop-copy order
+            without one is created as `rejected`.
           properties:
             id:
               $ref: "#/components/schemas/Id"
@@ -11537,7 +12152,7 @@ components:
         The signed submit decision issued for an order submit. The authorised
         order is referenced by its public id, never a surrogate id.
         `verdict` distinguishes accepted, rejected and review pre-trade decisions.
-        Any verdict other than accept means do not send. Review holds and sends nothing.
+        Only acceptance authorizes venue delivery. A review can hold funds while the order waits.
         Event reproduction may return an empty verdict when the reproduced event
         has no pre-trade verdict, including submitted lifecycle events.
       properties:
@@ -11701,12 +12316,14 @@ components:
     EventReproductionResponse:
       type: object
       description: >
-        The type-specific live API response the robot received for the attested
-        request, omitting alertFailure because the alert outcome is not signed.
+        The response reconstructed from the recorded event. Unsigned alert
+        outcomes are omitted. An execution report preserves the recorded blocks
+        and returns an empty outcomes array because per-asset balance changes
+        are outside the attestation.
         Exactly one facet is populated, matching the request type; the envelope
         is carried verbatim in the response's
         `signedApproval` or `signedAttestation` field.
-        reviewConfirm and reviewForce are exceptions: like submitResponse they
+        Like submitResponse, reviewConfirm and reviewForce
         reproduce the signed decision, carrying neither order nor venueSend, because
         the order and venue outcome are not signed by the decision.
         GET /orders/{id} is authoritative for the current order state.
@@ -11733,11 +12350,9 @@ components:
       required: [requestType, event, attestation, request, response, canonicalApproval, publicKey, eSign, signature, reason]
       description: >
         The controller-facing reproduction bundle for a single order-history
-        event's attestation: what a robot or AI agent received from the live APIs
-        for the request that produced this event, omitting the unsigned
-        alertFailure outcome and assembled from persisted state through the same
-        serializers the live endpoints use so it
-        can never drift from real API output. Only public artifacts appear;
+        event's attestation. The envelope, canonical approval and signature retain
+        their exact bytes. The response is reconstructed from recorded state,
+        omitting the unsigned alertFailure outcome. Only public artifacts appear;
         private key material never does. `attestation`, `request`, `response`,
         `canonicalApproval` and `publicKey` are `null` when the event carries no
         persisted attestation envelope, and `reason` then explains why. When the
@@ -11777,8 +12392,8 @@ components:
             - type: "null"
         response:
           description: >
-            The exact type-specific API response the robot received for this
-            request (envelope verbatim), or `null` when the event has no
+            The reconstructed response with its original envelope, or
+            `null` when the event has no
             attestation, the persisted envelope cannot be decoded, the
             attestation request type is unsupported, or an execution-report
             attestation has no persisted execution report payload.

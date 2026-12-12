@@ -36,7 +36,13 @@ func setRateLimitDetail(key domain.LimitKey, limit domain.LimitRate) domain.Audi
 
 // setPositionLimitDetail renders a position-limit upsert as a short audit detail.
 func setPositionLimitDetail(key domain.LimitKey, limit domain.LimitPosition) domain.AuditDetail {
-	fields := append(axesFields(key), domain.AuditDetailField{Name: "max_position", Value: limit.MaxPosition})
+	fields := axesFields(key)
+	if limit.MaxPosition != "" {
+		fields = append(fields, domain.AuditDetailField{Name: "max_position", Value: limit.MaxPosition})
+	}
+	if limit.MaxShort != "" {
+		fields = append(fields, domain.AuditDetailField{Name: "max_short", Value: limit.MaxShort})
+	}
 	return domain.NewAuditDetail(domain.AuditDetailSetLimit, axesParams(key), fields...)
 }
 
@@ -193,33 +199,36 @@ func marketDataInstrumentToggleDetail(
 
 // submitOrderDetail renders one order submission and its accept/reject
 // disposition. The order is named by its opaque external id.
-func submitOrderDetail(order domain.Order, code domain.AuditDetailCode) domain.AuditDetail {
+func submitOrderDetail(order domain.Order, code domain.AuditDetailCode, fields ...domain.AuditDetailField) domain.AuditDetail {
 	return domain.NewAuditDetail(code, domain.AuditDetailParams{
 		"order":   order.ExternalID.String(),
 		"account": order.Account.String(),
 		"base":    order.BaseAsset,
 		"quote":   order.QuoteAsset,
 		"side":    string(order.Side),
-	})
+	}, fields...)
 }
 
-// executionReportDetail renders one execution report and how many account
-// blocks it produced. extra is the tail a caller appends after the
-// reservation remainder: the overfill and forced-terminal markers.
+func reportReservationFields(kind domain.OrderAmountKind, value string, reportedOrder *domain.Order, over bool) []domain.AuditDetailField {
+	fields := []domain.AuditDetailField{
+		{Name: "reservedAmountBefore", Value: value},
+		{Name: "reservedAmountKind", Value: string(kind)},
+	}
+	if over {
+		fields = append(fields,
+			domain.AuditDetailField{Name: "overfill", Value: "true"},
+			domain.AuditDetailField{Name: "preReportReserveQty", Value: reportedOrder.ReservedQuantity},
+		)
+	}
+	return fields
+}
+
 func executionReportDetail(
 	in domain.ExecutionReportInput,
-	reservationRemainder string,
 	status domain.OrderStatus,
 	blocks int,
-	extra ...domain.AuditDetailField,
+	fields ...domain.AuditDetailField,
 ) domain.AuditDetail {
-	fields := make([]domain.AuditDetailField, 0, 1+len(extra))
-	if reservationRemainder != "" {
-		fields = append(fields, domain.AuditDetailField{
-			Name: "reservationRemainder", Value: reservationRemainder,
-		})
-	}
-	fields = append(fields, extra...)
 	return domain.NewAuditDetail(domain.AuditDetailExecutionReport, domain.AuditDetailParams{
 		"order":     in.Order.String(),
 		"account":   in.Account.String(),

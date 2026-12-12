@@ -52,13 +52,16 @@ type OrderSizeLimitDTO struct {
 	MaxNotional string `json:"maxNotional"`
 }
 
-// PositionLimitDTO carries a non-negative exact decimal ceiling; zero is valid.
+// PositionLimitDTO is the wire shape of a position barrier. The ceilings are
+// exact decimal strings and zero is a value; an unset ceiling is the empty
+// string.
 type PositionLimitDTO struct {
 	Mode        string `json:"mode"`
 	Scope       string `json:"scope"`
 	Account     string `json:"account"`
 	Asset       string `json:"asset"`
 	MaxPosition string `json:"maxPosition"`
+	MaxShort    string `json:"maxShort"`
 }
 
 // SpotFundsPnlBoundsLimitDTO is the wire shape of a currency-valued SpotFunds
@@ -116,7 +119,10 @@ type PutLimitResultDTO struct {
 // AccountLimitsDTO is the per-policy view of typed barriers, an account's or
 // every account's. Each slice is always a non-nil JSON array. The Spot Funds
 // P&L bounds are listed per axis, each under the key of its own policy.
+// It includes the realm-wide duplicate order limit even when barriers are
+// filtered by account.
 type AccountLimitsDTO struct {
+	DuplicateOrders                    domain.DuplicateOrderLimit   `json:"duplicateOrders"`
 	RateLimits                         []RateLimitDTO               `json:"rateLimits"`
 	OrderSizeLimits                    []OrderSizeLimitDTO          `json:"orderSizeLimits"`
 	PositionLimits                     []PositionLimitDTO           `json:"positionLimits"`
@@ -180,6 +186,7 @@ func FromPositionLimitDTO(dto PositionLimitDTO) domain.LimitPosition {
 		Account:     domain.AccountID(dto.Account),
 		Asset:       dto.Asset,
 		MaxPosition: dto.MaxPosition,
+		MaxShort:    dto.MaxShort,
 	}
 }
 
@@ -246,7 +253,7 @@ func ToOrderSizeLimitDTO(l domain.LimitOrderSize) OrderSizeLimitDTO {
 	}
 }
 
-// ToPositionLimitDTO preserves the stored exact decimal ceiling.
+// ToPositionLimitDTO preserves the stored exact decimal ceilings.
 func ToPositionLimitDTO(l domain.LimitPosition) PositionLimitDTO {
 	return PositionLimitDTO{
 		Mode:        string(l.Mode),
@@ -254,6 +261,7 @@ func ToPositionLimitDTO(l domain.LimitPosition) PositionLimitDTO {
 		Account:     string(l.Account),
 		Asset:       l.Asset,
 		MaxPosition: l.MaxPosition,
+		MaxShort:    l.MaxShort,
 	}
 }
 
@@ -300,6 +308,7 @@ func ToAccountLimitsDTO(limits node.AccountLimits) AccountLimitsDTO {
 		modes = append(modes, ToSpotFundsLimitModeLimitDTO(l))
 	}
 	return AccountLimitsDTO{
+		DuplicateOrders:                    limits.DuplicateOrders,
 		RateLimits:                         rates,
 		OrderSizeLimits:                    sizes,
 		PositionLimits:                     positions,

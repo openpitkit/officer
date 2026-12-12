@@ -32,6 +32,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/internal/access"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // The access_credential kinds. Each is also the row id its sealed value is
@@ -76,7 +77,7 @@ func (s *sqliteStore) SetupState(ctx context.Context) (_ access.SetupState, err 
 		return access.SetupState{}, fmt.Errorf("store: unknown setup step %q", step)
 	}
 	if declinedAt.Valid {
-		at, err := parseStoredTime("access_state.encryption_declined_at", declinedAt.String)
+		at, err := relational.ParseStoredTime("access_state.encryption_declined_at", declinedAt.String)
 		if err != nil {
 			return access.SetupState{}, err
 		}
@@ -121,7 +122,7 @@ func (s *sqliteStore) DeclineEncryption(ctx context.Context, at time.Time) (err 
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE access_state
 		 SET encryption_declined_at = COALESCE(encryption_declined_at, ?)
-		 WHERE singleton = 1`, timeStr(at),
+		 WHERE singleton = 1`, relational.TimeString(at),
 	); err != nil {
 		return fmt.Errorf("store: record encryption decline: %w", err)
 	}
@@ -171,7 +172,7 @@ func (s *sqliteStore) commitSetup(
 ) error {
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE access_state SET completed_at = ? WHERE singleton = 1`,
-		timeStr(completedAt),
+		relational.TimeString(completedAt),
 	); err != nil {
 		return fmt.Errorf("store: record setup completion: %w", err)
 	}
@@ -390,17 +391,17 @@ func (s *sqliteStore) Session(
 		return access.Session{}, fmt.Errorf("store: read panel session: %w", err)
 	}
 	session := access.Session{IDHash: idHash}
-	if session.CreatedAt, err = parseStoredTime(
+	if session.CreatedAt, err = relational.ParseStoredTime(
 		"panel_session.created_at", createdAt,
 	); err != nil {
 		return access.Session{}, err
 	}
-	if session.LastSeenAt, err = parseStoredTime(
+	if session.LastSeenAt, err = relational.ParseStoredTime(
 		"panel_session.last_seen_at", lastSeenAt,
 	); err != nil {
 		return access.Session{}, err
 	}
-	if session.ExpiresAt, err = parseStoredTime(
+	if session.ExpiresAt, err = relational.ParseStoredTime(
 		"panel_session.expires_at", expiresAt,
 	); err != nil {
 		return access.Session{}, err
@@ -419,7 +420,7 @@ func (s *sqliteStore) TouchSession(
 	}
 	result, err := db.ExecContext(
 		ctx, `UPDATE panel_session SET last_seen_at = ? WHERE id_hash = ?`,
-		timeStr(lastSeenAt), idHash[:],
+		relational.TimeString(lastSeenAt), idHash[:],
 	)
 	if err != nil {
 		return fmt.Errorf("store: touch panel session: %w", err)
@@ -477,7 +478,7 @@ func (s *sqliteStore) CountSessions(
 		ctx,
 		`SELECT COUNT(*) FROM panel_session
 		 WHERE expires_at > ? AND last_seen_at > ?`,
-		timeStr(expiresAfter), timeStr(seenAfter),
+		relational.TimeString(expiresAfter), relational.TimeString(seenAfter),
 	).Scan(&count); err != nil {
 		return 0, fmt.Errorf("store: count panel sessions: %w", err)
 	}
@@ -618,7 +619,7 @@ func (s *sqliteStore) putAccessCredential(
 		 ON CONFLICT (kind) DO UPDATE SET
 		   value     = excluded.value,
 		   issued_at = excluded.issued_at`,
-		kind, stored, timeStr(issuedAt),
+		kind, stored, relational.TimeString(issuedAt),
 	); err != nil {
 		return fmt.Errorf("store: write access credential %s: %w", kind, err)
 	}
@@ -646,7 +647,7 @@ func (s *sqliteStore) readAccessCredential(
 			"store: read access credential %s: %w", kind, err,
 		)
 	}
-	at, err := parseStoredTime("access_credential.issued_at", issuedAt)
+	at, err := relational.ParseStoredTime("access_credential.issued_at", issuedAt)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -665,7 +666,7 @@ func (s *sqliteStore) readAccessCredential(
 func storeSession(ctx context.Context, tx *sql.Tx, session access.Session) error {
 	if _, err := tx.ExecContext(
 		ctx, `DELETE FROM panel_session WHERE expires_at <= ?`,
-		timeStr(session.CreatedAt),
+		relational.TimeString(session.CreatedAt),
 	); err != nil {
 		return fmt.Errorf("store: delete expired panel sessions: %w", err)
 	}
@@ -673,8 +674,8 @@ func storeSession(ctx context.Context, tx *sql.Tx, session access.Session) error
 		ctx,
 		`INSERT INTO panel_session (id_hash, created_at, last_seen_at, expires_at)
 		 VALUES (?, ?, ?, ?)`,
-		session.IDHash[:], timeStr(session.CreatedAt),
-		timeStr(session.LastSeenAt), timeStr(session.ExpiresAt),
+		session.IDHash[:], relational.TimeString(session.CreatedAt),
+		relational.TimeString(session.LastSeenAt), relational.TimeString(session.ExpiresAt),
 	); err != nil {
 		return fmt.Errorf("store: insert panel session: %w", err)
 	}

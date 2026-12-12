@@ -23,6 +23,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { CredentialStorage } from "@/api/types";
 import type { LoadState } from "@/api/usePolling";
 import { UnsealedKeysWarning } from "@/components/venues";
+import { allowAllAuth, AuthProvider } from "@/framework";
 import i18n from "@/i18n";
 
 function ready(credentialsSealed: boolean): LoadState<CredentialStorage> {
@@ -39,13 +40,21 @@ function ready(credentialsSealed: boolean): LoadState<CredentialStorage> {
   };
 }
 
-function renderWarning(storage: LoadState<CredentialStorage>) {
+/** Renders the warning under a host that allows every route except `denied`. */
+function renderWarning(
+  storage: LoadState<CredentialStorage>,
+  denied: string[] = [],
+) {
   return render(
-    <I18nextProvider i18n={i18n}>
-      <MemoryRouter>
-        <UnsealedKeysWarning storage={storage} />
-      </MemoryRouter>
-    </I18nextProvider>,
+    <AuthProvider
+      value={{ ...allowAllAuth, can: (id) => !denied.includes(id) }}
+    >
+      <I18nextProvider i18n={i18n}>
+        <MemoryRouter>
+          <UnsealedKeysWarning storage={storage} />
+        </MemoryRouter>
+      </I18nextProvider>
+    </AuthProvider>,
   );
 }
 
@@ -95,6 +104,14 @@ describe("UnsealedKeysWarning", () => {
       "Checking whether stored keys are encrypted…",
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("renders nothing, not even a running check, while the host denies credential-storage.get", () => {
+    const { container } = renderWarning(
+      { state: "loading", data: null, error: null },
+      ["credential-storage.get"],
+    );
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("renders nothing when sealed", () => {

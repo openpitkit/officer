@@ -36,8 +36,8 @@ func TestEmbeddedMigrationSourceRendersCanonicalSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrations: %v", err)
 	}
-	if len(migrations) != 3 {
-		t.Fatalf("migration count = %d, want 3", len(migrations))
+	if len(migrations) != 4 {
+		t.Fatalf("migration count = %d, want 4", len(migrations))
 	}
 	text := migrations[0].SQL
 	for _, want := range []string{"TEST_PK", "TEST_XID", "TEST_BOOL", "TEST_DECIMAL"} {

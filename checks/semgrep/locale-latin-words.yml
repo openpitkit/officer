@@ -81,8 +81,8 @@ rules:
         | Spot\ Funds | eSign | Tape | Ladder | BYO | Mock
         | Interactive\ Brokers | IB\ Gateway | IB | TWS | IEX
         | Alpaca | Binance | Bybit\ Global | Bybit\ EU | Bybit
-        | Coinbase\ Exchange | Coinbase | Kraken | eToro
-        | OKX | OANDA | Finnhub | OpenAlgo
+        | Coinbase\ Exchange | Coinbase | Kraken | Bitget | eToro
+        | OKX | OANDA | Finnhub | OpenAlgo | Execution
         | NSE | BSE
         | Claude\ Desktop | Claude\ Agent\ Skill | Claude\ Skill | Claude
         | Docker\ Desktop
@@ -103,7 +103,7 @@ rules:
         | P&L | PX | QTY | NTL | MTM | TIF | CCY
         | STK | CASH | OPT | FUT | IND | CRYPTO
         | DAY | GTC | OPG | CLS | IOC | FOK | CNC | MIS
-        | BTC | USDT | USDC | USD | EUR | AAPL | BTCUSDT | EUR_USD | YYYYMMDD
+        | BTC | BGB | USDT | USDC | USD | EUR | AAPL | BTCUSDT | EUR_USD | YYYYMMDD
         | v2 | v5 | v20
         # Domain identifiers: wire and configuration names, never translated.
         | rate_limit | order_size_limit | spot_funds_pnl_bounds_kill_switch

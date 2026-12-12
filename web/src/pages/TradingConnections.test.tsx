@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as VenuesModule from "@/components/venues";
+import type * as TypesModule from "@/api/types";
 import {
   act,
   fireEvent,
@@ -63,6 +65,7 @@ import zhTrading from "@/i18n/locales/zh-CN/trading.json";
 import { setAccountScope } from "@/lib/accountScope";
 import { TradingConnections } from "@/pages/TradingConnections";
 import { accountRow, jsonResponse, renderWithApi } from "@/test/apiClient";
+import { chooseDialogOption } from "@/test/pageHelpers";
 import { holdPolling } from "@/test/polling";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { ThemeProvider } from "@/theme/ThemeProvider";
@@ -80,38 +83,32 @@ const venueWiring = vi.hoisted(() => ({
 }));
 
 vi.mock("@/components/venues", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/components/venues")>();
+  const actual = await importOriginal<typeof VenuesModule>();
   return {
     ...actual,
     SymbolSearchPanel(
-      props: import("@/components/venues").SymbolSearchPanelProps<
-        import("@/api/types").TradingSymbolSearch["matches"][number]
+      props: VenuesModule.SymbolSearchPanelProps<
+        TypesModule.TradingSymbolSearch["matches"][number]
       >,
     ) {
       venueWiring.search(props);
       return <actual.SymbolSearchPanel {...props} />;
     },
-    InstrumentDraftRow(
-      props: import("@/components/venues").InstrumentDraftRowProps,
-    ) {
+    InstrumentDraftRow(props: VenuesModule.InstrumentDraftRowProps) {
       venueWiring.draft(props);
       return <actual.InstrumentDraftRow {...props} />;
     },
-    VerifyResult(props: import("@/components/venues").VerifyResultProps) {
+    VerifyResult(props: VenuesModule.VerifyResultProps) {
       venueWiring.verdict(props);
       return <actual.VerifyResult {...props} />;
     },
     InstrumentsTable(
-      props: import("@/components/venues").InstrumentsTableProps<
-        import("@/api/types").TradingInstrument
-      >,
+      props: VenuesModule.InstrumentsTableProps<TypesModule.TradingInstrument>,
     ) {
       venueWiring.table(props);
       return <actual.InstrumentsTable {...props} />;
     },
-    DeleteInstrumentDialog(
-      props: import("@/components/venues").DeleteInstrumentDialogProps,
-    ) {
+    DeleteInstrumentDialog(props: VenuesModule.DeleteInstrumentDialogProps) {
       venueWiring.deletion(props);
       return <actual.DeleteInstrumentDialog {...props} />;
     },
@@ -129,7 +126,7 @@ vi.mock("@/components/venues", async (importOriginal) => {
       venueWiring.header(props);
       return <actual.VenueCardHeader {...props} />;
     },
-    VenueAccessList(props: import("@/components/venues").VenueAccessListProps) {
+    VenueAccessList(props: VenuesModule.VenueAccessListProps) {
       venueWiring.access(props);
       return <actual.VenueAccessList {...props} />;
     },
@@ -137,6 +134,7 @@ vi.mock("@/components/venues", async (importOriginal) => {
 });
 
 const provider: TradingProvider = {
+  volumeOrders: false,
   executionPolicy: false,
   type: "alpaca",
   title: "Alpaca",
@@ -234,7 +232,8 @@ function storage(sealed: boolean): CredentialStorage {
   };
 }
 
-function renderTrading() {
+/** Renders the page under a host that allows every route except `denied`. */
+function renderTrading(denied: string[] = []) {
   return renderWithApi(
     <I18nextProvider i18n={i18n}>
       <MemoryRouter>
@@ -250,7 +249,7 @@ function renderTrading() {
         </ThemeProvider>
       </MemoryRouter>
     </I18nextProvider>,
-    { api },
+    { api, auth: { can: (routeId) => !denied.includes(routeId) } },
   );
 }
 
@@ -743,6 +742,34 @@ describe("Trading connections", () => {
     ).toBeInTheDocument();
   });
 
+  it.each(["paper", "live"] as const)(
+    "marks a disabled %s connection as danger and an enabled one as ok",
+    async (mode) => {
+      snapshot.connections = [
+        connection({ id: "off", label: "Off", mode }),
+        connection({ id: "on", label: "On", mode, enabled: true }),
+      ];
+      renderTrading();
+      const badge = { selector: "[data-slot=badge]" };
+      const off = await card("Off", false);
+      expect(off.getByText("Disabled", badge)).toHaveClass(
+        "text-[var(--danger)]",
+      );
+      const on = await card("On", false);
+      expect(on.getByText("Enabled", badge)).toHaveClass("text-[var(--ok)]");
+    },
+  );
+
+  it("waits for the first stream report before showing Running", async () => {
+    snapshot.connections = [connection({ enabled: true, state: "connecting" })];
+    renderTrading();
+    const scope = await card();
+    expect(scope.getByText("Connecting", { exact: true })).toBeInTheDocument();
+    expect(
+      scope.queryByText("Running", { exact: true }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows a degraded connection's warn state, error and diagnostics", async () => {
     snapshot.connections = [
       connection({
@@ -1002,12 +1029,12 @@ describe("Trading connections", () => {
         .map((link) => [link.textContent, link.getAttribute("href")]),
     ).toEqual([
       [
-        "Video: the test connection",
-        "https://www.youtube.com/watch?v=2ke1H6TuN0E",
-      ],
-      [
         "Video: a paper account first",
         "https://www.youtube.com/watch?v=LgDSHpEeHpo",
+      ],
+      [
+        "Video: connecting a broker",
+        "https://www.youtube.com/watch?v=akAtTsTZ0NA",
       ],
       [
         "Video: Bybit, OKX and Coinbase connections",
@@ -1111,10 +1138,10 @@ describe("Trading connections", () => {
     );
   });
 
-  it("checks a test connection without showing the fresh identity or venue status", async () => {
+  it("checks an Execution connection without showing the fresh identity or venue status", async () => {
     const user = userEvent.setup();
     snapshot.connections = [
-      connection({ executionPolicy: true, venueIdentity: "test:stored" }),
+      connection({ executionPolicy: true, venueIdentity: "execution:stored" }),
     ];
     api.fetchTestExecutionPolicy.mockResolvedValue({
       connection: "alpaca-1",
@@ -1122,7 +1149,7 @@ describe("Trading connections", () => {
       rules: [],
     });
     api.checkTradingConnection.mockResolvedValue({
-      venueIdentity: "test:fresh-check",
+      venueIdentity: "execution:fresh-check",
       venueStatus: "",
     });
     renderTrading();
@@ -1137,9 +1164,9 @@ describe("Trading connections", () => {
       "alpaca-1",
     );
     expect(await scope.findByRole("status")).toHaveTextContent(
-      "Check passed: test execution reaches no venue and needs no keys.",
+      "Check passed: execution reaches no venue and needs no keys.",
     );
-    expect(screen.queryByText(/test:fresh-check/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/execution:fresh-check/)).not.toBeInTheDocument();
     expect(screen.queryByText(/· status/)).not.toBeInTheDocument();
   });
 
@@ -1617,7 +1644,7 @@ describe("Trading connections", () => {
     expect(venueWiring.search).toHaveBeenLastCalledWith(
       expect.objectContaining({
         label: "Resolve symbol at this venue",
-        placeholder: "Type BTC, BTC/USD or AAPL",
+        placeholder: "Type AAPL, BTC or BTC/USD",
         noResultsText: "No matching symbols at this venue",
         searched: false,
         results: [],
@@ -1845,6 +1872,7 @@ describe("Trading connections", () => {
           quoteAsset: "USD",
           enabled: true,
         },
+        "reject",
       );
       await waitFor(() => expect(symbol).toHaveValue(""));
       expect(base).toHaveValue("");
@@ -2420,6 +2448,7 @@ describe("Trading connections", () => {
         quoteAsset: "USD",
         enabled: true,
       },
+      "reject",
     );
     await waitFor(() =>
       expect(api.fetchTrading.mock.calls.length).toBeGreaterThan(
@@ -2447,6 +2476,7 @@ describe("Trading connections", () => {
           quoteAsset: "USD",
           enabled: true,
         },
+        "reject",
       ],
       [
         "alpaca-1",
@@ -2456,6 +2486,7 @@ describe("Trading connections", () => {
           quoteAsset: "USD",
           enabled: true,
         },
+        "reject",
       ],
     ]);
   });
@@ -2711,15 +2742,25 @@ describe("Trading connections", () => {
         quoteAsset: "USD",
         enabled: true,
       },
+      "reject",
     );
     expect(form.getByPlaceholderText("External symbol")).toHaveValue("AAPL");
     expect(api.fetchTrading.mock.calls.length).toBe(callsBeforeSave);
   });
 
-  // As on a market-data feed, the server creates an asset Officer does not
-  // know yet, so the panel saves once and creates nothing itself.
-  it("adds an instrument with an unknown asset in one save, as a feed does", async () => {
+  it("confirms both instrument assets before retrying the same mapping", async () => {
     const user = userEvent.setup();
+    const missing = new ApiError(
+      "missing BTC",
+      "asset_missing",
+      404,
+      undefined,
+      undefined,
+      "BTC",
+    );
+    api.upsertTradingInstrument
+      .mockRejectedValueOnce(missing)
+      .mockRejectedValueOnce(missing);
     renderTrading();
     const scope = await card();
     const form = within(scope.getByRole("region", { name: "Instruments" }));
@@ -2729,11 +2770,28 @@ describe("Trading connections", () => {
     await user.type(form.getByPlaceholderText("Base"), "BTC");
     await user.clear(quote);
     await user.type(quote, "USDT");
-    await user.click(form.getByRole("button", { name: "Add instrument" }));
+    const save = form.getByRole("button", { name: "Add instrument" });
+    const calls = api.fetchTrading.mock.calls.length;
+    await user.click(save);
+    const consent = await screen.findByRole("alertdialog");
+    await user.click(within(consent).getByRole("button", { name: "Cancel" }));
+    expect(api.fetchTrading.mock.calls).toHaveLength(calls);
+    expect(form.getByPlaceholderText("External symbol")).toHaveValue(
+      "BTC/USDT",
+    );
+    await user.click(save);
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+      "BTC, USDT",
+    );
+    expect(api.upsertTradingInstrument).toHaveBeenCalledTimes(2);
+    await user.click(
+      screen.getByRole("button", { name: "Create missing assets" }),
+    );
     await waitFor(() =>
       expect(form.getByPlaceholderText("External symbol")).toHaveValue(""),
     );
-    expect(api.upsertTradingInstrument).toHaveBeenCalledExactlyOnceWith(
+    expect(api.upsertTradingInstrument).toHaveBeenNthCalledWith(
+      1,
       "alpaca-1",
       {
         externalSymbol: "BTC/USDT",
@@ -2741,6 +2799,13 @@ describe("Trading connections", () => {
         quoteAsset: "USDT",
         enabled: true,
       },
+      "reject",
+    );
+    expect(api.upsertTradingInstrument).toHaveBeenNthCalledWith(
+      3,
+      "alpaca-1",
+      api.upsertTradingInstrument.mock.calls[0][1],
+      "create",
     );
     expect(api.createAsset).not.toHaveBeenCalled();
     expect(quote).toHaveValue("USD");
@@ -2783,6 +2848,7 @@ describe("Trading connections", () => {
         quoteAsset: "USD",
         enabled: false,
       },
+      "reject",
     );
     await waitFor(() =>
       expect(form.getByRole("button", { name: "Enabled" })).toBeInTheDocument(),
@@ -2832,6 +2898,7 @@ describe("Trading connections", () => {
     expect(api.upsertTradingInstrument).toHaveBeenCalledExactlyOnceWith(
       "alpaca-1",
       { ...instrument, enabled: false },
+      "reject",
     );
     await waitFor(() =>
       expect(api.fetchTrading.mock.calls.length).toBeGreaterThan(
@@ -3516,7 +3583,12 @@ describe("Trading connections", () => {
     expect(api.setTradingFeeAccount).not.toHaveBeenCalled();
     const callsBeforeCreate = api.fetchTrading.mock.calls.length;
     await user.click(create);
-    expect(api.createAccount).toHaveBeenCalledExactlyOnceWith("new-fees");
+    expect(api.createAccount).toHaveBeenCalledExactlyOnceWith(
+      "new-fees",
+      "",
+      "",
+      "reject",
+    );
     expect(api.setTradingFeeAccount).toHaveBeenCalledExactlyOnceWith(
       "alpaca-1",
       "new-fees",
@@ -3554,7 +3626,12 @@ describe("Trading connections", () => {
     expect(
       await scope.findByText("Account creation forbidden"),
     ).toBeInTheDocument();
-    expect(api.createAccount).toHaveBeenCalledExactlyOnceWith("new-fees");
+    expect(api.createAccount).toHaveBeenCalledExactlyOnceWith(
+      "new-fees",
+      "",
+      "",
+      "reject",
+    );
     expect(api.setTradingFeeAccount).not.toHaveBeenCalled();
     expect(api.fetchTrading.mock.calls.length).toBe(callsBeforeCreate);
   });
@@ -4215,8 +4292,8 @@ describe("Trading connections while accounts are hidden", () => {
   });
 });
 
-describe("Test execution policy", () => {
-  const connectionId = "test/desk #1";
+describe("Execution rules", () => {
+  const connectionId = "execution/desk #1";
   const transport = vi.fn<typeof fetch>();
   let state: TestExecutionPolicyState;
   let putProblem: object | null;
@@ -4227,8 +4304,8 @@ describe("Test execution policy", () => {
         provider,
         {
           ...provider,
-          type: "test",
-          title: "Test",
+          type: "execution",
+          title: "Execution",
           executionPolicy: true,
           unlinkedFees: false,
         },
@@ -4237,8 +4314,8 @@ describe("Test execution policy", () => {
         connection(),
         connection({
           id: connectionId,
-          label: "Test desk",
-          provider: "test",
+          label: "Execution desk",
+          provider: "execution",
           executionPolicy: true,
           secrets: {},
         }),
@@ -4283,9 +4360,9 @@ describe("Test execution policy", () => {
 
   async function loadedPolicy() {
     renderTrading();
-    await card("Test desk");
+    await card("Execution desk");
     const section = within(
-      await screen.findByRole("region", { name: "Test execution policy" }),
+      await screen.findByRole("region", { name: "Execution rules" }),
     );
     await section.findByRole("group", { name: "Rule 1" });
     for (const expand of section.getAllByRole("button", { name: "Expand" }))
@@ -4330,11 +4407,20 @@ describe("Test execution policy", () => {
     expect(seconds).toHaveAttribute("inputmode", "numeric");
     await user.clear(seconds);
     await user.type(seconds, "1");
-    for (const invalid of ["1,25", "1.25", "-2"]) {
+    for (const invalid of ["1,25", "1.25", "-2", "1e3"]) {
       await user.tripleClick(seconds);
       await user.paste(invalid);
-      expect(seconds).toHaveValue("1");
+      expect(seconds).toHaveValue(invalid);
+      expect(
+        within(seconds.parentElement!.parentElement!).getAllByText(
+          "Enter a whole number, such as 10: digits only.",
+        ),
+      ).toHaveLength(1);
+      await user.click(section.getByRole("button", { name: "Save" }));
+      expect(putRequests()).toHaveLength(0);
     }
+    await user.clear(seconds);
+    await user.type(seconds, "1");
     await user.keyboard("{ArrowDown}");
     expect(seconds).toHaveValue("1");
     await user.keyboard("{ArrowUp}");
@@ -4350,7 +4436,7 @@ describe("Test execution policy", () => {
     const section = await loadedPolicy();
     const venue = await card("Alpaca paper", false);
     expect(
-      venue.queryByRole("region", { name: "Test execution policy" }),
+      venue.queryByRole("region", { name: "Execution rules" }),
     ).not.toBeInTheDocument();
     expect(api.fetchTestExecutionPolicy).toHaveBeenCalledExactlyOnceWith(
       connectionId,
@@ -4358,33 +4444,36 @@ describe("Test execution policy", () => {
     );
     expect(
       section.getByText(/Rules are checked from top to bottom/),
-    ).toHaveTextContent("test_policy_no_match");
+    ).toHaveTextContent("execution_policy_no_match");
     expect(
       section.getByText(/Keep exactly one enabled market-data instrument/),
-    ).toHaveTextContent("test_quote_ambiguous");
+    ).toHaveTextContent("execution_quote_ambiguous");
     expect(
       section.getByText(/Keep exactly one enabled market-data instrument/),
     ).toHaveTextContent("Restart feeds");
-    expect(section.getByRole("link", { name: "Market Data" })).toHaveAttribute(
+    expect(section.getByRole("link", { name: "Market data" })).toHaveAttribute(
       "href",
       "/market-data",
     );
-    const testCard = await card("Test desk");
-    expect(testCard.getByText("Paper")).toBeInTheDocument();
     expect(
-      testCard.getByText("Test", { selector: "span" }),
+      section.getByRole("list", { name: "Execution rules" }),
+    ).toBeInTheDocument();
+    const executionCard = await card("Execution desk");
+    expect(executionCard.getByText("Paper")).toBeInTheDocument();
+    expect(
+      executionCard.getByText("Execution", { selector: "span" }),
     ).toBeInTheDocument();
     expect(
-      testCard.queryByLabelText("External symbol"),
+      executionCard.queryByLabelText("External symbol"),
     ).not.toBeInTheDocument();
   });
 
   it("starts saved rules collapsed and preserves expansion when the connection is closed", async () => {
     const user = userEvent.setup();
     renderTrading();
-    const scope = await card("Test desk");
+    const scope = await card("Execution desk");
     const section = within(
-      await scope.findByRole("region", { name: "Test execution policy" }),
+      await scope.findByRole("region", { name: "Execution rules" }),
     );
     const first = within(await section.findByRole("group", { name: "Rule 1" }));
     const second = within(section.getByRole("group", { name: "Rule 2" }));
@@ -4400,7 +4489,7 @@ describe("Test execution policy", () => {
       second.getByRole("button", { name: "Move rule 2 up" }),
     ).toBeVisible();
     await user.click(first.getByRole("button", { name: "Expand" }));
-    const toggle = scope.getByRole("button", { name: "Test desk" });
+    const toggle = scope.getByRole("button", { name: "Execution desk" });
     await user.click(toggle);
     await user.click(toggle);
     expect(first.getByLabelText("Base asset mask")).toBeVisible();
@@ -4476,7 +4565,7 @@ describe("Test execution policy", () => {
     await section.findByText("Saved revision 2");
     expect(putRequests()).toHaveLength(1);
     expect(putRequests()[0][0]).toBe(
-      "/app/api/v1/trading/connections/test%2Fdesk%20%231/test-policy",
+      "/app/api/v1/trading/connections/execution%2Fdesk%20%231/test-policy",
     );
     expect(JSON.parse(putRequests()[0][1]!.body as string)).toEqual({
       rules: [
@@ -4564,6 +4653,185 @@ describe("Test execution policy", () => {
     expect(
       section.queryByRole("group", { name: "Market-order price variant" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows a saved commission and sends an edited one as typed", async () => {
+    state.rules[0].commissionPercent = "0.10";
+    const original = structuredClone(state.rules);
+    const user = userEvent.setup();
+    const section = await loadedPolicy();
+    const first = within(section.getByRole("group", { name: "Rule 1" }));
+    const commission = first.getByRole("textbox", { name: "Commission, %" });
+    expect(commission).toHaveValue("0.10");
+    await user.click(section.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putRequests()).toHaveLength(1));
+    expect(JSON.parse(putRequests()[0][1]!.body as string)).toEqual({
+      rules: original,
+    });
+    await user.clear(commission);
+    await user.type(commission, "0.2500");
+    await user.click(section.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putRequests()).toHaveLength(2));
+    expect(JSON.parse(putRequests()[1][1]!.body as string)).toEqual({
+      rules: [{ ...original[0], commissionPercent: "0.2500" }, original[1]],
+    });
+  });
+
+  it("omits a cleared commission", async () => {
+    const original = structuredClone(state.rules);
+    state.rules[0].commissionPercent = "0.1";
+    const user = userEvent.setup();
+    const section = await loadedPolicy();
+    const first = within(section.getByRole("group", { name: "Rule 1" }));
+    const commission = first.getByRole("textbox", { name: "Commission, %" });
+    await user.click(
+      within(commission.parentElement!).getByRole("button", {
+        name: "Clear field",
+      }),
+    );
+    expect(commission).toHaveValue("");
+    expect(commission).toBeValid();
+    await user.click(section.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putRequests()).toHaveLength(1));
+    expect(JSON.parse(putRequests()[0][1]!.body as string)).toEqual({
+      rules: original,
+    });
+  });
+
+  it.each([
+    [
+      "abc",
+      "Enter a number such as 1234.5: a point for decimals, no commas or spaces.",
+    ],
+    ["-1", "Enter the number without a plus or minus sign."],
+    [
+      "100.1",
+      "Rule 1: enter a number from 0 to 100 in the field “Commission, %”.",
+    ],
+  ])(
+    "refuses commission %s under the field and sends nothing",
+    async (value, refusal) => {
+      const user = userEvent.setup();
+      const section = await loadedPolicy();
+      const first = within(section.getByRole("group", { name: "Rule 1" }));
+      const commission = first.getByRole("textbox", { name: "Commission, %" });
+      await user.type(commission, value);
+      expect(commission).toBeInvalid();
+      expect(commission).toHaveAccessibleDescription(refusal);
+      await user.click(section.getByRole("button", { name: "Save" }));
+      expect(section.getByRole("alert")).toHaveTextContent(
+        "Rule 1: enter a number from 0 to 100 in the field “Commission, %”.",
+      );
+      expect(
+        section.getByRole("button", { name: "Go to rule 1" }),
+      ).toBeVisible();
+      expect(commission).toHaveValue(value);
+      expect(putRequests()).toHaveLength(0);
+    },
+  );
+
+  it("lets the operator step a commission out of its range and back", async () => {
+    const refusal =
+      "Rule 1: enter a number from 0 to 100 in the field “Commission, %”.";
+    const user = userEvent.setup();
+    const section = await loadedPolicy();
+    const first = within(section.getByRole("group", { name: "Rule 1" }));
+    const commission = first.getByRole("textbox", { name: "Commission, %" });
+    await user.type(commission, "96");
+    expect(commission).toBeValid();
+    await user.keyboard("{ArrowUp}");
+    expect(commission).toHaveValue("101");
+    expect(commission).toBeInvalid();
+    expect(commission).toHaveAccessibleDescription(refusal);
+    expect(first.getByText(refusal)).toBeVisible();
+    await user.click(section.getByRole("button", { name: "Save" }));
+    expect(section.getByRole("alert")).toHaveTextContent(refusal);
+    expect(putRequests()).toHaveLength(0);
+    await user.click(commission);
+    await user.keyboard("{ArrowDown}");
+    expect(commission).toHaveValue("91");
+    expect(commission).toBeValid();
+    expect(commission).not.toHaveAccessibleDescription();
+    expect(first.queryByText(refusal)).not.toBeInTheDocument();
+    await user.click(section.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putRequests()).toHaveLength(1));
+    expect(
+      JSON.parse(putRequests()[0][1]!.body as string).rules[0]
+        .commissionPercent,
+    ).toBe("91");
+  });
+
+  it.each(["0", "100", "100.00"])(
+    "accepts commission %s at the edge of its range",
+    async (value) => {
+      const user = userEvent.setup();
+      const section = await loadedPolicy();
+      const first = within(section.getByRole("group", { name: "Rule 1" }));
+      const commission = first.getByRole("textbox", { name: "Commission, %" });
+      await user.type(commission, value);
+      expect(commission).toBeValid();
+      await user.click(section.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(putRequests()).toHaveLength(1));
+      expect(
+        JSON.parse(putRequests()[0][1]!.body as string).rules[0]
+          .commissionPercent,
+      ).toBe(value);
+    },
+  );
+
+  it.each(["0.1", "abc"])(
+    "infinite rest neither shows, checks nor sends commission %s",
+    async (value) => {
+      state.rules = [state.rules[1]];
+      const user = userEvent.setup();
+      const section = await loadedPolicy();
+      await user.type(
+        section.getByRole("textbox", { name: "Commission, %" }),
+        value,
+      );
+      await user.click(
+        section.getByRole("radio", { name: "Without automatic execution" }),
+      );
+      expect(section.queryByLabelText("Commission, %")).not.toBeInTheDocument();
+      await user.click(section.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(putRequests()).toHaveLength(1));
+      expect(JSON.parse(putRequests()[0][1]!.body as string)).toEqual({
+        rules: [
+          {
+            mask: { baseAsset: "MSFT", quoteAsset: "EUR" },
+            mode: "rest",
+            wait: { kind: "infinite" },
+          },
+        ],
+      });
+    },
+  );
+
+  it("shows a server refusal of the commission under the field's name", async () => {
+    putProblem = {
+      detail: "commissionPercent has too many decimal places",
+      errors: [
+        {
+          code: "validation",
+          constraint: "format",
+          pointer: "/rules/0/commissionPercent",
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    const section = await loadedPolicy();
+    const first = within(section.getByRole("group", { name: "Rule 1" }));
+    await user.type(
+      first.getByRole("textbox", { name: "Commission, %" }),
+      "0.000000000000000000000000001",
+    );
+    await user.click(section.getByRole("button", { name: "Save" }));
+    expect(
+      await first.findByText(
+        "Commission, %: commissionPercent has too many decimal places",
+      ),
+    ).toBeVisible();
+    expect(putRequests()).toHaveLength(1);
   });
 
   it("blocks an incomplete mask before PUT, scrolls to the error and keeps the operator input", async () => {
@@ -4804,15 +5072,13 @@ describe("Test execution policy", () => {
     state.rules = [];
     const user = userEvent.setup();
     renderTrading();
-    await card("Test desk");
+    await card("Execution desk");
     const section = within(
-      await screen.findByRole("region", { name: "Test execution policy" }),
+      await screen.findByRole("region", { name: "Execution rules" }),
     );
     await section.findByText("No execution rules");
     expect(
-      section.getByText(
-        "This policy is empty. Orders have no matching rule and are refused.",
-      ),
+      section.getByText("Orders have no matching rule and are refused."),
     ).toBeInTheDocument();
     expect(section.queryByLabelText("Base asset mask")).not.toBeInTheDocument();
     await user.click(section.getByRole("button", { name: "Save" }));
@@ -4842,12 +5108,12 @@ describe("Test execution policy", () => {
     );
     const user = userEvent.setup();
     renderTrading();
-    await card("Test desk");
+    await card("Execution desk");
     const section = within(
-      await screen.findByRole("region", { name: "Test execution policy" }),
+      await screen.findByRole("region", { name: "Execution rules" }),
     );
     expect(await section.findByRole("alert")).toHaveTextContent(
-      "Invalid test execution policy",
+      "Invalid execution policy",
     );
     expect(
       section.queryByRole("button", { name: "Save" }),
@@ -4858,7 +5124,7 @@ describe("Test execution policy", () => {
     expect(section.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("has every policy and simulator guide locale key in all five catalogs", () => {
+  it("has every execution rule and Execution guide locale key in all five catalogs", () => {
     function leaves(value: unknown, prefix: string): string[] {
       if (typeof value === "string") return [prefix];
       if (value === null || typeof value !== "object")
@@ -4991,8 +5257,8 @@ describe("OpenAlgo trading connections", () => {
       const key = dialog.getByLabelText("API key");
       expect(url).toHaveValue("");
       expect(wsUrl).toHaveValue("");
-      expect(url).toHaveAttribute("placeholder", "http://127.0.0.1:5000");
-      expect(wsUrl).toHaveAttribute("placeholder", "ws://127.0.0.1:8765");
+      expect(url).not.toHaveAttribute("placeholder");
+      expect(wsUrl).not.toHaveAttribute("placeholder");
       expect(url).not.toHaveAttribute("readonly");
       expect(url).toHaveAccessibleDescription(
         "The REST address identifies this connection and cannot be changed later. To use another address, create a new connection.",
@@ -5128,12 +5394,8 @@ describe("OpenAlgo trading connections", () => {
       target: { value: " ws://openalgo.local:8765 " },
     });
     const save = dialog.getByRole("button", { name: "Save" });
-    expect(save).toBeEnabled();
-    await user.click(save);
-    expect(api.updateTradingConnectionSettings).toHaveBeenCalledExactlyOnceWith(
-      "openalgo-1",
-      { credentials: { wsUrl: "ws://openalgo.local:8765" } },
-    );
+    expect(save).toBeDisabled();
+    expect(api.updateTradingConnectionSettings).not.toHaveBeenCalled();
   });
 
   it("updates a non-empty key and label without sending either unchanged address", async () => {
@@ -5354,19 +5616,27 @@ describe("IB trading connections", () => {
     expect(api.createTradingConnection).not.toHaveBeenCalled();
   });
 
-  it("rejects IB port and client ID edits as whole values", async () => {
+  it("keeps refused IB port and client ID texts and creates nothing until they are corrected", async () => {
     const user = userEvent.setup();
     renderTrading();
     const dialog = await openIBCreate(user);
+    const create = dialog.getByRole("button", { name: "Create" });
     for (const field of ["Port", "Client ID"]) {
       const input = dialog.getByLabelText(field);
       const before = (input as HTMLInputElement).value;
-      for (const value of ["-1", "1.5", "1,5", "1e2"]) {
+      for (const value of ["-1", "1.5", "1,5", "1e3", " 7"]) {
         fireEvent.change(input, { target: { value } });
-        expect(input).toHaveValue(before);
+        expect(input).toHaveValue(value);
+        expect(
+          dialog.getAllByText("Enter a whole number, such as 10: digits only."),
+        ).toHaveLength(1);
+        expect(create).toBeDisabled();
       }
+      await user.type(input, "{Enter}");
+      expect(api.createTradingConnection).not.toHaveBeenCalled();
+      fireEvent.change(input, { target: { value: before } });
+      expect(create).toBeEnabled();
     }
-    expect(dialog.getByRole("button", { name: "Create" })).toBeEnabled();
   });
 
   it("shows Auto for an IB connection without a stored client ID", async () => {
@@ -5547,7 +5817,6 @@ describe("Add trading connection dialog", () => {
   });
 
   it.each([
-    ["test", "Test", "the test connection", "2ke1H6TuN0E"],
     ["bybit", "Bybit", "Bybit, OKX and Coinbase connections", "d4NQ3fGXyww"],
     ["okx", "OKX", "Bybit, OKX and Coinbase connections", "d4NQ3fGXyww"],
     [
@@ -5574,7 +5843,7 @@ describe("Add trading connection dialog", () => {
     ).toHaveAttribute("href", `https://www.youtube.com/watch?v=${id}`);
   });
 
-  it.each(["ib", "binance", "etoro"])(
+  it.each(["execution", "ib", "binance", "etoro"])(
     "shows no guide on the %s venue tile",
     async (type) => {
       const user = userEvent.setup();
@@ -5815,6 +6084,11 @@ describe("Add trading connection dialog", () => {
           name: `Prepare your ${venue.title} account`,
         }),
       ).toBeInTheDocument();
+      expect(
+        dialog.getByText(
+          /^Officer tracks only the orders sent through it and what is recorded in it\./,
+        ),
+      ).toBeVisible();
       expect(dialog.getAllByRole("listitem")).toHaveLength(3);
       for (const text of steps) {
         expect(dialog.getByText(text, { exact: true })).toBeInTheDocument();
@@ -6438,13 +6712,14 @@ describe("Coinbase trading connections", () => {
     expect(pem).toHaveAttribute("rows", "5");
     expect(pem).toHaveClass("font-mono");
     expect(pem).toBeRequired();
-    // Both secrets start masked; each Show reveals only its own field.
-    expect(pem).toHaveClass("[-webkit-text-security:disc]");
+    fireEvent.change(pem, { target: { value: privateKey } });
+    expect(dialog.getByText("*".repeat(16))).toBeInTheDocument();
     const [showKeyId, showSecret] = dialog.getAllByRole("button", {
       name: "Show",
     });
     await user.click(showSecret);
-    expect(pem).not.toHaveClass("[-webkit-text-security:disc]");
+    expect(dialog.queryByText("*".repeat(16))).not.toBeInTheDocument();
+    expect(pem).toHaveValue(privateKey);
     expect(keyId).toHaveAttribute("type", "password");
     await user.click(showKeyId);
     expect(keyId).toHaveAttribute("type", "text");
@@ -6453,7 +6728,8 @@ describe("Coinbase trading connections", () => {
       await user.click(hide);
     }
     expect(keyId).toHaveAttribute("type", "password");
-    expect(pem).toHaveClass("[-webkit-text-security:disc]");
+    expect(dialog.getByText("*".repeat(16))).toBeInTheDocument();
+    await user.clear(pem);
     const create = dialog.getByRole("button", { name: "Create" });
     expect(create).toBeDisabled();
     await user.type(keyId, "  organizations/org/apiKeys/key  ");
@@ -6537,25 +6813,6 @@ describe("Trading provider credential fields", () => {
   const unknownCredentials =
     "This panel does not know the credential fields of this provider.";
 
-  async function chooseConnectionSite(
-    user: ReturnType<typeof userEvent.setup>,
-    trigger: HTMLElement,
-    name: string,
-    inspect?: (options: HTMLElement[]) => void,
-  ) {
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    try {
-      await user.click(trigger);
-      const options = await screen.findAllByRole("option");
-      inspect?.(options);
-      await user.click(screen.getByRole("option", { name }));
-    } finally {
-      focusSpy.mockRestore();
-    }
-  }
-
   async function openProviderCreate(
     user: ReturnType<typeof userEvent.setup>,
     title: string,
@@ -6586,7 +6843,7 @@ describe("Trading provider credential fields", () => {
     await user.type(dialog.getByLabelText("API secret"), "fixture-secret");
     expect(create).toBeDisabled();
     const site = dialog.getByRole("combobox", { name: "Bybit testnet" });
-    await chooseConnectionSite(user, site, "Bybit EU testnet");
+    await chooseDialogOption(user, site, "Bybit EU testnet");
     await user.click(create);
     expect(api.createTradingConnection).toHaveBeenCalledExactlyOnceWith({
       provider: "bybit",
@@ -6621,7 +6878,7 @@ describe("Trading provider credential fields", () => {
       await user.type(input, `  fixture-${name}  `);
       expect(create).toBeDisabled();
     }
-    await chooseConnectionSite(
+    await chooseDialogOption(
       user,
       site,
       "EEA account (my.okx.com)",
@@ -6761,15 +7018,15 @@ describe("Trading provider credential fields", () => {
       }
       expect(save).toBeDisabled();
       if (field === "site") {
-        await chooseConnectionSite(
+        await chooseDialogOption(
           user,
           site,
           "US or Australian account (app.okx.com)",
         );
         expect(save).toBeEnabled();
-        await chooseConnectionSite(user, site, "EEA account (my.okx.com)");
+        await chooseDialogOption(user, site, "EEA account (my.okx.com)");
         expect(save).toBeDisabled();
-        await chooseConnectionSite(
+        await chooseDialogOption(
           user,
           site,
           "US or Australian account (app.okx.com)",
@@ -6846,7 +7103,7 @@ describe("Trading provider credential fields", () => {
     ["trading_access_completion_failed", 500, false],
     ["trading_access_completion_failed", 500, true],
   ] as const)(
-    "re-reads a saved Test connection after %s (%i) and prevents another create (reload fails=%s)",
+    "re-reads a saved Execution connection after %s (%i) and prevents another create (reload fails=%s)",
     async (code, status, reloadFails) => {
       setAccountScope({
         accounts: false,
@@ -6855,13 +7112,18 @@ describe("Trading provider credential fields", () => {
       });
       snapshot = {
         providers: [
-          { ...provider, type: "test", title: "Test", executionPolicy: true },
+          {
+            ...provider,
+            type: "execution",
+            title: "Execution",
+            executionPolicy: true,
+          },
         ],
         connections: [],
       };
       const message =
         code === "trading_access_notification_failed"
-          ? "access change was saved, but its mixed paper/live warning could not be published or delivered; review current access and alerts before retrying"
+          ? "access change was saved, but its trading access warning could not be published or delivered; review current access and alerts before retrying"
           : "access change was saved, but operation completion failed; review current access, alerts and service status before retrying";
       const transport = vi.fn<typeof fetch>(async (_input, init) => {
         const body = JSON.parse(init!.body as string) as { label: string };
@@ -6870,9 +7132,9 @@ describe("Trading provider credential fields", () => {
           connections: [
             ...snapshot.connections,
             connection({
-              id: "test-created",
+              id: "execution-created",
               label: body.label,
-              provider: "test",
+              provider: "execution",
               executionPolicy: true,
               secrets: {},
             }),
@@ -6894,15 +7156,15 @@ describe("Trading provider credential fields", () => {
         return snapshot;
       });
       api.fetchTestExecutionPolicy.mockResolvedValue({
-        connection: "test-created",
+        connection: "execution-created",
         revision: "1",
         rules: [],
       });
       const user = userEvent.setup();
       renderTrading();
-      const dialog = await openProviderCreate(user, "Test");
+      const dialog = await openProviderCreate(user, "Execution");
       await user.clear(dialog.getByLabelText("Label"));
-      await user.type(dialog.getByLabelText("Label"), "Test saved");
+      await user.type(dialog.getByLabelText("Label"), "Execution saved");
       const reads = api.fetchTrading.mock.calls.length;
       await user.click(dialog.getByRole("button", { name: "Create" }));
       expect(await dialog.findByRole("alert")).toHaveTextContent(message);
@@ -6922,65 +7184,81 @@ describe("Trading provider credential fields", () => {
         await user.click(screen.getByRole("button", { name: "Retry" }));
       }
       expect(
-        await screen.findByRole("region", { name: "Test saved" }),
+        await screen.findByRole("region", { name: "Execution saved" }),
       ).toBeVisible();
       expect(snapshot.connections).toHaveLength(1);
     },
   );
 
-  it("creates a test connection with only a label, no keys or trading mode", async () => {
-    const user = userEvent.setup();
-    credentialStorage = storage(false);
-    snapshot = {
-      providers: [
-        { ...provider, type: "test", title: "Test", executionPolicy: true },
-      ],
-      connections: [],
-    };
-    api.createTradingConnection.mockResolvedValue(
-      connection({
-        id: "test-new",
-        provider: "test",
-        executionPolicy: true,
-        label: "Test desk",
-        secrets: {},
-      }),
-    );
-    renderTrading();
-    const dialog = await openProviderCreate(user, "Test");
-    expect(dialog.queryByText(unknownCredentials)).not.toBeInTheDocument();
-    expect(
-      dialog.queryByText("Keys will be stored unencrypted"),
-    ).not.toBeInTheDocument();
-    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
-    expect(
-      dialog.queryByRole("button", { name: "Live" }),
-    ).not.toBeInTheDocument();
-    expect(
-      dialog.queryByRole("button", { name: "Paper" }),
-    ).not.toBeInTheDocument();
-    expect(dialog.getAllByRole("listitem")).toHaveLength(1);
-    expect(
-      dialog.getByText(
-        "This connection executes test orders locally and needs no keys. After creating it, grant access to a test account, configure symbol masks and their execution rules, then enable the connection.",
-      ),
-    ).toBeVisible();
-    expect(dialog.queryByRole("link")).not.toBeInTheDocument();
-    const create = dialog.getByRole("button", { name: "Create" });
-    expect(create).toBeEnabled();
-    await user.clear(dialog.getByLabelText("Label"));
-    expect(create).toBeDisabled();
-    await user.type(dialog.getByLabelText("Label"), "Test desk");
-    expect(create).toBeEnabled();
-    await user.click(create);
-    expect(api.createTradingConnection).toHaveBeenCalledExactlyOnceWith({
-      provider: "test",
-      label: "Test desk",
-      mode: "paper",
-      credentials: {},
-      enabled: false,
-    });
-  });
+  it.each(["paper", "live"] as const)(
+    "creates an Execution connection in %s mode with a label and no keys",
+    async (mode) => {
+      const user = userEvent.setup();
+      credentialStorage = storage(false);
+      snapshot = {
+        providers: [
+          {
+            ...provider,
+            type: "execution",
+            title: "Execution",
+            executionPolicy: true,
+          },
+        ],
+        connections: [],
+      };
+      api.createTradingConnection.mockResolvedValue(
+        connection({
+          id: "execution-new",
+          provider: "execution",
+          executionPolicy: true,
+          label: "Execution desk",
+          mode,
+          secrets: {},
+        }),
+      );
+      renderTrading();
+      const dialog = await openProviderCreate(user, "Execution");
+      expect(dialog.queryByText(unknownCredentials)).not.toBeInTheDocument();
+      expect(
+        dialog.queryByText("Keys will be stored unencrypted"),
+      ).not.toBeInTheDocument();
+      expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+      const modes = within(dialog.getByRole("group", { name: "Mode" }));
+      expect(modes.getByRole("button", { name: "Paper" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      if (mode === "live") {
+        const live = modes.getByRole("button", { name: "Live" });
+        await user.click(live);
+        expect(live).toHaveAttribute("aria-pressed", "true");
+      }
+      expect(
+        dialog.getByText("Orders stay inside Officer in both modes."),
+      ).toBeVisible();
+      expect(
+        dialog.queryByText(
+          /^Officer tracks only the orders sent through it and what is recorded in it\./,
+        ),
+      ).not.toBeInTheDocument();
+      expect(dialog.getByRole("listitem")).toHaveTextContent(
+        /^Orders are executed locally and sent nowhere\./,
+      );
+      const create = dialog.getByRole("button", { name: "Create" });
+      expect(create).toBeEnabled();
+      await user.clear(dialog.getByLabelText("Label"));
+      expect(create).toBeDisabled();
+      await user.type(dialog.getByLabelText("Label"), "Execution desk");
+      await user.click(create);
+      expect(api.createTradingConnection).toHaveBeenCalledExactlyOnceWith({
+        provider: "execution",
+        label: "Execution desk",
+        mode,
+        credentials: {},
+        enabled: false,
+      });
+    },
+  );
 
   it("keeps the unsealed-keys warning and Live option for a venue provider", async () => {
     const user = userEvent.setup();
@@ -6997,30 +7275,35 @@ describe("Trading provider credential fields", () => {
     );
   });
 
-  it("hides credential warnings and the keep-values hint in test settings", async () => {
+  it("hides credential warnings and the keep-values hint in Execution settings", async () => {
     const user = userEvent.setup();
     credentialStorage = storage(false);
     snapshot = {
       providers: [
-        { ...provider, type: "test", title: "Test", executionPolicy: true },
+        {
+          ...provider,
+          type: "execution",
+          title: "Execution",
+          executionPolicy: true,
+        },
       ],
       connections: [
         connection({
-          id: "test-1",
-          provider: "test",
+          id: "execution-1",
+          provider: "execution",
           executionPolicy: true,
-          label: "Test desk",
+          label: "Execution desk",
           secrets: {},
         }),
       ],
     };
     api.fetchTestExecutionPolicy.mockResolvedValue({
-      connection: "test-1",
+      connection: "execution-1",
       revision: "1",
       rules: [],
     });
     renderTrading();
-    const scope = await card("Test desk");
+    const scope = await card("Execution desk");
     await user.click(scope.getByRole("button", { name: "Edit settings" }));
     const dialog = within(screen.getByRole("dialog"));
     expect(dialog.queryByText(unknownCredentials)).not.toBeInTheDocument();
@@ -7032,11 +7315,11 @@ describe("Trading provider credential fields", () => {
     ).not.toBeInTheDocument();
     expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
     await user.clear(dialog.getByLabelText("Label"));
-    await user.type(dialog.getByLabelText("Label"), "Renamed test desk");
+    await user.type(dialog.getByLabelText("Label"), "Renamed desk");
     await user.click(dialog.getByRole("button", { name: "Save" }));
     expect(api.updateTradingConnectionSettings).toHaveBeenCalledExactlyOnceWith(
-      "test-1",
-      { label: "Renamed test desk" },
+      "execution-1",
+      { label: "Renamed desk" },
     );
   });
 
@@ -7306,4 +7589,160 @@ describe("Trading provider credential fields", () => {
       expect(api.updateTradingConnectionSettings).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("Trading connections under a host that denies a route", () => {
+  it("hides delete without trading.connections.delete and keeps settings", async () => {
+    renderTrading(["trading.connections.delete"]);
+    const scope = await card("Alpaca paper", false);
+    expect(
+      scope.queryByRole("button", { name: "Delete trading connection" }),
+    ).not.toBeInTheDocument();
+    expect(
+      scope.getByRole("button", { name: "Edit settings" }),
+    ).toBeInTheDocument();
+    expect(scope.getByRole("button", { name: "Enable" })).toBeInTheDocument();
+  });
+
+  it("neither requests nor shows the execution rules without trading.test-policy.get", async () => {
+    snapshot = {
+      providers: [
+        {
+          ...provider,
+          type: "execution",
+          title: "Execution",
+          executionPolicy: true,
+        },
+      ],
+      connections: [
+        connection({
+          id: "execution-1",
+          label: "Execution desk",
+          provider: "execution",
+          executionPolicy: true,
+          secrets: {},
+        }),
+      ],
+    };
+    api.fetchTestExecutionPolicy.mockResolvedValue({
+      connection: "execution-1",
+      revision: "1",
+      rules: [],
+    });
+    renderTrading(["trading.test-policy.get"]);
+    const scope = await card("Execution desk");
+    expect(
+      scope.getByRole("button", { name: "Edit settings" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Execution rules" }),
+    ).not.toBeInTheDocument();
+    expect(api.fetchTestExecutionPolicy).not.toHaveBeenCalled();
+  });
+
+  it("offers no create-and-use fee account without accounts.create.post and keeps choosing an existing account", async () => {
+    const user = userEvent.setup();
+    renderTrading(["accounts.create.post"]);
+    const scope = await card();
+    const form = within(scope.getByRole("form", { name: "Fee account" }));
+    const input = form.getByRole("combobox", { name: "Fee account" });
+    await user.type(input, "new-fees");
+    await waitFor(() =>
+      expect(api.fetchAccounts).toHaveBeenCalledWith(
+        expect.objectContaining({ code: "new-fees" }),
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(
+      form.queryByRole("button", {
+        name: "Create account new-fees and use it",
+      }),
+    ).not.toBeInTheDocument();
+    expect(api.fetchAccountState).not.toHaveBeenCalled();
+    await user.clear(input);
+    await user.type(input, "fees");
+    await user.click(await form.findByRole("option", { name: "fees" }));
+    await user.click(form.getByRole("button", { name: "Save" }));
+    expect(api.setTradingFeeAccount).toHaveBeenCalledExactlyOnceWith(
+      "alpaca-1",
+      "fees",
+    );
+    expect(api.createAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe("Execution rules under a host that denies trading.test-policy.put", () => {
+  beforeEach(() => {
+    snapshot = {
+      providers: [
+        {
+          ...provider,
+          type: "execution",
+          title: "Execution",
+          executionPolicy: true,
+        },
+      ],
+      connections: [
+        connection({
+          id: "execution-1",
+          label: "Execution desk",
+          provider: "execution",
+          executionPolicy: true,
+          secrets: {},
+        }),
+      ],
+    };
+    api.fetchTestExecutionPolicy.mockResolvedValue({
+      connection: "execution-1",
+      revision: "7",
+      rules: [
+        {
+          mask: { baseAsset: "A*", quoteAsset: "USD" },
+          mode: "execute",
+          priceVariant: "normal",
+        },
+        {
+          mask: { baseAsset: "MSFT", quoteAsset: "EUR" },
+          mode: "rest",
+          priceVariant: "best",
+          commissionPercent: "0.10",
+          wait: { kind: "finite", seconds: 10 },
+        },
+      ],
+    });
+  });
+
+  it("shows the saved rules as text without a single edit control", async () => {
+    renderTrading(["trading.test-policy.put"]);
+    await card("Execution desk");
+    const section = within(
+      await screen.findByRole("region", { name: "Execution rules" }),
+    );
+    const first = await section.findByRole("group", { name: "Rule 1" });
+    expect(within(first).getByText("A*/USD - Execute once")).toBeVisible();
+    expect(
+      within(first).getByText("Market-order price variant: Normal"),
+    ).toBeVisible();
+    const second = section.getByRole("group", { name: "Rule 2" });
+    expect(within(second).getByText("MSFT/EUR - Rest the order")).toBeVisible();
+    expect(within(second).getByText("Wait in seconds: 10")).toBeVisible();
+    expect(within(second).getByText("Commission, %: 0.10")).toBeVisible();
+    expect(within(first).queryByText(/Commission/)).not.toBeInTheDocument();
+    expect(section.getByText("Saved revision 7")).toBeVisible();
+    expect(section.queryByRole("button")).not.toBeInTheDocument();
+    expect(section.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(section.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(api.updateTestExecutionPolicy).not.toHaveBeenCalled();
+  });
+
+  it("keeps the editor with Save and Add rule when the put is allowed", async () => {
+    renderTrading();
+    await card("Execution desk");
+    const section = within(
+      await screen.findByRole("region", { name: "Execution rules" }),
+    );
+    await section.findByRole("group", { name: "Rule 1" });
+    expect(section.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(section.getByRole("button", { name: "Add rule" })).toBeEnabled();
+  });
 });

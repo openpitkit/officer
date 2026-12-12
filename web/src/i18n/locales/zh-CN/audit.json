@@ -1,6 +1,6 @@
 {
   "title": "审计",
-  "description": "控制平面审计日志：所有账户与限制的变更记录，最新在前。每条操作均记录执行者、动作、来源及简明摘要。",
+  "description": "查看谁在何时对账户或限额做了哪些变更。最新记录显示在最前。",
   "actions": {
     "pageSize": {
       "ariaLabel": "分页大小",
@@ -42,13 +42,13 @@
     "source": "来源",
     "detail": "详情",
     "columnDescriptions": {
-      "externalId": "此列显示不可变的审计记录标识符。",
-      "time": "此列显示审计事件被记录的时间。",
-      "actor": "此列显示触发该事件的操作员或集成。",
-      "action": "此列显示被审计的操作类型。",
-      "account": "此列显示事件涉及的账户，如有。",
-      "source": "此列显示事件来自面板、REST、MCP 或其他来源。",
-      "detail": "此列显示事件的简短可读摘要。"
+      "externalId": "用于查找和分享此审计记录的固定 ID。",
+      "time": "动作的记录时间，按面板显示时区换算。",
+      "actor": "触发此事件的操作员或集成。横线表示未记录执行者。",
+      "action": "审计日志记录的动作，例如封锁账户或更新屏障。",
+      "account": "受影响的账户。横线表示此记录未指定账户。",
+      "source": "动作的来源，例如面板、API、MCP 或系统。",
+      "detail": "动作的具体信息，例如受影响的分组或封锁原因。"
     }
   },
   "empty": {
@@ -68,6 +68,8 @@
     "set_account_notes": "设置账户 {{account}} 的备注",
     "delete_account": "删除账户 {{account}}",
     "delete_account_force_refused": "强制删除账户 {{account}} 被拒绝：{{refusal}}",
+    "archive_account": "账户 {{account}} 已归档",
+    "reactivate_account": "账户 {{account}} 已重新启用",
     "update_account": "更新账户 {{account}}",
     "rename_account_new_record": "更新账户 {{from}} → {{to}}（记录在新代码下）",
     "rename_account_old_record": "更新账户 {{from}} → {{to}}（记录在原代码下）",
@@ -101,6 +103,7 @@
     "delete_group_currency_refused": "删除货币为 {{currency}} 的分组 {{group}} 被拒绝：{{refusal}}",
     "create_asset": "创建资产 {{asset}}",
     "auto_create_asset": "由 {{operation}} 自动创建资产 {{asset}}",
+    "create_asset_on_request": "由 {{operation}} 按请求创建资产 {{asset}}",
     "update_asset": "更新资产 {{asset}}",
     "rename_asset_new_record": "更新资产 {{from}} → {{to}}（记录在新代码下）",
     "rename_asset_old_record": "更新资产 {{from}} → {{to}}（记录在原代码下）",
@@ -116,7 +119,7 @@
     "delete_limit": "删除限制 {{policy}}（{{scope}}）",
     "create_trading_connection": "创建交易连接 {{connection}}（{{provider}}，{{connectionMode}}）",
     "update_trading_connection_settings": "更新交易连接 {{connection}} 的设置",
-    "set_test_execution_policy": "替换交易连接 {{connection}} 的测试执行策略：修订版 {{oldRevision}} → {{newRevision}}",
+    "set_test_execution_policy": "替换交易连接 {{connection}} 的执行策略：修订版 {{oldRevision}} → {{newRevision}}",
     "enable_trading_connection": "启用交易连接 {{connection}}",
     "disable_trading_connection": "停用交易连接 {{connection}}",
     "upsert_trading_instrument": "保存交易工具 {{connection}}/{{symbol}}",
@@ -165,6 +168,10 @@
     "set_access_mode_token": "令牌和密码",
     "issue_api_token": "API 令牌",
     "issue_agent_token": "智能体令牌",
+    "save_role": "角色 {{role}} 已保存；权限：{{permissions}}",
+    "set_principal_access": "主体 {{principal}}（{{principalTitle}}）的访问权限已设置；角色：{{roles}}；授予权限：{{grants}}；拒绝权限：{{denies}}",
+    "set_principal_state": "主体 {{principal}}（{{principalTitle}}）的状态已设为 {{state}}",
+    "remove_principal": "主体 {{principal}}（{{principalTitle}}）已移除",
     "generate_signing_key": "生成签名密钥 {{key}}",
     "import_signing_key": "导入签名密钥 {{key}}，格式 {{format}}",
     "enable_esign": "启用 eSign",
@@ -179,6 +186,7 @@
     "activity_adjustment_accepted": "调整 {{asset}}：已接受",
     "activity_adjustment_rejected": "调整 {{asset}}：已拒绝",
     "reset_account_pnl": "账户 {{account}} 的已实现 P&L 已重置为 0；先前值 {{previousPnl}}",
+    "reset_accounts_pnl": "已在 {{durationMs}} 毫秒内重置 {{selected}} 个账户中 {{applied}} 个账户的已实现盈亏。此前已记录 {{recorded}} 个，失败 {{failed}} 个。",
     "reset_account_pnl_previous_halt": "账户 {{account}} 的已实现 P&L 已重置为 0；先前值 {{previousPnl}}；重置前 P&L 计算停止的原因：{{previousHalt}}"
   },
   "detailField": {
@@ -192,10 +200,13 @@
     "max_quantity": "最大数量",
     "max_notional": "最大名义价值",
     "max_position": "最大持仓",
+    "max_short": "最大空头持仓",
     "currency": "货币",
     "lower_bound": "下限",
     "upper_bound": "上限",
     "mode": "模式",
+    "reservedAmountBefore": "报告前传入的预留额（按订单单位）",
+    "reservedAmountKind": "订单单位",
     "reservationRemainder": "剩余预留",
     "overfill": "超额成交",
     "preReportReserveQty": "报告前预留数量",

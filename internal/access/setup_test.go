@@ -608,11 +608,11 @@ func TestAuthorizeModeSourceAndSetupFlag(t *testing.T) {
 						if result != nil {
 							t.Fatalf("Authorize(%s,%s,%t) = %v, want allowed", mode, source, flag, result)
 						}
-					case mode == ModeSetup && (source == domain.SourceMCP || source == domain.SourcePanel && flag):
+					case mode == ModeSetup && source == domain.SourcePanel && flag:
 						if result != nil {
 							t.Fatalf("Authorize(%s,%s,%t) = %v, want allowed", mode, source, flag, result)
 						}
-					case mode == ModeSetup && (source == domain.SourceAPI || source == domain.SourcePanel):
+					case mode == ModeSetup && (source == domain.SourceAPI || source == domain.SourceMCP || source == domain.SourcePanel):
 						if result != domain.ErrSetupRequired {
 							t.Fatalf("Authorize(%s,%s,%t) = %v, want bare setup_required", mode, source, flag, result)
 						}

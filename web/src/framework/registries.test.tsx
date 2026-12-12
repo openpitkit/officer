@@ -22,6 +22,7 @@ import {
   getAllowedScopes,
   getNav,
   getPolicies,
+  getPolicyCatalogEntry,
   getPage,
   getPolicyKinds,
   getRoutes,
@@ -30,6 +31,7 @@ import {
   getWidgets,
   registerNav,
   registerPage,
+  policyDetailsHref,
   registerPolicy,
   registerRoute,
   registerRowAction,
@@ -197,6 +199,11 @@ describe("framework registries", () => {
     unregisterScope("smoke-scope");
     expect(getScopes()).not.toContain("smoke-scope");
 
+    const detailsHref = () => {
+      const entry = getPolicyCatalogEntry("smoke-policy");
+      if (!entry) throw new Error("smoke-policy is not registered");
+      return policyDetailsHref(entry, "ru");
+    };
     registerPolicy({
       id: "smoke-policy",
       allowedScopes: ["broker"],
@@ -209,6 +216,7 @@ describe("framework registries", () => {
     });
     expect(getPolicies()).toContain("smoke-policy");
     expect(getAllowedScopes("smoke-policy")).toEqual(["broker"]);
+    expect(detailsHref()).toBe("https://example.invalid/first");
 
     registerPolicy({
       id: "smoke-policy",
@@ -216,12 +224,16 @@ describe("framework registries", () => {
       kinds: [{ kind: "second" }],
       catalog: {
         wikiUrl: "https://example.invalid/second",
+        article: { slug: "loss-limit", section: "three-kinds" },
         group: "pnl",
         fields: [{ key: "second" }],
       },
     });
     expect(getPolicies().filter((id) => id === "smoke-policy")).toHaveLength(1);
     expect(getAllowedScopes("smoke-policy")).toEqual(["asset"]);
+    expect(detailsHref()).toBe(
+      "https://officer.openpit.dev/ru/how-it-works/loss-limit/?officer#three-kinds",
+    );
     expect(getPolicyKinds("smoke-policy")).toEqual([{ kind: "second" }]);
 
     unregisterPolicy("smoke-policy");

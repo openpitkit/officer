@@ -52,7 +52,7 @@ export function SearchableSelect({
   const search = useRef<HTMLInputElement>(null);
   const firstOption = useRef<HTMLDivElement>(null);
   const matches = options.filter((option) =>
-    option.toLowerCase().includes(query.trim().toLowerCase()),
+    option.toLowerCase().includes(query.toLowerCase()),
   );
   useEffect(() => {
     if (open) search.current?.focus();
@@ -84,12 +84,13 @@ export function SearchableSelect({
       >
         <div className="p-1">
           <Input
+            trim={true}
             ref={search}
             type="search"
             aria-label={searchLabel}
             placeholder={searchLabel}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onValueChange={(next) => setQuery(next)}
             onKeyDown={(event) => {
               if (event.key === "Escape") return;
               event.stopPropagation();

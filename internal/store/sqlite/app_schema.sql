@@ -18,7 +18,8 @@
 -- The tables Pit Officer keeps apart from the shared framework schema, which
 -- other compositions translate into their own databases: the access mode, the
 -- credentials of token mode, the panel sessions and the record of sealing.
--- They are one migration with its own bookkeeping table, edited in place.
+-- They are one released migration with its own bookkeeping table: a change to
+-- these tables is a further migration, never an edit here.
 -- Timestamps are fixed-width RFC3339Nano UTC TEXT; binary is BLOB. None of
 -- these tables enters a backup, and a restore leaves them untouched: the
 -- access state belongs to the installation, not to the data it holds.

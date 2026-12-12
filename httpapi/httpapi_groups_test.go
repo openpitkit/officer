@@ -257,7 +257,7 @@ func TestCreateGroup(t *testing.T) {
 		`{"code":"grp-1","currency":"USD","notes":"desk one"}`,
 	)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/groups", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/groups?missingAsset=create", body))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("want 201, got %d", rec.Code)
 	}
@@ -286,7 +286,7 @@ func TestCreateGroup_InvalidJSON(t *testing.T) {
 	}
 	body := bytes.NewBufferString(`{bad`)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/groups", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/groups?missingAsset=create", body))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("want 400, got %d", rec.Code)
 	}
@@ -309,7 +309,7 @@ func TestCreateGroup_Conflict(t *testing.T) {
 	}
 	body := bytes.NewBufferString(`{"code":"grp-1"}`)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/groups", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/groups?missingAsset=create", body))
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("want 409, got %d", rec.Code)
 	}
@@ -333,7 +333,7 @@ func TestCreateGroup_ValidationError(t *testing.T) {
 	}
 	body := bytes.NewBufferString(`{"code":""}`)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/groups", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/groups?missingAsset=create", body))
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("want 400, got %d", rec.Code)
 	}
@@ -355,7 +355,7 @@ func TestCreateGroup_ServiceError(t *testing.T) {
 	}
 	body := bytes.NewBufferString(`{"code":"grp-1"}`)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/groups", body))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/groups?missingAsset=create", body))
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("want 500, got %d", rec.Code)
 	}
@@ -400,6 +400,9 @@ func TestGetGroup(t *testing.T) {
 	accounts, ok := m["accounts"].([]any)
 	if !ok || len(accounts) != 2 {
 		t.Fatalf("want 2 member accounts, got %v", m["accounts"])
+	}
+	if g["accountCount"] != float64(len(accounts)) {
+		t.Fatalf("accountCount = %v, want %d members", g["accountCount"], len(accounts))
 	}
 }
 
@@ -467,7 +470,7 @@ func TestSetGroupCurrency(t *testing.T) {
 	body := bytes.NewBufferString(`{"currency":"USD"}`)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut,
-		"/api/v1/groups/grp-1/currency", body))
+		"/api/v1/groups/grp-1/currency?missingAsset=reject", body))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d", rec.Code)
 	}
@@ -493,7 +496,7 @@ func TestSetGroupCurrency_ServiceInvalid(t *testing.T) {
 	body := bytes.NewBufferString(`{"currency":"NOPE"}`)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut,
-		"/api/v1/groups/grp-1/currency", body))
+		"/api/v1/groups/grp-1/currency?missingAsset=reject", body))
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("want 400, got %d", rec.Code)
 	}
@@ -509,7 +512,7 @@ func TestSetGroupCurrency_EconomicStateConflict(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(
 		http.MethodPut,
-		"/api/v1/groups/grp-1/currency",
+		"/api/v1/groups/grp-1/currency?missingAsset=reject",
 		bytes.NewBufferString(`{"currency":"EUR"}`),
 	))
 	if rec.Code != http.StatusConflict {
@@ -534,7 +537,7 @@ func TestSetDefaultGroupCurrency(t *testing.T) {
 	body := bytes.NewBufferString(`{"currency":"USD"}`)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut,
-		"/api/v1/groups/-/default/currency", body))
+		"/api/v1/groups/-/default/currency?missingAsset=reject", body))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d", rec.Code)
 	}
@@ -557,7 +560,7 @@ func TestSetDefaultGroupCurrency_ServiceInvalid(t *testing.T) {
 	body := bytes.NewBufferString(`{"currency":"NOPE"}`)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut,
-		"/api/v1/groups/-/default/currency", body))
+		"/api/v1/groups/-/default/currency?missingAsset=reject", body))
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("want 400, got %d", rec.Code)
 	}
@@ -573,7 +576,7 @@ func TestSetDefaultGroupCurrency_EconomicStateConflict(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(
 		http.MethodPut,
-		"/api/v1/groups/-/default/currency",
+		"/api/v1/groups/-/default/currency?missingAsset=reject",
 		bytes.NewBufferString(`{"currency":"EUR"}`),
 	))
 	if rec.Code != http.StatusConflict {
@@ -626,7 +629,7 @@ func TestSetGroupCurrency_AllowsLiteralDefaultGroupCode(t *testing.T) {
 	body := bytes.NewBufferString(`{"currency":"USD"}`)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut,
-		"/api/v1/groups/default/currency", body))
+		"/api/v1/groups/default/currency?missingAsset=reject", body))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d", rec.Code)
 	}

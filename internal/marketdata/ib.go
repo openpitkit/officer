@@ -19,7 +19,6 @@ package marketdata
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -455,22 +454,10 @@ func ibSearchContract(
 func (c *ibConnector) run(
 	ctx context.Context, subs []ibSubscription, out chan<- fwmarketdata.QuoteUpdate,
 ) {
-	attempt := 0
-	for {
-		delivered, err := c.stream(ctx, subs, out)
-		if err == nil || errors.Is(err, context.Canceled) {
-			return
-		}
-		// A healthy connection that dropped reconnects from the minimum delay.
-		if delivered {
-			attempt = 0
-		}
-		c.reportStatus(false, err.Error())
-		attempt++
-		if err := c.sleep(ctx, backoff.Delay(attempt, c.reconnectMin, c.reconnectMax)); err != nil {
-			return
-		}
-	}
+	backoff.RunStream(ctx, c.reconnectMin, c.reconnectMax, c.sleep,
+		func() (bool, error) { return c.stream(ctx, subs, out) },
+		func(err error) { c.reportStatus(false, err.Error()) },
+	)
 }
 
 // stream runs one connection attempt; the bool reports whether ≥1 quote was
@@ -1052,7 +1039,7 @@ func parseIBConfig(instanceID, raw string) (ibConfig, error) {
 	}
 
 	var input ibCredentialJSON
-	if err := json.Unmarshal([]byte(raw), &input); err != nil {
+	if err := decodeProviderSettings(raw, &input); err != nil {
 		return cfg, fmt.Errorf("ib credentials: %w", err)
 	}
 	if strings.TrimSpace(input.Host) != "" {

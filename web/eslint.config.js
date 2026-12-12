@@ -25,6 +25,25 @@ import tseslint from "typescript-eslint";
 // Flat config for the Pit Officer SPA. Standard Vite + React + TypeScript
 // linting plus the i18n hardcoded-string guardrail.
 export default tseslint.config(
+  {
+    files: ["src/pages/TradingConnections.tsx", "src/pages/MarketData.tsx"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            'JSXOpeningElement[name.name="Input"] > JSXAttribute[name.name="type"][value.value="password"]',
+          message: "Use SecretInput for venue credentials.",
+        },
+        {
+          selector:
+            "Literal[value=/^(marketData:)?settings[.](host|port|clientId)$/]",
+          message:
+            "Use ibConnectionFields and ConnectionSettingFields for IB endpoints.",
+        },
+      ],
+    },
+  },
   { ignores: ["dist", "lib", "node_modules"] },
   {
     files: ["src/**/*.{ts,tsx}"],

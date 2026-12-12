@@ -66,6 +66,7 @@ export type AccountBlockSource = "none" | "account" | "group";
 
 /** An operator account (mirrors the accountDTO wire shape). */
 export interface Account {
+  status: "active" | "archived";
   code: string;
   title: string;
   currency?: string;
@@ -77,9 +78,7 @@ export interface Account {
     default: string;
   };
   /**
-   * Effective kill-switch state: the account's own block or its group's. The
-   * engine refuses every order from a member of a blocked group, so this is
-   * the answer to whether the account can trade right now.
+   * Effective account or group block, independent of archive status.
    */
   blocked: boolean;
   /** Effective reason: the account's own when it is blocked, else its group's. */
@@ -96,6 +95,7 @@ export interface Account {
   notes: string;
   pnl?: string;
   pnlHaltReason: string;
+  /** Number of stored position rows, available on list rows only. */
   positionCount?: number;
   /**
    * Access to at least one trading connection, the account's own or its
@@ -208,7 +208,9 @@ export interface Group {
   notes: string;
   blocked: boolean;
   blockReason: string;
+  /** Member count on list rows and group detail responses. */
   accountCount?: number;
+  /** Number of stored position rows, available on list rows only. */
   positionCount?: number;
   /**
    * Access of the group itself to at least one trading connection, on
@@ -269,13 +271,15 @@ export interface SpotFundsPnlBoundsLimit {
   upperBound: string;
 }
 
-/** Stored position ceiling for one account and asset, as an exact decimal. */
+/** Stored position ceilings for one account and asset, as exact decimals; an
+ *  unset ceiling is empty. */
 export interface PositionLimit {
   mode: RuleMode;
   scope: string;
   account: string;
   asset: string;
   maxPosition: string;
+  maxShort: string;
 }
 
 /** Per-policy typed limits returned by the account-state and limit-list APIs.
@@ -341,9 +345,10 @@ export interface PolicySpotFundsLimitModeValues {
   mode: SpotFundsLimitMode;
 }
 
-/** Exact position ceiling in a policy-list row. */
+/** Exact position ceilings in a policy-list row; an unset one is empty. */
 export interface PolicyPositionValues {
   maxPosition: string;
+  maxShort: string;
 }
 
 /** Discriminated value carrier: exactly one member is present per `kind`. */
@@ -408,6 +413,10 @@ export interface BoundsPair {
  *  `incoming` are quantities of `asset`; `averageEntryPrice` and `realizedPnl`
  *  are denominated in `accountCurrency` instead. */
 export interface Balance {
+  /** Short-sale proceeds received in the named currency, kept apart from free
+   *  money. `costBasis` is their signed cost in `accountCurrency`; empty means
+   *  unknown, and "0" is a known zero. */
+  shortProceeds: { currency: string; amount: string; costBasis: string }[];
   account: string;
   asset: string;
   available: string;
@@ -416,6 +425,16 @@ export interface Balance {
   averageEntryPrice: string;
   realizedPnl: string;
   realizedPnlHaltReason: string;
+  /** Unrealized P&L in `accountCurrency`, calculated by the server when the
+   *  list is read. The snapshot is never stored. On a balance list row, both
+   *  unrealized P&L fields are empty for a non-position and exactly one is
+   *  set for a position. */
+  unrealizedPnl: string;
+  /** Why the server could not calculate `unrealizedPnl`. */
+  unrealizedPnlHaltReason: string;
+  /** The assets without a quote to `accountCurrency`: the row's own asset, then
+   *  the currencies of its proceeds. Filled only by the `missing_fx` halt. */
+  unrealizedPnlMissingQuotes: string[];
   /** Asset code denominating `averageEntryPrice` and `realizedPnl`: the
    *  account's effective currency. One (account, asset) slot merges fills
    *  against every quote asset the asset trades against, so a single fill's
@@ -423,11 +442,21 @@ export interface Balance {
    *  currency cascade sets no tier, leaving both values without a unit - which
    *  is also what the engine reports as the `missing_account_currency` halt. */
   accountCurrency: string;
+  /** An archived account refuses adjustments. */
+  accountArchived: boolean;
   updatedAt: string;
 }
 
 /** The accepted side of a settled adjustment (mirrors adjustmentAcceptedDTO). */
 export interface AdjustmentAccepted {
+  /** The movement of the requested currency, empty when none was requested.
+   *  `costBasis` is empty when it is unknown or no proceeds remain. */
+  shortProceeds: {
+    currency: string;
+    delta: string;
+    result: string;
+    costBasis: string;
+  }[];
   balanceDelta: string;
   balanceResult: string;
   heldDelta: string;
@@ -435,12 +464,7 @@ export interface AdjustmentAccepted {
   incomingDelta: string;
   incomingResult: string;
   averageEntryPrice?: string;
-  realizedPnlResult?:
-    | string
-    | {
-        delta: string;
-        result: string;
-      };
+  realizedPnlResult?: { delta: string; result: string };
   realizedPnlHaltReason?: string;
 }
 
@@ -464,6 +488,13 @@ export type { RuleMode };
 
 /** The request body captured on an adjustment record. */
 export interface AdjustmentRequest {
+  /** One registered currency and its exact adjustment. `costBasis` states the
+   *  cost of the whole resulting amount in the account currency. */
+  shortProceeds?: {
+    currency: string;
+    amount: AdjustmentAmount;
+    costBasis?: string;
+  };
   id?: string;
   type: AdjustmentType;
   asset: string;
@@ -685,16 +716,13 @@ export interface CheckReject {
 }
 
 /** Would-be account block from a pre-trade check. */
-export interface CheckWouldBlock {
-  account: string;
-  policy: string;
-  code: string;
-  reason: string;
-  details: string;
-}
+export type CheckWouldBlock = ExecutionBlock;
 
 /** Result of a POST /orders/check dry-run (mirrors the checkDTO wire shape). */
 export interface CheckResult {
+  verdict: SignedApproval["verdict"];
+  /** True when a submission with this review verdict would reserve funds. */
+  held: boolean;
   passed: boolean;
   rejects: CheckReject[];
   reviews: ReviewMark[];
@@ -790,11 +818,12 @@ export interface Overview {
 /** Venue environment used by a trading connection. */
 export type TradingMode = "paper" | "live";
 
-/** Runtime state of a configured trading connection: `running` sends and
+/** `connecting` awaits the first stream report. `running` sends and
  *  receives venue updates; `degraded` sends while its venue stream is failing
  *  and reconnecting; `unavailable` cannot reach the venue and refuses sends;
  *  `stopped` has no worker, so it does not send either. */
 export type TradingConnectionState =
+  | "connecting"
   | "running"
   | "degraded"
   | "unavailable"
@@ -802,6 +831,8 @@ export type TradingConnectionState =
 
 /** Trading venue capabilities advertised by Officer. */
 export interface TradingProvider {
+  /** Accepts orders sized in the quote asset. */
+  volumeOrders: boolean;
   executionPolicy: boolean;
   type: string;
   title: string;
@@ -878,7 +909,7 @@ export interface TradingSnapshot {
   connections: TradingConnection[];
 }
 
-/** Test execution requested for matching orders; the server validates it. */
+/** Execution requested for matching orders; the server validates it. */
 export type TestExecutionMode = "execute" | "split" | "reject_even" | "rest";
 
 /** Market-order price side selection; limit orders keep their limit price. */
@@ -894,6 +925,8 @@ export interface TestExecutionRule {
   mask: { baseAsset: string; quoteAsset: string };
   mode: TestExecutionMode;
   priceVariant?: TestPriceVariant;
+  /** Percent of each fill's trade value as a decimal string; absent is none. */
+  commissionPercent?: string;
   fills?: number;
   wait?: TestExecutionWait;
 }
@@ -978,6 +1011,8 @@ export interface TradingSymbolSearch {
 
 /** Trading destination accessible to an Officer account. */
 export interface TradingDestination {
+  /** Accepts orders sized in the quote asset. */
+  volumeOrders: boolean;
   connection: string;
   label: string;
   provider: string;
@@ -1107,7 +1142,7 @@ export interface DiagnosticAction {
 }
 
 export interface Diagnostic {
-  level: string;
+  level: "info" | "warn" | "error";
   code: string;
   kind: string;
   title: string;
@@ -1339,6 +1374,7 @@ export type SigningKeyFormat = "pem-pkcs8" | "openssh" | "raw-base64";
 /** One signing key entry (mirrors the signingKeyDTO wire shape). PrivateKey is
  *  never present in any DTO. */
 export interface SigningKey {
+  alg: "ed25519";
   keyId: string;
   fingerprint: string;
   createdAt: string;
@@ -1351,11 +1387,9 @@ export interface SigningKeysStatus {
   eSignEnabled: boolean;
 }
 
-/** Response for generate/import: the new key entry plus its exported public key
- *  in the default (pem-pkcs8) format. */
+/** Generate and import return metadata. Export fetches the key separately. */
 export interface SigningKeyResult {
   key: SigningKey;
-  publicKey: string;
 }
 
 // --- Per-event attestation / reproduction ---
@@ -1380,7 +1414,7 @@ export type AttestationRequestType =
 export interface PublicKeyMaterial {
   /** UUID of the signing key this material was resolved by. */
   keyId: string;
-  alg: ApprovalAlg;
+  alg: "ed25519";
   /** Export format of `key` (pem-pkcs8 | openssh | raw-base64). */
   format: SigningKeyFormat;
   /** The public key encoded in `format`. */
@@ -1422,8 +1456,9 @@ export interface SignedApprovalResponse {
   keyId: string;
   /** The order's opaque public handle. */
   id: string;
-  /** Signed pre-trade verdict. */
-  verdict: "accept" | "reject" | "review";
+  /** Signed pre-trade verdict, or empty when the event has none, as the
+   *  submitted event does. */
+  verdict: SignedApproval["verdict"] | "";
   /** Structured reject reasons; empty on accept. */
   reasons: CheckReject[];
   /** Ordered review marks; empty when no review is required. */
@@ -1431,13 +1466,7 @@ export interface SignedApprovalResponse {
 }
 
 /** One engine-recorded account block bound in the attestation payload result. */
-export interface AttestationBlock {
-  account: string;
-  policy: string;
-  code: string;
-  reason: string;
-  details: string;
-}
+export type AttestationBlock = ExecutionBlock;
 
 /** The recorded result section bound in the attestation payload, present for
  *  request types carrying a result beyond the submit verdict. */
@@ -1472,16 +1501,9 @@ export interface EventReproductionRequest {
   result: AttestationResult | null;
 }
 
-/** The execution-report facet of a reproduction response: the recorded result
- *  plus the signed attestation the robot received verbatim. */
-export interface ExecutionReportResponse {
-  id: string;
-  blocks: AttestationBlock[];
-  outcomes: ExecutionOutcome[];
-  signedAttestation: string;
-  attestationKeyId: string;
-  signed: boolean;
-}
+/** Reproduction carries the signed blocks. Per-asset outcomes appear only
+ *  in the original live response. */
+export type ExecutionReportResponse = ExecutionReportResult;
 
 /** The confirm / cancel facet of a reproduction response: the resolved order plus
  *  the signed attestation the robot received verbatim. */
@@ -1493,9 +1515,9 @@ export interface OrderMutationResponse {
   signed: boolean;
 }
 
-/** The exact type-specific API response the robot received for the attested
- *  request. Exactly one facet is populated, matching the request type. The signed
- *  envelope inside each facet is carried verbatim. */
+/** One reconstructed response facet with the original envelope. Execution
+ *  reports omit per-asset outcomes. Review approval and force return only
+ *  the decision. Alert failures are not part of the attestation. */
 export interface EventReproductionResponse {
   submitResponse: SignedApprovalResponse | null;
   executionReport: ExecutionReportResponse | null;
@@ -1518,9 +1540,8 @@ export interface EventReproductionESign {
 }
 
 /** The controller-facing reproduction bundle for one order-history event's
- *  attestation: byte-for-byte what a robot / AI agent received from the live APIs
- *  for the request that produced this event. Signed artifacts (signedEnvelope,
- *  canonicalApproval, signature, publicKey.key) are verbatim server output and
+ *  attestation. The response is reconstructed from recorded state. The envelope,
+ *  canonicalApproval and signature retain their exact bytes and
  *  must never be re-serialized client-side. */
 export interface EventReproduction {
   /** The trading request the attestation binds; empty when unattested. */
@@ -1531,7 +1552,7 @@ export interface EventReproduction {
   attestation: EventAttestation | null;
   /** The request bound in the attestation payload, or null when unattested. */
   request: EventReproductionRequest | null;
-  /** The exact type-specific API response, or null when unattested. */
+  /** The reconstructed response, or null when unavailable. */
   response: EventReproductionResponse | null;
   /** The exact signed bytes (canonical JSON), or null when absent/undecodable. */
   canonicalApproval: string | null;

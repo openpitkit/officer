@@ -22,6 +22,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { registerAppVocabulary } from "@/appDefaults";
 import { PolicyPicker } from "@/components/PolicyPicker";
+import type { Policy } from "@/api/vocabulary";
 import i18n from "@/i18n";
 
 beforeEach(async () => {
@@ -29,18 +30,18 @@ beforeEach(async () => {
   registerAppVocabulary();
 });
 
-function renderPicker() {
+function renderPicker(allowed: (policy: Policy) => boolean = () => true) {
   const onSelect = vi.fn();
   render(
     <I18nextProvider i18n={i18n}>
-      <PolicyPicker onSelect={onSelect} />
+      <PolicyPicker allowed={allowed} onSelect={onSelect} />
     </I18nextProvider>,
   );
   return onSelect;
 }
 
 describe("PolicyPicker", () => {
-  it("opens a group and selects a policy immediately while wiki links remain independent", async () => {
+  it("opens a group and selects a policy immediately while article links remain independent", async () => {
     const user = userEvent.setup();
     const onSelect = renderPicker();
     expect(screen.getAllByRole("button")).toHaveLength(3);
@@ -53,12 +54,12 @@ describe("PolicyPicker", () => {
     const button = screen.getByRole("button", { name: /^Order size limit/ });
     const tile = button.parentElement;
     if (!tile) throw new Error("Policy tile missing");
-    const wiki = within(tile).getByRole("link", { name: "Details" });
-    expect(wiki).toHaveAttribute(
+    const article = within(tile).getByRole("link", { name: "Details" });
+    expect(article).toHaveAttribute(
       "href",
-      "https://wiki.openpit.dev/Policies/?officer#ordersizelimitpolicy",
+      "https://officer.openpit.dev/how-it-works/order-size-and-rate/?officer#extra-zero",
     );
-    await user.click(wiki);
+    await user.click(article);
     expect(onSelect).not.toHaveBeenCalled();
     await user.click(button);
     expect(onSelect).toHaveBeenCalledExactlyOnceWith("order_size_limit");
@@ -103,11 +104,17 @@ describe("PolicyPicker", () => {
 
     await user.click(screen.getByRole("button", { name: "All groups" }));
     await user.click(screen.getByRole("button", { name: /^P&L/ }));
-    expect(
-      screen.getAllByRole("link", {
-        name: "Video guide on YouTube: stopping on P&L",
-      }),
-    ).toHaveLength(3);
+    for (const [policy, name] of [
+      [/^Realized profit and loss/, "stopping on P&L"],
+      [/^Unrealized profit and loss/, "stopping on an unrealized loss"],
+      [/^Total profit and loss/, "stopping on an unrealized loss"],
+    ] as const) {
+      const tile = screen.getByRole("button", { name: policy }).parentElement;
+      if (!tile) throw new Error("Policy tile missing");
+      expect(
+        within(tile).getByRole("link", { name: /^Video guide on YouTube:/ }),
+      ).toHaveAccessibleName(`Video guide on YouTube: ${name}`);
+    }
   });
 
   it("groups all P&L policies and excludes the permanent funds mode", async () => {
@@ -126,5 +133,30 @@ describe("PolicyPicker", () => {
     expect(screen.getByRole("button", { name: /^Total/ })).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "Details" })).toHaveLength(3);
     expect(screen.queryByText("Funds limit mode")).not.toBeInTheDocument();
+  });
+
+  it("omits a denied policy and still offers the others of its group", async () => {
+    const user = userEvent.setup();
+    renderPicker((policy) => policy !== "rate_limit");
+    await user.click(screen.getByRole("button", { name: /^Orders/ }));
+    expect(
+      screen.getByRole("button", { name: /^Order size limit/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Rate limit/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not render a group whose every policy is denied", async () => {
+    const pnl = new Set([
+      "spot_funds_pnl_bounds_kill_switch",
+      "spot_funds_unrealized_pnl_bounds_kill_switch",
+      "spot_funds_total_pnl_bounds_kill_switch",
+    ]);
+    renderPicker((policy) => !pnl.has(policy));
+    expect(screen.getByRole("button", { name: /^Orders/ })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^P&L/ }),
+    ).not.toBeInTheDocument();
   });
 });

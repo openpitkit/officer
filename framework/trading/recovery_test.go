@@ -25,7 +25,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/shopspring/decimal"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/trading"
 	"go.openpit.dev/officer/internal/polltest"
 )
@@ -74,7 +76,7 @@ func (s *postClaimStore) DeleteVenueOrder(ctx context.Context, id domain.Externa
 
 func TestPostClaimRecovery(t *testing.T) {
 	for _, recovery := range []string{"retry", "restart"} {
-		for _, activity := range []string{"read-failure", "client-report", "client-fill"} {
+		for _, activity := range []string{"read-failure", "client-report", "client-fill", "fill-after-claim"} {
 			t.Run(recovery+"/"+activity, func(t *testing.T) {
 				t.Parallel()
 				f := newFixture(t)
@@ -87,15 +89,23 @@ func TestPostClaimRecovery(t *testing.T) {
 				st.deleteFail.Store(activity != "read-failure")
 				sink := func(ctx context.Context, in domain.ExecutionReportInput) error {
 					claim := strings.HasSuffix(string(in.ExternalID), ":claim")
-					if claim && (activity == "client-report" || activity == "client-fill") {
+					if claim && activity == "fill-after-claim" {
+						if err := f.sink(ctx, in); err != nil {
+							return err
+						}
+					}
+					if claim && activity != "read-failure" {
 						report := domain.ExecutionReportInput{ExternalID: "client-report",
 							Order: order.ExternalID, OrderStatus: domain.OrderStatusCommitted}
-						if activity == "client-fill" {
+						if activity == "client-fill" || activity == "fill-after-claim" {
 							report.OrderStatus = domain.OrderStatusPartiallyFilled
 							report.FillQuantity, report.FillPrice, report.LeavesQuantity = "3", "2", "7"
 						}
 						if err := f.sink(ctx, report); err != nil {
 							return err
+						}
+						if activity == "fill-after-claim" {
+							return nil
 						}
 					}
 					if err := f.sink(ctx, in); err != nil {
@@ -109,7 +119,7 @@ func TestPostClaimRecovery(t *testing.T) {
 					}
 					return nil
 				}
-				r, err := trading.NewRuntime(f.registry, st, nil, sink, f.adjustmentSink, f.feeSkipSink,
+				r, err := trading.NewRuntime(f.registry, st, nil, sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 					slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 				must(t, err)
 				must(t, r.Start(testCtx))
@@ -131,8 +141,8 @@ func TestPostClaimRecovery(t *testing.T) {
 				claimID := domain.ExternalID("trading:" + link.ClientOrderID + ":claim")
 				claimed, err := f.st.ExecutionReportExists(testCtx, claimID)
 				must(t, err)
-				if !claimed {
-					t.Fatal("recovery scenario did not persist the claim")
+				if claimed != (activity != "client-fill") {
+					t.Fatalf("claim persisted = %t after %s", claimed, activity)
 				}
 				st.readFail.Store(false)
 				st.deleteFail.Store(false)
@@ -163,7 +173,10 @@ func TestPostClaimRecovery(t *testing.T) {
 					if found || detail.Order.Status == domain.OrderStatusCancelled || done {
 						t.Fatalf("conflicting claim was cancelled or retained: found=%t status=%s done=%t", found, detail.Order.Status, done)
 					}
-					if activity == "client-fill" {
+					if activity == "client-fill" || activity == "fill-after-claim" {
+						if detail.Order.Status != domain.OrderStatusPartiallyFilled {
+							t.Fatalf("partial fill status changed to %s", detail.Order.Status)
+						}
 						assertTrades(t, detail, []trading.Fill{makeFill("3", "3", "7", false)})
 					}
 				}
@@ -191,13 +204,13 @@ func TestClaimReportFailure(t *testing.T) {
 					if failure == "sink-error" {
 						return claimErr
 					}
-					if _, _, err := f.n.CancelOrder(ctx, order.ExternalID, "0", testCaller); err != nil {
+					if _, _, err := f.n.CancelOrder(ctx, node.NewMutationKey(), order.ExternalID, "0", "", testCaller); err != nil {
 						return err
 					}
 				}
 				return f.sink(ctx, in)
 			}
-			r, err := trading.NewRuntime(f.registry, f.st, nil, sink, f.adjustmentSink, f.feeSkipSink,
+			r, err := trading.NewRuntime(f.registry, f.st, nil, sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 				slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 			must(t, err)
 			must(t, r.Start(testCtx))
@@ -240,7 +253,7 @@ func (s failingStore) ListTradingConnections(ctx context.Context) ([]domain.Trad
 func TestMarkAttemptFailureIsRecoveredWithoutVenueCall(t *testing.T) {
 	f := newFixture(t)
 	errMark := errors.New("send marker storage failed")
-	r, err := trading.NewRuntime(f.registry, failingStore{Store: f.st, markErr: errMark}, nil, f.sink, f.adjustmentSink, f.feeSkipSink,
+	r, err := trading.NewRuntime(f.registry, failingStore{Store: f.st, markErr: errMark}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 		slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	must(t, err)
 	must(t, r.Start(testCtx))
@@ -266,7 +279,7 @@ func TestMarkAttemptFailureIsRecoveredWithoutVenueCall(t *testing.T) {
 func TestStartStoreFailure(t *testing.T) {
 	f := newFixture(t)
 	failed := errors.New("connection store unavailable")
-	r, err := trading.NewRuntime(f.registry, failingStore{Store: f.st, listErr: failed}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, slog.Default())
+	r, err := trading.NewRuntime(f.registry, failingStore{Store: f.st, listErr: failed}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.Default())
 	must(t, err)
 	t.Cleanup(r.Stop)
 	if err := r.Start(testCtx); !errors.Is(err, failed) {
@@ -342,7 +355,7 @@ func TestStopInFlightLeavesRecoverableLink(t *testing.T) {
 }
 
 func TestAcknowledgedMissingOrderAndFilledWithoutFinalStayOpen(t *testing.T) {
-	for _, kind := range []string{"missing", "nonfinal", "replaced", "mismatched-cumulative", "negative-leaves", "final-before-last"} {
+	for _, kind := range []string{"missing", "nonfinal", "nonfinal-trade-id", "replaced", "mismatched-cumulative", "negative-leaves", "final-before-last"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newFixture(t)
 			f.start()
@@ -354,6 +367,9 @@ func TestAcknowledgedMissingOrderAndFilledWithoutFinalStayOpen(t *testing.T) {
 				f.venue.mu.Lock()
 				delete(f.venue.snapshots, link.ClientOrderID)
 				f.venue.mu.Unlock()
+			case "nonfinal-trade-id":
+				fill.VenueTradeID = "trade-1"
+				f.venue.setSnapshot(link, trading.VenueStatusFilled, "3", fill)
 			case "nonfinal":
 				f.venue.setSnapshot(link, trading.VenueStatusFilled, "3", fill)
 			case "replaced":
@@ -375,7 +391,7 @@ func TestAcknowledgedMissingOrderAndFilledWithoutFinalStayOpen(t *testing.T) {
 				t.Fatalf("anomaly %s terminalized order", kind)
 			}
 			want := 0
-			if kind == "nonfinal" || kind == "replaced" {
+			if kind == "nonfinal" || kind == "nonfinal-trade-id" || kind == "replaced" {
 				want = 1
 			}
 			if len(detail.Trades) != want {
@@ -383,6 +399,134 @@ func TestAcknowledgedMissingOrderAndFilledWithoutFinalStayOpen(t *testing.T) {
 			}
 			if kind == "replaced" && !strings.Contains(f.logs.text(), "operator attention") {
 				t.Fatal("replacement not logged")
+			}
+		})
+	}
+}
+
+func TestReconcileTradeIDsReorderedHistory(t *testing.T) {
+	for _, sequence := range []string{"ABC", "ACB", "BAC", "BCA", "CAB", "CBA"} {
+		t.Run(sequence, func(t *testing.T) {
+			f := newFixture(t)
+			f.start()
+			order := f.submit("10")
+			link := f.send(order)
+			fills := map[byte]trading.Fill{}
+			for i, id := range []byte("ABC") {
+				quantities := []string{"2", "3", "5"}
+				prices := []string{"2", "3", "4"}
+				fees := []string{"0.1", "0.2", "0.3"}
+				fill := makeFill(quantities[i], "0", "0", false)
+				fill.VenueTradeID = string(id)
+				fill.Price = prices[i]
+				fill.Commission = &domain.Commission{Amount: fees[i], Currency: "USD"}
+				fills[id] = fill
+			}
+			first := fills['B']
+			first.CumQuantity, first.LeavesQuantity = "3", "7"
+			f.venue.setSnapshot(link, trading.VenueStatusOpen, "3", first)
+			if sequence == "ABC" {
+				must(t, f.sink(testCtx, domain.ExecutionReportInput{
+					ExternalID:   domain.ExternalID(domain.TradingRuntimeIDPrefix + link.ClientOrderID + ":fill:3"),
+					VenueTradeID: first.VenueTradeID, Order: order.ExternalID, OrderStatus: domain.OrderStatusPartiallyFilled,
+					FillQuantity: first.Quantity, FillPrice: first.Price, LeavesQuantity: first.LeavesQuantity, Commission: first.Commission,
+				}))
+			}
+			f.orderEvent(link)
+			f.flush()
+			if len(f.detail(order).Trades) != 1 {
+				t.Fatal("partial history was not booked")
+			}
+			f.orderEvent(link)
+			f.flush()
+			if len(f.detail(order).Trades) != 1 {
+				t.Fatal("partial history booked twice")
+			}
+			cumulative := decimal.Zero
+			all := []trading.Fill{}
+			for i, id := range []byte(sequence) {
+				fill := fills[id]
+				qty, err := decimal.NewFromString(fill.Quantity)
+				must(t, err)
+				cumulative = cumulative.Add(qty)
+				fill.CumQuantity = cumulative.String()
+				fill.LeavesQuantity = decimal.NewFromInt(10).Sub(cumulative).String()
+				fill.Final = i == len(sequence)-1
+				all = append(all, fill)
+			}
+			f.venue.setSnapshot(link, trading.VenueStatusFilled, "10", all...)
+			f.orderEvent(link)
+			f.flush()
+			f.orderEvent(link)
+			f.flush()
+			detail := f.detail(order)
+			if detail.Order.Status != domain.OrderStatusFilled || len(detail.Trades) != 3 {
+				t.Fatalf("status=%s trades=%d", detail.Order.Status, len(detail.Trades))
+			}
+			seen := map[string]bool{}
+			for _, trade := range detail.Trades {
+				if len(trade.VenueTradeID) != 1 || seen[trade.VenueTradeID] {
+					t.Fatal("duplicate or absent venue trade")
+				}
+				seen[trade.VenueTradeID] = true
+				want := fills[trade.VenueTradeID[0]]
+				assertDecimal(t, trade.Quantity, want.Quantity)
+				assertDecimal(t, trade.Price, want.Price)
+				if trade.Commission == nil || trade.Commission.Currency != "USD" {
+					t.Fatal("missing commission")
+				}
+				assertDecimal(t, trade.Commission.Amount, want.Commission.Amount)
+			}
+			f.assertReleased(order)
+		})
+	}
+}
+
+func TestReconcileTradeIDsContradictBookedHistory(t *testing.T) {
+	for _, defect := range []string{"missing", "quantity", "price", "duplicate", "empty-id"} {
+		t.Run(defect, func(t *testing.T) {
+			f := newFixture(t)
+			f.start()
+			order := f.submit("10")
+			link := f.send(order)
+			booked := makeFill("3", "3", "7", false)
+			booked.VenueTradeID = "B"
+			f.venue.setSnapshot(link, trading.VenueStatusOpen, "3", booked)
+			f.orderEvent(link)
+			f.flush()
+			if len(f.detail(order).Trades) != 1 {
+				t.Fatal("initial fill missing")
+			}
+			newFill := makeFill("2", "2", "8", false)
+			newFill.VenueTradeID = "A"
+			booked.CumQuantity, booked.LeavesQuantity = "5", "5"
+			history := []trading.Fill{newFill, booked}
+			total := "5"
+			switch defect {
+			case "missing":
+				history = history[:1]
+				total = "2"
+			case "quantity":
+				history[1].Quantity = "4"
+				history[1].CumQuantity = "6"
+				history[1].LeavesQuantity = "4"
+				total = "6"
+			case "price":
+				history[1].Price = "3"
+			case "duplicate":
+				history[0].VenueTradeID = "B"
+			case "empty-id":
+				history[0].VenueTradeID = ""
+			}
+			f.venue.setSnapshot(link, trading.VenueStatusOpen, total, history...)
+			f.orderEvent(link)
+			f.flush()
+			detail := f.detail(order)
+			if len(detail.Trades) != 1 || detail.Trades[0].VenueTradeID != "B" || detail.Order.Status != domain.OrderStatusPartiallyFilled {
+				t.Fatal("contradiction changed booked history")
+			}
+			if !strings.Contains(f.logs.text(), "venue trade") {
+				t.Fatal("contradiction was not reported")
 			}
 		})
 	}

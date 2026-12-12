@@ -24,6 +24,18 @@
   "mcp": {
     "title": "MCP 访问",
     "none": "无已启用命令",
+    "enabled_other": "{{count}} 项已启用",
+    "changing_other": "{{count}} 项会更改数据",
+    "paperTradingAllowed": "模拟交易：<state>已允许</state>",
+    "paperTradingOff": "模拟交易：<state>已关闭</state>",
+    "realTradingAllowed": "实盘交易：<state>已允许</state>",
+    "realTradingOff": "实盘交易：<state>已关闭</state>",
+    "allCommands": "全部命令",
+    "table": {
+      "area": "领域",
+      "canSee": "智能体可查看",
+      "canChange": "智能体可更改"
+    },
     "loading": "加载中…",
     "error": "加载失败"
   },
@@ -105,7 +117,11 @@
       "issueAccessToken": "签发访问令牌",
       "setPanelPassword": "设置面板密码",
       "issueRecoveryCode": "签发恢复码",
-      "useRecoveryCode": "使用恢复码"
+      "useRecoveryCode": "使用恢复码",
+      "saveRole": "保存角色",
+      "setPrincipalAccess": "设置主体访问权限",
+      "setPrincipalState": "设置主体状态",
+      "removePrincipal": "移除主体"
     }
   }
 }

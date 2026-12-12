@@ -21,6 +21,7 @@
 package signing
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -39,6 +40,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwsigning "go.openpit.dev/officer/framework/signing"
+	"go.openpit.dev/officer/internal/signingkey"
 )
 
 // Key material formats accepted by ImportKey and produced by ActivePublicKey.
@@ -58,14 +60,12 @@ var ErrNoPrivateMaterial = errors.New(
 )
 
 // Store is the subset of the persistence layer the signing service consumes.
-// GetActiveSigningKey and GetSigningKey return PrivateKey-populated rows; all
-// other reads omit it.
+// Only GetActiveSigningKey returns the private seed. Rotation commits the new
+// key and the retirement of its predecessor together.
 type Store interface {
-	UpsertSigningKey(ctx context.Context, key domain.SigningKey) error
+	RotateSigningKey(ctx context.Context, key domain.SigningKey) error
 	GetActiveSigningKey(ctx context.Context) (domain.SigningKey, bool, error)
-	GetSigningKey(ctx context.Context, keyID string) (domain.SigningKey, error)
 	ListSigningKeys(ctx context.Context) ([]domain.SigningKey, error)
-	DeactivateAllSigningKeys(ctx context.Context) error
 	GetSetting(ctx context.Context, key string) (string, bool, error)
 	SetSetting(ctx context.Context, key, value string) error
 }
@@ -78,7 +78,7 @@ type Service struct {
 	store Store
 
 	mu      sync.RWMutex
-	active  *domain.SigningKey // PrivateKey populated; nil when none
+	active  *domain.SigningKey // public metadata only; nil when none
 	signKey ed25519.PrivateKey // expanded from active seed; nil when none
 }
 
@@ -86,12 +86,12 @@ var _ fwsigning.Service = (*Service)(nil)
 
 // New constructs a Service backed by st and loads the active key (if any) into
 // the in-memory cache.
-func New(st Store) (*Service, error) {
+func New(ctx context.Context, st Store) (*Service, error) {
 	if st == nil {
 		return nil, fmt.Errorf("signing: nil store")
 	}
 	s := &Service{store: st}
-	if err := s.reloadActive(context.Background()); err != nil {
+	if err := s.reloadActive(ctx); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -99,24 +99,27 @@ func New(st Store) (*Service, error) {
 
 // reloadActive refreshes the cached active key from the store.
 func (s *Service) reloadActive(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Reload follows an external change (e.g. restore). Never keep signing
+	// with the pre-restore identity if reading the committed key fails.
+	s.active, s.signKey = nil, nil
 	key, ok, err := s.store.GetActiveSigningKey(ctx)
 	if err != nil {
 		return fmt.Errorf("signing: load active key: %w", err)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !ok {
-		s.active = nil
-		s.signKey = nil
 		return nil
 	}
-	seed, err := seedToPrivate(key.PrivateKey)
-	if err != nil {
-		return fmt.Errorf("signing: active key material: %w", err)
+	if len(key.PrivateKey) == 0 {
+		return ErrNoPrivateMaterial
 	}
-	k := key
-	s.active = &k
-	s.signKey = seed
+	priv, err := signingkey.ActivePrivateKey(key)
+	if err != nil {
+		return err
+	}
+	key.PrivateKey = nil
+	s.active, s.signKey = &key, priv
 	return nil
 }
 
@@ -151,9 +154,6 @@ func (s *Service) ImportKey(ctx context.Context, material, format string) (domai
 // storeNewActive persists (pub, seed) as the sole active key and refreshes the
 // cache. seed is the 32-byte Ed25519 seed.
 func (s *Service) storeNewActive(ctx context.Context, pub ed25519.PublicKey, seed []byte) (domain.SigningKey, error) {
-	if err := s.store.DeactivateAllSigningKeys(ctx); err != nil {
-		return domain.SigningKey{}, fmt.Errorf("signing: deactivate prior keys: %w", err)
-	}
 	key := domain.SigningKey{
 		CreatedAt:  time.Now().UTC(),
 		KeyID:      uuid.NewString(),
@@ -162,12 +162,18 @@ func (s *Service) storeNewActive(ctx context.Context, pub ed25519.PublicKey, see
 		PrivateKey: append([]byte(nil), seed...),
 		Active:     true,
 	}
-	if err := s.store.UpsertSigningKey(ctx, key); err != nil {
-		return domain.SigningKey{}, fmt.Errorf("signing: store key: %w", err)
-	}
-	if err := s.reloadActive(ctx); err != nil {
+	priv, err := signingkey.ActivePrivateKey(key)
+	if err != nil {
 		return domain.SigningKey{}, err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.RotateSigningKey(ctx, key); err != nil {
+		return domain.SigningKey{}, fmt.Errorf("signing: rotate key: %w", err)
+	}
+	// No second store operation can fail between commit and publication.
+	key.PrivateKey = nil
+	s.active, s.signKey = &key, priv
 	return redact(key), nil
 }
 
@@ -187,7 +193,10 @@ func (s *Service) ListKeys(ctx context.Context) ([]domain.SigningKey, error) {
 }
 
 // ActivePublicKey exports the active public key in the given format.
-func (s *Service) ActivePublicKey(format string) (string, error) {
+func (s *Service) ActivePublicKey(ctx context.Context, format string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	s.mu.RLock()
 	active := s.active
 	s.mu.RUnlock()
@@ -219,23 +228,53 @@ func (s *Service) Fingerprint(pub []byte) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// Sign builds the signed envelope for payload, using the active key. It
-// sets KeyID and Alg on a copy of the payload, signs the canonical bytes, and
-// returns the base64url-encoded envelope.
-func (s *Service) Sign(payload domain.ApprovalPayload) (string, error) {
+// Prepare takes a snapshot before the node starts the order mutation. A
+// concurrent rotation changes only subsequent operations.
+func (s *Service) Prepare(ctx context.Context) (fwsigning.PreparedSigner, error) {
 	s.mu.RLock()
-	active := s.active
-	key := s.signKey
+	defer s.mu.RUnlock()
+	off, err := s.NoESign(ctx)
+	if err != nil {
+		return fwsigning.PreparedSigner{}, err
+	}
+	if off {
+		return fwsigning.PreparedSigner{Alg: fwsigning.AlgNone, Sign: s.SignNone}, nil
+	}
+	return s.prepareActiveLocked(ctx)
+}
+
+func (s *Service) prepareActiveLocked(ctx context.Context) (fwsigning.PreparedSigner, error) {
+	if err := ctx.Err(); err != nil {
+		return fwsigning.PreparedSigner{}, err
+	}
+	if s.active == nil {
+		return fwsigning.PreparedSigner{}, fmt.Errorf("signing: no active key: %w", domain.ErrNotFound)
+	}
+	id, key := s.active.KeyID, s.signKey
+	return fwsigning.PreparedSigner{
+		KeyID: id, Alg: fwsigning.AlgEd25519,
+		Sign: func(ctx context.Context, payload domain.ApprovalPayload) (string, error) {
+			return sign(ctx, payload, id, key)
+		},
+	}, nil
+}
+
+// Sign signs a single approval with the current active key.
+func (s *Service) Sign(ctx context.Context, payload domain.ApprovalPayload) (string, error) {
+	s.mu.RLock()
+	prepared, err := s.prepareActiveLocked(ctx)
 	s.mu.RUnlock()
-	if active == nil {
-		return "", fmt.Errorf("signing: no active key: %w", domain.ErrNotFound)
+	if err != nil {
+		return "", err
 	}
-	// reloadActive writes active and signKey together, so construction cannot reach
-	// this branch; it prevents a nil signing key from reaching ed25519.Sign.
-	if key == nil {
-		return "", fmt.Errorf("signing: %w", ErrNoPrivateMaterial)
+	return prepared.Sign(ctx, payload)
+}
+
+func sign(ctx context.Context, payload domain.ApprovalPayload, id string, key ed25519.PrivateKey) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
-	payload.KeyID = active.KeyID
+	payload.KeyID = id
 	payload.Alg = fwsigning.AlgEd25519
 	canon, err := fwsigning.CanonicalBytes(payload)
 	if err != nil {
@@ -245,15 +284,17 @@ func (s *Service) Sign(payload domain.ApprovalPayload) (string, error) {
 	env := fwsigning.Envelope{
 		Approval:  payload,
 		Signature: base64.StdEncoding.EncodeToString(sig),
-		KeyID:     active.KeyID,
+		KeyID:     id,
 		Alg:       fwsigning.AlgEd25519,
 	}
 	return fwsigning.BuildEnvelope(env)
 }
 
-// SignNone builds an unsigned (eSign-off) envelope so Service satisfies
-// the framework signing seam.
-func (s *Service) SignNone(payload domain.ApprovalPayload) (string, error) {
+// SignNone builds an unsigned envelope for an eSign-off operation.
+func (s *Service) SignNone(ctx context.Context, payload domain.ApprovalPayload) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	return SignNone(payload)
 }
 
@@ -276,15 +317,12 @@ func (s *Service) Verify(
 	if err != nil {
 		return fwsigning.VerifyResult{}, err
 	}
-	canon, err := fwsigning.CanonicalBytes(env.Approval)
-	if err != nil {
-		return fwsigning.VerifyResult{}, err
-	}
 	signed := false
 	switch env.Approval.Alg {
 	case fwsigning.AlgEd25519:
-		if env.Alg != fwsigning.AlgEd25519 {
-			return fwsigning.VerifyResult{}, fmt.Errorf("signing: envelope alg %q mismatches payload: %w", env.Alg, domain.ErrInvalid)
+		canon, err := fwsigning.CanonicalBytes(env.Approval)
+		if err != nil {
+			return fwsigning.VerifyResult{}, err
 		}
 		pub, err := s.publicKeyFor(ctx, env.Approval.KeyID)
 		if err != nil {
@@ -299,9 +337,6 @@ func (s *Service) Verify(
 		}
 		signed = true
 	case fwsigning.AlgNone:
-		if env.Alg != fwsigning.AlgNone {
-			return fwsigning.VerifyResult{}, fmt.Errorf("signing: envelope alg %q mismatches payload: %w", env.Alg, domain.ErrInvalid)
-		}
 		off, err := s.NoESign(ctx)
 		if err != nil {
 			return fwsigning.VerifyResult{}, err
@@ -340,6 +375,9 @@ func (s *Service) publicKeyFor(ctx context.Context, keyID string) (ed25519.Publi
 	}
 	for i := range keys {
 		if keys[i].KeyID == keyID {
+			if keys[i].Alg != fwsigning.AlgEd25519 || len(keys[i].PublicKey) != ed25519.PublicKeySize {
+				return nil, errors.New("signing: invalid stored public key")
+			}
 			return ed25519.PublicKey(keys[i].PublicKey), nil
 		}
 	}
@@ -355,7 +393,11 @@ func (s *Service) NoESign(ctx context.Context) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	return v == "1", nil
+	off, err := domain.ParseNoESign(v)
+	if err != nil {
+		return false, domain.Internal(fmt.Errorf("signing: %w", err))
+	}
+	return off, nil
 }
 
 // SetNoESign sets the global eSign-off flag.
@@ -422,22 +464,8 @@ func rebind(p domain.ApprovalPayload, expect fwsigning.VerifyParams) error {
 // redact returns a copy of key with the private half cleared.
 func redact(key domain.SigningKey) domain.SigningKey {
 	key.PrivateKey = nil
+	key.PublicKey = bytes.Clone(key.PublicKey)
 	return key
-}
-
-// seedToPrivate builds an ed25519.PrivateKey from a stored 32-byte seed. It also
-// accepts a full 64-byte key for tolerance.
-func seedToPrivate(material []byte) (ed25519.PrivateKey, error) {
-	switch len(material) {
-	case 0:
-		return nil, ErrNoPrivateMaterial
-	case ed25519.SeedSize:
-		return ed25519.NewKeyFromSeed(material), nil
-	case ed25519.PrivateKeySize:
-		return ed25519.PrivateKey(append([]byte(nil), material...)), nil
-	default:
-		return nil, fmt.Errorf("unexpected key length %d", len(material))
-	}
 }
 
 // parsePrivateMaterial decodes BYOK private-key material in the given format and

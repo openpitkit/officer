@@ -27,6 +27,7 @@ import {
   getRoutes,
   getScopes,
   getWidgets,
+  DashboardWidgets,
   RegistryRowActions,
 } from "@openpit/officer-web";
 
@@ -68,16 +69,14 @@ describe("custom host web composition", () => {
     registerCustomHostComposition();
 
     const Page = getPage(hostPageID)?.Component;
-    const Widget = getWidgets().find(
-      (entry) => entry.id === hostWidgetID,
-    )?.Component;
 
     expect(Page).toBeDefined();
-    expect(Widget).toBeDefined();
     render(
       <>
         {Page ? <Page /> : null}
-        {Widget ? <Widget /> : null}
+        <CustomHostAuthProvider>
+          <DashboardWidgets ids={[hostWidgetID]} />
+        </CustomHostAuthProvider>
       </>,
     );
 

@@ -19,6 +19,7 @@ package backend
 
 import (
 	"context"
+	"fmt"
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
@@ -111,7 +112,7 @@ func ListAccountRowsWithBlocks(
 
 // CreateAccount validates the account metadata and creates the account.
 func (s *Service) CreateAccount(
-	ctx context.Context, account domain.Account,
+	ctx context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy,
 ) (domain.Account, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
@@ -135,7 +136,7 @@ func (s *Service) CreateAccount(
 	if err := validateOptionalCurrency(account.Currency); err != nil {
 		return domain.Account{}, err
 	}
-	return s.node.CreateAccount(ctx, account, caller)
+	return s.node.CreateAccount(ctx, node.NewMutationKey(), account, caller, missingAsset)
 }
 
 // UpdateAccount validates the old and new account metadata and updates the
@@ -166,7 +167,7 @@ func (s *Service) UpdateAccount(
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	return s.node.UpdateAccount(
-		ctx,
+		ctx, node.NewMutationKey(),
 		oldID,
 		account,
 		caller,
@@ -190,6 +191,30 @@ func (s *Service) UnblockAccount(
 	ctx context.Context, id domain.AccountID, missing domain.MissingAccountPolicy,
 ) error {
 	return s.setAccountBlocked(ctx, id, false, "", missing)
+}
+
+// SetAccountStatus changes the administrative status of an existing account.
+func (s *Service) SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) error {
+	caller, err := auth.CallerFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	if err := s.scope.ManageAccounts(caller); err != nil {
+		return fmt.Errorf("change status of account %q: %w", id, err)
+	}
+	if err := domain.ValidateAccountID(id); err != nil {
+		return err
+	}
+	if err := domain.ValidateAccountStatus(status); err != nil {
+		return err
+	}
+	s.marketDataMu.Lock()
+	defer s.marketDataMu.Unlock()
+	sink, err := s.node.SetAccountArchived(ctx, node.NewMutationKey(), id, node.AccountStatusChange{
+		Archived:                          status == domain.AccountStatusArchived,
+		TradingProviderRequiresFeeAccount: feeAccountLookup(s.lookupTradingProvider),
+	}, caller)
+	return s.finishLimitChangeLocked(sink, err)
 }
 
 // DeleteAccount validates the id and removes the account. Destructive cascades
@@ -218,7 +243,7 @@ func (s *Service) DeleteAccount(
 	}
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
-	return s.node.DeleteAccount(ctx, id, force, caller)
+	return s.node.DeleteAccount(ctx, node.NewMutationKey(), id, force, caller)
 }
 
 func (s *Service) setAccountBlocked(
@@ -247,12 +272,13 @@ func (s *Service) setAccountBlocked(
 		return err
 	}
 	return s.node.SetAccountBlocked(
-		ctx, scopedAccount, blocked, reason, scopedMissing, caller,
+		ctx, node.NewMutationKey(), scopedAccount, blocked, reason, scopedMissing, caller,
 	)
 }
 
 // GetAccountState validates the id and returns the account row and its
 // account-scoped typed barriers.
+// It also returns the realm-wide duplicate order limit.
 func (s *Service) GetAccountState(
 	ctx context.Context, id domain.AccountID,
 ) (domain.Account, node.AccountLimits, error) {
@@ -300,13 +326,13 @@ func (s *Service) SetAccountGroup(
 		}
 	}
 	return s.node.SetAccountGroup(
-		ctx, id, groupCode, missing, caller,
+		ctx, node.NewMutationKey(), id, groupCode, missing, caller,
 	)
 }
 
 // SetAccountCurrency validates and sets or clears the account-level currency.
 func (s *Service) SetAccountCurrency(
-	ctx context.Context, id domain.AccountID, currency string,
+	ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy,
 ) error {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
@@ -322,7 +348,7 @@ func (s *Service) SetAccountCurrency(
 	if err := validateOptionalCurrency(currency); err != nil {
 		return err
 	}
-	return s.node.SetAccountCurrency(ctx, scopedAccount, currency, caller)
+	return s.node.SetAccountCurrency(ctx, node.NewMutationKey(), scopedAccount, currency, caller, missingAsset)
 }
 
 // SetAccountNotes validates the account id and notes and replaces the
@@ -344,5 +370,5 @@ func (s *Service) SetAccountNotes(
 	if err := domain.ValidateNotes(notes); err != nil {
 		return err
 	}
-	return s.node.SetAccountNotes(ctx, scopedAccount, notes, caller)
+	return s.node.SetAccountNotes(ctx, node.NewMutationKey(), scopedAccount, notes, caller)
 }

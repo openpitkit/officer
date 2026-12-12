@@ -17,11 +17,21 @@
     "openOrder": "Abrir ordem",
     "invalid": "O alerta de revisão da ordem contém dados inválidos."
   },
+  "accountBlocked": {
+    "title": "Conta bloqueada: {{account}}",
+    "detail": "A conta {{account}} está bloqueada: o Officer rejeita suas novas ordens. O alerta será fechado quando a conta for desbloqueada.",
+    "openAccount": "Ir para a conta",
+    "invalid": "O alerta de conta bloqueada contém dados inválidos."
+  },
   "mixedTradingAccess": {
     "title": "Acesso simulado e real: {{account}}",
     "detail": "A conta {{account}} agora tem acesso a contas simuladas e reais de plataformas de negociação. O acesso do grupo e as conexões desativadas estão incluídos. A confirmação registra a ciência e não altera o acesso.",
-    "acknowledge": "Confirmar ciência",
     "invalid": "O alerta de acesso misto contém dados de conta inválidos."
+  },
+  "multipleLiveConnections": {
+    "title": "Várias conexões em modo real: {{account}}",
+    "detail": "A conta {{account}} agora tem acesso a mais de uma conexão em modo real. Todas compartilham o saldo e os limites desta conta no Officer. O acesso do grupo e as conexões desativadas estão incluídos. A confirmação registra a ciência e não altera o acesso.",
+    "invalid": "O alerta de conexões em modo real contém dados de conta inválidos."
   },
   "title": "Alertas",
   "description": "Os eventos pendentes permanecem aqui até que uma decisão seja concluída. O estado de leitura é pessoal e compartilhado entre suas sessões.",
@@ -35,5 +45,11 @@
   "unsupportedAction": "Esta ação não está registrada para o alerta.",
   "deliveryFailed": "Falha na entrega: {{channel}}. O alerta continua disponível aqui.",
   "markRead": "Marcar como lido",
-  "markUnread": "Marcar como não lido"
+  "markUnread": "Marcar como não lido",
+  "agentMessage": {
+    "summary": "Agente de IA: {{title}}",
+    "badge": "Agente de IA",
+    "detail": "Um agente de IA escreveu esta mensagem via MCP. O Officer não a verificou.",
+    "invalid": "Agente de IA: mensagem inválida"
+  }
 }

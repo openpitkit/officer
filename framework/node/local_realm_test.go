@@ -66,7 +66,7 @@ func TestLocalNodeRetainsConfiguredRealmAcrossReset(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			if _, err := target.ResetDatabase(ctx, domain.Caller{Source: domain.SourceSystem}); err != nil {
+			if _, err := target.ResetDatabase(ctx, NewMutationKey(), domain.Caller{Source: domain.SourceSystem}); err != nil {
 				t.Fatal(err)
 			}
 			if !reflect.DeepEqual(st.bindings, []domain.RealmID{realm, realm}) {

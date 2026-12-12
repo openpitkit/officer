@@ -126,13 +126,15 @@ func NewOANDAConnector(
 	}, nil
 }
 
+type oandaSettings struct {
+	Token       string `json:"token"`
+	AccountID   string `json:"accountID"`
+	Environment string `json:"environment"`
+}
+
 func parseOANDACredentials(raw string) (oandaCredentials, error) {
-	var payload struct {
-		Token       string `json:"token"`
-		AccountID   string `json:"accountID"`
-		Environment string `json:"environment"`
-	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+	var payload oandaSettings
+	if err := decodeProviderSettings(raw, &payload); err != nil {
 		return oandaCredentials{}, fmt.Errorf("oanda credentials: %w", err)
 	}
 	credentials := oandaCredentials{
@@ -167,11 +169,17 @@ func streamOANDA(
 	}
 	if resp.StatusCode != http.StatusOK {
 		// Surface OANDA's JSON errorMessage (bad token/accountID/environment).
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, oandaErrorBodyLimit))
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, oandaErrorBodyLimit+1))
 		if err := resp.Body.Close(); err != nil {
-			slog.Warn("oanda pricing stream: close error response body", "error", err)
+			slog.Warn("oanda pricing stream: close error response body", "error", streamTokenFilter(token)(err.Error()))
 		}
-		msg := strings.TrimSpace(string(raw))
+		if readErr != nil {
+			return nil, fmt.Errorf("oanda pricing stream: unexpected status %d: read error response: %w", resp.StatusCode, readErr)
+		}
+		if len(raw) > oandaErrorBodyLimit {
+			return nil, fmt.Errorf("oanda pricing stream: unexpected status %d: error body too large", resp.StatusCode)
+		}
+		msg := streamTokenFilter(token)(strings.TrimSpace(string(raw)))
 		if msg == "" {
 			return nil, fmt.Errorf("oanda pricing stream: unexpected status %d", resp.StatusCode)
 		}
@@ -187,7 +195,7 @@ func (c *oandaConnector) SetStatusReporter(report health.StatusReporter) {
 
 func (c *oandaConnector) reportStatus(ok bool, errMsg string) {
 	if c.report != nil {
-		c.report(ok, errMsg)
+		c.report(ok, streamTokenFilter(c.credentials.Token)(errMsg))
 	}
 }
 
@@ -198,7 +206,7 @@ func (c *oandaConnector) SetDiagnosticReporter(report health.DiagnosticReporter)
 
 func (c *oandaConnector) reportDiag(diag health.Diagnostic) {
 	if c.diagReport != nil {
-		c.diagReport(diag)
+		c.diagReport(health.Redact(diag, streamTokenFilter(c.credentials.Token)))
 	}
 }
 
@@ -234,21 +242,10 @@ func (c *oandaConnector) Subscribe(
 func (c *oandaConnector) run(
 	ctx context.Context, subs []oandaSubscription, out chan<- fwmarketdata.QuoteUpdate,
 ) {
-	attempt := 0
-	for {
-		delivered, err := c.streamQuotes(ctx, subs, out)
-		if err == nil || errors.Is(err, context.Canceled) {
-			return
-		}
-		if delivered {
-			attempt = 0
-		}
-		c.reportStatus(false, "stream error: "+err.Error())
-		attempt++
-		if err := c.sleep(ctx, backoff.Delay(attempt, c.reconnectMin, c.reconnectMax)); err != nil {
-			return
-		}
-	}
+	backoff.RunStream(ctx, c.reconnectMin, c.reconnectMax, c.sleep,
+		func() (bool, error) { return c.streamQuotes(ctx, subs, out) },
+		func(err error) { c.reportStatus(false, "stream error: "+err.Error()) },
+	)
 }
 
 // streamQuotes reads the pricing stream until error/EOF. The bool reports
@@ -266,7 +263,7 @@ func (c *oandaConnector) streamQuotes(
 	c.reportStatus(true, "")
 	defer func() {
 		if err := body.Close(); err != nil {
-			slog.Warn("oanda: close pricing stream", "error", err)
+			slog.Warn("oanda: close pricing stream", "error", streamTokenFilter(c.credentials.Token)(err.Error()))
 		}
 	}()
 
@@ -281,7 +278,7 @@ func (c *oandaConnector) streamQuotes(
 		timer = time.AfterFunc(c.idleTimeout, func() {
 			idled.Store(true)
 			if err := body.Close(); err != nil {
-				slog.Warn("oanda: close idle pricing stream", "error", err)
+				slog.Warn("oanda: close idle pricing stream", "error", streamTokenFilter(c.credentials.Token)(err.Error()))
 			}
 		})
 		defer timer.Stop()

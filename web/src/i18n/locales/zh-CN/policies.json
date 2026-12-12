@@ -1,29 +1,42 @@
 {
+  "duplicateOrders": {
+    "title": "重复订单",
+    "scope": "适用于所有账户。",
+    "off": "检查已关闭。相同订单的数量不限。",
+    "active": "从第 {{threshold}} 次提交起，只要过去 {{window}} 内已有至少 {{previous}} 次相同的提交，就继续拒绝。",
+    "hint": "账户、交易品种、方向、金额类型、金额和价格必须相同。被拒绝的订单也计入次数。",
+    "threshold": "从第几次开始拒绝",
+    "window": "时间窗口",
+    "disable": "关闭",
+    "set": "设置限制",
+    "loadError": "无法读取重复订单限制"
+  },
   "ruleMode": {
     "label": "屏障模式",
     "descriptions": {
-      "review_with_hold": "此屏障拦截的订单会在资金已预留的状态下等待操作员审核。确认时会重新执行交易前检查，且不会再次预留资金。通过检查后订单继续处理，否则订单继续等待，资金保持预留。取消订单会释放预留资金。",
-      "reject": "此屏障拦截的订单会被拒绝。",
-      "review_without_hold": "此屏障拦截的订单会等待操作员审核。确认前不会预留资金或发送订单。"
+      "review_with_hold": "被此屏障拦截的订单等待您的决定，并预留资金。",
+      "reject": "被此屏障拦截的订单会被拒绝。",
+      "review_without_hold": "被此屏障拦截的订单等待您的决定，不预留资金。"
     }
   },
   "spotFundsMode": {
+    "returnToEnforceNote": "余额保持原样，包括负余额；需要动用这些余额中的资金的订单会被拒绝。回补未平空头持仓可能使可用资金低于零。",
     "modes": {
       "enforce": {
         "title": "检查资金",
-        "description": "订单所需资金超过账户持有资金时，订单会被拒绝。切换回此模式时，余额保持原样，包括负余额；需要动用这些余额中的资金的订单会被拒绝。"
+        "description": "资金不足的订单会被拒绝。"
       },
       "review_with_hold": {
         "title": "审核并预留资金",
-        "description": "资金不足的订单会等待操作员审核。等待期间会预留所需的全额资金，因此可用资金可能变为负数。订单确认后仍保留已预留的资金。"
+        "description": "订单等待您的决定，并预留全额资金，确认后仍保留。可用资金可能变为负数。"
       },
       "review_without_hold": {
         "title": "审核但不预留资金",
-        "description": "资金不足的订单会等待操作员审核，期间不预留资金。订单确认后会记账，即使可用资金变为负数。"
+        "description": "订单等待您的决定，不预留资金。确认后，可用资金可能变为负数。"
       },
       "track_only": {
         "title": "记账而不封锁",
-        "description": "订单可从零余额开始通过并记账，仅取消因资金不足而拒绝订单的检查。余额和持仓可能变为负数。记账以及您设置的全部策略 - P&L 边界、频率和订单规模 - 继续生效，仍会停止交易。记账从零开始 - 仅计入通过 Officer 的订单；不导入交易场所的持仓。"
+        "description": "资金不足不会拦截订单（包括卖空），订单照常记账；其他限制仍然有效。余额和持仓可能变为负数。记账从零开始：仅计入通过 Officer 的订单以及在 Officer 中记录的内容，不导入交易场所的持仓。"
       }
     },
     "loadError": "无法加载 Spot Funds 限额模式",
@@ -33,7 +46,7 @@
     }
   },
   "title": "策略",
-  "intro": "持久化于控制平面并按策略应用于 OpenPit 引擎的关系型风控屏障。每行为某目标的一条屏障配置。",
+  "intro": "设置和查看订单、持仓及 P&L 的风控屏障。",
   "addPolicy": "添加策略",
   "wikiDetails": "详情",
   "picker": {
@@ -52,9 +65,7 @@
   },
   "filter": {
     "account": "按账户筛选",
-    "accountPlaceholder": "acc-1",
     "asset": "按资产筛选",
-    "assetPlaceholder": "AAPL",
     "policy": "按策略筛选",
     "allPolicies": "所有策略",
     "advancedDescription": "按策略类型和数值屏障值筛选。账户和资产筛选器保留在筛选栏中在线运行。"
@@ -70,16 +81,16 @@
     "policy": "策略",
     "scope": "范围",
     "account": "账户 / 账户组",
-    "asset": "资产 / 账户币种",
+    "asset": "资产 / 账户货币",
     "values": "参数值",
     "actions": "操作",
     "columnDescriptions": {
-      "policy": "此列显示该屏障应用的风控策略。",
-      "scope": "此列显示屏障应用于全局、账户组、账户、资产还是组合目标。",
-      "account": "此列显示屏障目标账户或账户组（如该轴存在）。",
-      "asset": "此列显示屏障目标资产或账户币种（如该轴存在）。",
-      "values": "此列显示该策略屏障配置的数值或时长。",
-      "actions": "此列包含用于分享链接、编辑和删除屏障的行操作。"
+      "policy": "此屏障执行的风控检查，例如频率限制、订单规模限制或 P&L 熔断开关。",
+      "scope": "此屏障所覆盖的订单。全局屏障适用于所有账户和资产。",
+      "account": "此屏障适用的账户或账户组。横线表示范围未指定账户或账户组。",
+      "asset": "范围指定的资产或账户货币。横线表示范围未指定资产或账户货币。",
+      "values": "屏障的参数值，例如阈值、用于统计订单的时间窗口或模式。",
+      "actions": "分享链接、编辑和删除屏障的操作。"
     },
     "edit": "编辑",
     "editAriaLabel": "编辑风控屏障",
@@ -116,12 +127,8 @@
     "policy": "策略",
     "scope": "范围",
     "account": "账户",
-    "accountPlaceholder": "acc-1",
     "accountGroup": "账户组",
-    "accountGroupPlaceholder": "desk-a",
     "asset": "资产",
-    "assetPlaceholder": "AAPL",
-    "currencyPlaceholder": "USD",
     "accountCurrencyHint": "币种取自账户。",
     "accountCurrencyMissingHint": "账户未设置币种。添加 P&L 限额前，请为账户或其组设置币种。",
     "pnlAccountBoundsFootnote": "至少需要设置一个 P&L 限额。",
@@ -130,8 +137,14 @@
     "atLeastOneFootnote": "至少需填写一个参数值。",
     "pnlBoundsFootnote": "必须填写货币和至少一个 P&L 边界。",
     "modeFootnote": "必须选择模式。",
-    "fxFailSafeNote": "FX 故障安全模式：处于 P&L 控制下的账户在缺少必要输入时会被封锁，例如缺少用于按账户币种估值已实现 P&L 的 FX 报价。仅在实际需要时才要求 FX：资产已使用账户币种时不需要，未处于 P&L 控制下的账户也不需要。",
-    "positionFailSafeNote": "价格故障安全模式：处于 P&L 控制下的账户在缺少必要输入时会被封锁，例如缺少所持资产的当前价格，或缺少用于按账户币种估值未平仓持仓的 FX 报价。仅在实际需要时才要求 FX：资产已使用账户币种时不需要，未处于 P&L 控制下的账户也不需要。",
+    "fxFailSafeTitle": "FX 故障安全模式：",
+    "fxFailSafeNote": "以非账户货币资产计的成交、佣金和卖空所得需要兑账户货币的报价。缺少报价时，P&L 计算将停止，账户可能被封锁。请在设置边界之前，先在“行情数据”中添加报价。",
+    "heldWithoutQuoteRealized": "目前没有报价的持有资产：{{pairs}}。以其中任一资产结算成交或佣金，或回补卖空所得为其中任一资产的空头持仓，可能使账户的 P&L 计算停止，此时该边界会封锁账户。请先在“行情数据”中将这些交易对添加到来源，并重启数据源。",
+    "heldWithoutQuoteOpen": "目前没有报价的持有资产：{{pairs}}。在缺少报价期间，此边界可能会封锁在其中任一资产上有未平仓持仓的账户，也包括空头持仓的卖空所得为其中任一资产的账户。请先在“行情数据”中将这些交易对添加到来源，并重启数据源。",
+    "heldQuotesPartlyChecked": "仅检查了 {{total}} 条余额中的前 {{checked}} 条。",
+    "heldQuotesNotChecked": "未能检查所有持有资产是否有报价：{{error}}",
+    "positionFailSafeTitle": "价格故障安全模式：",
+    "positionFailSafeNote": "处于 P&L 控制下的账户在缺少必要输入时会被封锁，例如缺少所持资产的当前价格，或缺少用于按账户货币估值未平仓持仓的 FX 报价。",
     "save": "保存"
   },
   "duration": {

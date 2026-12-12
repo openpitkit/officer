@@ -23,6 +23,7 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	httpdto "go.openpit.dev/officer/framework/web/httpapi/dto"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -80,6 +81,10 @@ func TestFromTestExecutionPolicyDTO(t *testing.T) {
 		{"infinite seconds", `"mode":"rest","wait":{"kind":"infinite","seconds":1}`, "wait/seconds", "forbidden"},
 		{"infinite variant", `"mode":"rest","wait":{"kind":"infinite"},"priceVariant":"normal"`, "priceVariant", "forbidden"},
 		{"infinite empty variant", `"mode":"rest","wait":{"kind":"infinite"},"priceVariant":""`, "priceVariant", "forbidden"},
+		{"commission", `"mode":"execute","priceVariant":"normal","commissionPercent":"0.1"`, "", ""},
+		{"empty commission", `"mode":"execute","priceVariant":"normal","commissionPercent":""`, "commissionPercent", "format"},
+		{"infinite commission", `"mode":"rest","wait":{"kind":"infinite"},"commissionPercent":"0"`, "commissionPercent", "forbidden"},
+		{"infinite empty commission", `"mode":"rest","wait":{"kind":"infinite"},"commissionPercent":""`, "commissionPercent", "forbidden"},
 	}
 	for _, tc := range rules {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,6 +129,7 @@ func TestFromTestExecutionPolicyDTO(t *testing.T) {
 func TestTestExecutionPolicyDTORejectsNullMembers(t *testing.T) {
 	for _, field := range []struct{ name, member string }{
 		{"priceVariant", `"priceVariant":null`},
+		{"commissionPercent", `"commissionPercent":null`},
 		{"fills", `"fills":null`},
 		{"wait", `"wait":null`},
 		{"wait/seconds", `"wait":{"kind":"infinite","seconds":null}`},
@@ -140,36 +146,42 @@ func TestTestExecutionPolicyDTORejectsNullMembers(t *testing.T) {
 
 func TestTestExecutionPolicyDTORoundTrip(t *testing.T) {
 	raw := `{"rules":[{"mask":{"baseAsset":"A*","quoteAsset":"USD"},"mode":"split","priceVariant":"worst","fills":3},{"mask":{"baseAsset":"*","quoteAsset":"*"},"mode":"rest","wait":{"kind":"infinite"}},{"mask":{"baseAsset":"A*","quoteAsset":"USD"},"mode":"split","priceVariant":"worst","fills":3}]}`
-	var dto httpdto.TestExecutionPolicyDTO
-	if err := json.Unmarshal([]byte(raw), &dto); err != nil {
-		t.Fatal(err)
-	}
-	policy, err := httpdto.FromTestExecutionPolicyDTO(dto)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := domain.NewExternalID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := httpdto.ToTestExecutionPolicyStateDTO(id, domain.TestExecutionPolicyState{Revision: ^uint64(0), Policy: policy})
-	if out.Connection != id.String() || out.Revision != "18446744073709551615" || !reflect.DeepEqual(out.TestExecutionPolicyDTO, dto) {
-		t.Fatalf("round trip: %+v", out)
-	}
-	encoded, err := json.Marshal(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var decoded httpdto.TestExecutionPolicyStateDTO
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(decoded, out) {
-		t.Fatalf("snapshot round trip: %+v", decoded)
-	}
-	empty := httpdto.ToTestExecutionPolicyStateDTO(id, domain.TestExecutionPolicyState{Revision: 1, Policy: domain.TestExecutionPolicy{Rules: []domain.TestExecutionRule{}}})
-	if empty.Rules == nil || len(empty.Rules) != 0 {
-		t.Fatalf("empty rules: %+v", empty)
+	for _, raw := range []string{raw, strings.Replace(raw, `"fills":3`, `"fills":3,"commissionPercent":"0.1"`, 1), strings.Replace(raw, `"fills":3`, `"fills":3,"commissionPercent":"0"`, 1)} {
+		var dto httpdto.TestExecutionPolicyDTO
+		if err := json.Unmarshal([]byte(raw), &dto); err != nil {
+			t.Fatal(err)
+		}
+		policy, err := httpdto.FromTestExecutionPolicyDTO(dto)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := domain.NewExternalID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := httpdto.ToTestExecutionPolicyStateDTO(id, domain.TestExecutionPolicyState{Revision: ^uint64(0), Policy: policy})
+		if out.Connection != id.String() || out.Revision != "18446744073709551615" || !reflect.DeepEqual(out.TestExecutionPolicyDTO, dto) {
+			t.Fatalf("round trip: %+v", out)
+		}
+		encoded, err := json.Marshal(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded httpdto.TestExecutionPolicyStateDTO
+		if err := json.Unmarshal(encoded, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(decoded, out) {
+			t.Fatalf("snapshot round trip: %+v", decoded)
+		}
+		empty := httpdto.ToTestExecutionPolicyStateDTO(id, domain.TestExecutionPolicyState{Revision: 1, Policy: domain.TestExecutionPolicy{Rules: []domain.TestExecutionRule{}}})
+		if empty.Rules == nil || len(empty.Rules) != 0 {
+			t.Fatalf("empty rules: %+v", empty)
+		}
+		policyText, err := json.Marshal(out.TestExecutionPolicyDTO)
+		if err != nil || string(policyText) != raw {
+			t.Fatalf("policy bytes = %s, want %s: %v", policyText, raw, err)
+		}
 	}
 }
 
@@ -177,6 +189,7 @@ func TestTestExecutionPolicyDTOOwnsPointers(t *testing.T) {
 	for _, direction := range []string{"from", "to"} {
 		t.Run(direction, func(t *testing.T) {
 			raw := `{"rules":[{"mask":{"baseAsset":"A*","quoteAsset":"USD"},"mode":"split","priceVariant":"normal","fills":2},{"mask":{"baseAsset":"*","quoteAsset":"USD"},"mode":"rest","priceVariant":"normal","wait":{"kind":"finite","seconds":10}}]}`
+			raw = strings.Replace(raw, `"fills":2`, `"fills":2,"commissionPercent":"0.1"`, 1)
 			var dto httpdto.TestExecutionPolicyDTO
 			if err := json.Unmarshal([]byte(raw), &dto); err != nil {
 				t.Fatal(err)
@@ -193,9 +206,13 @@ func TestTestExecutionPolicyDTOOwnsPointers(t *testing.T) {
 				dto = httpdto.ToTestExecutionPolicyStateDTO(id, domain.TestExecutionPolicyState{Revision: 1, Policy: policy}).TestExecutionPolicyDTO
 			}
 			*dto.Rules[0].Fills = 3
+			*dto.Rules[0].CommissionPercent = "2"
 			*dto.Rules[1].Wait.Seconds = 20
 			if got := *policy.Rules[0].Fills; got != 2 {
 				t.Errorf("DTO mutation changed domain fills: got %d, want 2", got)
+			}
+			if got := *policy.Rules[0].CommissionPercent; got != "0.1" {
+				t.Fatalf("DTO mutation changed commission: %s", got)
 			}
 			if got := *policy.Rules[1].Wait.Seconds; got != 10 {
 				t.Errorf("DTO mutation changed domain wait seconds: got %d, want 10", got)

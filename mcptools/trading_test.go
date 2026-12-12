@@ -43,18 +43,19 @@ func TestToolError(t *testing.T) {
 		{"asset", fmt.Errorf("refused: %w", domain.NewAssetMissingError("USDT")), `asset_missing: refused: asset "USDT" does not exist`},
 		{"validation", fmt.Errorf("limit price: %w", domain.ErrInvalid), "validation: limit price: invalid"},
 		{"not-found", fmt.Errorf("order: %w", domain.ErrNotFound), "not_found: order: not found"},
+		{"duplicate-limit", fmt.Errorf("rate broker: %w", domain.ErrLimitExists), "limit_exists: rate broker: limit already exists"},
 		{"candidates", fmt.Errorf("choose: %w", candidates), "destination_ambiguous: several destinations; name one; first (First paper); second (Second paper)"},
-		{"bare-ambiguous", fmt.Errorf("choose: %w", domain.ErrDestinationAmbiguous), "destination_ambiguous: several destinations; name one"},
+		{"bare-ambiguous", fmt.Errorf("choose: %w", domain.ErrDestinationAmbiguous), "internal: internal error"},
 		{"dependents", fmt.Errorf("delete: %w", domain.NewHasDependentsError([]domain.DependentCount{
 			{Kind: "balance", Count: 2}, {Kind: "order_record", Count: 3},
 		})), "has_dependents: has dependents; balance (2); order_record (3)"},
-		{"bare-dependents", fmt.Errorf("delete: %w", domain.ErrHasDependents), "has_dependents: has dependents"},
+		{"bare-dependents", fmt.Errorf("delete: %w", domain.ErrHasDependents), "internal: internal error"},
 		{"dependents-only-when-has-dependents", fmt.Errorf("%w: %w", domain.ErrInvalid, domain.NewHasDependentsError([]domain.DependentCount{
 			{Kind: "balance", Count: 2},
 		})), "validation: invalid: has dependents"},
 		{"candidates-only-when-ambiguous", fmt.Errorf("%w: %w", domain.ErrInvalid, candidates), "validation: invalid: several destinations; name one"},
 		{"uncovered", errors.New("offline"), "internal: internal error"},
-		{"upstream", fmt.Errorf("alpaca: HTTP 401: %w", domain.ErrUpstream), "upstream: The provider couldn't complete the request. Check your provider access and the request, then try again."},
+		{"upstream", fmt.Errorf("alpaca: HTTP 401: %w", domain.ErrUpstream), "upstream: The provider couldn't complete the request."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -196,8 +196,9 @@ The four setup routes take no credentials in `setup`:
 - `GET /setup` - `200` `{step, encryptionDeclinedAt}`; `step` starts at
   `welcome` and is one of `welcome`, `accounts`, `encryption`, `signing` or
   `access`. `encryptionDeclinedAt` is the first refusal's time in RFC 3339 UTC,
-  or `null` before one. Account mode, sealing and signing are read through
-  their own routes.
+  or `null` before one. Account mode, funds limit mode, sealing and signing
+  are read through their own routes. The funds choice is stored as a policy.
+  It has no separate setup bookmark.
 - `PUT /setup/progress` - `{step}`, one of those five values; `204`. It saves
   a position, including the same one again, without checking step order or
   earlier decisions. Another value answers `422` `validation`.
@@ -214,7 +215,7 @@ The four setup routes take no credentials in `setup`:
   them. `token` sets the panel password, issues both tokens and sets the session
   cookie. The response carries no token values; the session can read them
   through `GET /access/tokens/{kind}`. Another access value, a false
-  acknowledgement in `open`, or a password outside 8 to 256 characters in
+  acknowledgement in `open`, or an invalid new password in
   `token` answers `422` `validation`. A non-null `password` in `open` or
   `acknowledged` in `token` answers `422` `validation`; `null` counts as absent.
 
@@ -234,12 +235,83 @@ route on the mirror answers `503` `setup_required`.
 
 A new password - `password` in `POST /setup/complete` to `token`, in
 `PUT /access/mode` to `token`, in `PUT /access/password`, and in
-`POST /session/recovery/reset` - is 8 to 256 characters, and one outside that
-range answers `422` `validation`; a sign-in
-password and `currentPassword` are only compared with the stored one. The
+`POST /session/recovery/reset` - must contain 12 to 256 Unicode code points,
+including a letter and a decimal digit. Whitespace, a single repeated
+character and simple ascending or descending sequences are rejected.
+A refusal returns `422` `validation` on `/password` with the constraint
+`min_length`, `max_length`, `whitespace`, `letter`, `digit` or `sequence`.
+A sign-in password and `currentPassword` are compared with the stored one. The
 session cookie is `pit_officer_session`, set with
 `Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`. A session ends 30 days
 after sign-in or 7 days after its last request, and survives a restart.
+
+## Account status
+
+`PUT /accounts/{code}/status` accepts `{"status":"archived"}` or
+`{"status":"active"}`. Read `account.status` in the response or in
+`GET /accounts/{code}`. Both statuses also appear in the account list and
+in backups. An archived account keeps its history, balances, limits and
+kill-switch state. Officer excludes it from engine startup and rejects new
+orders against it. Reactivation loads the retained balances and limits.
+A blocked account stays blocked throughout both transitions.
+
+Finish outstanding orders and release held and incoming balances before
+archiving. Move explicit and implicit fee duties to another account. The
+current and saved single-account defaults cannot be archived. Single-account
+mode cannot select an archived account, including during restore.
+
+While archived, an account cannot submit orders (including immediate and
+drop-copy orders), run order checks, process execution reports, receive
+balance or realized P&L adjustments, or reset P&L manually. Changing its code,
+title, group or currency (including clearing it), adding or replacing its
+barriers, and making it an explicit or implicit fee destination also fail
+with HTTP 409. Notes, block management and removal of stored barriers remain
+available. Unblocking does not reactivate an account. Scheduled P&L resets
+still apply to its stored balance of realized P&L.
+
+An operator's status change rebuilds the engine and resets rate-limit windows
+for all accounts, including other accounts. An online restore that rebuilds
+the engine has the same cost. An online restore that changes any active
+balance's short-sale proceeds amount or cost, or clears the average entry price or P&L halt of
+an open position and leaves neither, rebuilds the engine. In that case the
+isolated SDK seed check before commit includes every active balance in the resulting
+state. A refusal can name an untouched balance. This check covers balance
+seeding only. A rebuild replaces live average prices with stored values,
+including on halted open positions. A cleared P&L kill-switch block can
+latch again if the breach persists. Halted P&L on another account's closed
+position may resume.
+
+A restore checks the resulting account mode,
+obligations and fee duties before committing. Each actual transition of an
+existing account, including during restore, emits `update_account` with detail
+code `archive_account` or `reactivate_account`. Unchanged and skipped rows emit
+no transition.
+
+The protected MCP tool `set_account_status` requires its own grant. An agent
+can archive an idle account only when no rate limit is stored, including on
+archived accounts. Repeating `archived` is a no-op. Requesting `active` always
+returns `loosening_refused` for an agent, even when already active. An agent
+cannot delete an archived account. A tighten-only restore cannot reactivate
+an account or change its status with rate limits present before or after
+restore. A tighten-only restore cannot change active short-sale proceeds, nor
+clear the average entry price or P&L halt of an open position and leave neither,
+if any rate limit existed beforehand, even on an archived account. A newly added
+limit alone does not trigger this refusal. A tighten-only restore cannot raise
+or remove a stored `maxPosition`, nor add, raise or remove a `maxShort`.
+
+Deleting a proceeds currency through REST returns `has_dependents` with
+`balance_short_proceeds` and the number of referring rows, including archived
+accounts. REST force cannot remove a currency dependency. The MCP tool
+`delete_asset` always returns `loosening_refused` when called with force.
+
+## Account and group counts
+
+`GET /accounts` and `GET /groups` include `positionCount` on every row,
+including a measured zero. Each group row also includes `accountCount`.
+`GET /groups/{code}` returns the number of entries in its `accounts` array
+as `group.accountCount`. Detail responses omit position counts. Write
+responses omit both counts. The same distinction applies to MCP account and
+group tools. Read the corresponding list to refresh the counts.
 
 ## Realized account P&L reset
 
@@ -254,7 +326,12 @@ Writes require `enabled`, `time` (HH:mm), `timezone` (IANA), `termination` and
 or `{"mode":"until","until":"2030-12-31T23:59:00Z"}`. Revision zero creates the
 first job; edits retain its ID and successful-run count. Responses contain `job`
 (null when absent) and `runtimeError`. Job status includes next execution and
-last outcome with independent account results. Recovery uses
+last outcome. The last execution result reports `selected`, `applied`,
+`alreadyRecorded`, `failed`, `durationMs` and `skippedReason`. A retry counts
+prior durable receipts separately from new effects. After an upgrade from 0.4.0,
+`last.result` retains `accounts` (entries with `account` and `error`) and
+`skippedReason` until the next run. The audit includes each
+successful reset and a summary even on partial failure. Recovery uses
 `POST /account-pnl-reset-schedule/recover` with current `revision` and explicit
 `action` (`retry` or `skip`). Agents are always refused for mutations. MCP exposes
 only `get_account_pnl_reset_schedule`. Manual resets apply account scope; schedule access requires
@@ -273,24 +350,29 @@ for the generic host contract.
 Money and size values cross the wire as exact decimal strings, not as IEEE 754
 floats.
 
-A Trade's optional `venueTradeId` is the venue's identifier of the fill. Only
-Coinbase connections record it today. It is omitted on trades of other
+A Trade's optional `venueTradeId` is the venue's identifier of the fill.
+Coinbase, Kraken and Bitget connections record it. It is omitted on other
 connections and whenever it is empty, and execution-report callers cannot
 set it. The trade's `id` remains Officer's own public handle.
 
 The trades CSV columns are `id`, `order_id`, `at`, `account_code`, `source`,
 `principal`, `base_asset`, `quote_asset`, `side`, `quantity`, `price`,
 `lock_price`, `commission_amount`, `commission_currency`, and `venue_trade_id`.
-The last column is populated only for Coinbase connections and is empty for
-other connections.
+The last column is populated for Coinbase, Kraken and Bitget connections and
+is empty for other connections.
 
-The order, trade, account and group lists bound their filter values, in REST
-and in the MCP list tools alike; a character here is a Unicode code point. A
-decimal bound is written in at most 64 characters and must be representable in
-the engine's decimal: at most 28 fractional digits, trailing zeros aside, and
-its digits, read as one integer, at most 79228162514264337593543950335. A zero
-written with an exponent - its e-part less its fractional digits - outside
--92..28 is refused. A text filter takes at most 16 fragments and 4096
+The positions business CSV ends with `short_proceeds`. It contains the same
+JSON array as REST (`currency`, `amount`, `costBasis`), with an empty cell when
+no proceeds remain. Unknown costs stay empty strings inside that array.
+
+Officer passes decimal input to the exact OpenPit parser. Use plain decimal
+notation, up to 64 characters and up to 28 fractional digits including
+trailing zeros. The digits as written, read as one integer, must not exceed
+79228162514264337593543950335. Exponent notation is rejected even for zero.
+The same limits apply to order amounts, prices, adjustments, limits and list
+filters in REST and MCP and to restored decimal values.
+
+A text filter takes at most 16 fragments and 4096
 characters across them, the longest text Officer stores; a fragment containing
 NUL is refused, and an order status list names no status twice. REST answers a
 value outside these limits with `422` and code `validation`, the MCP list tools
@@ -298,7 +380,7 @@ with `validation: <message>`.
 
 ## MCP tools
 
-The MCP server answers `initialize`, over stdio and over HTTP, with
+The MCP server answers `initialize`, over HTTP, with
 `serverInfo.name` `pit-officer` and `serverInfo.version` the Officer version: on
 a release build the release tag without its leading `v` (`0.2.1` for
 `v0.2.1`), and `dev` on a non-release build - a local binary or image, `edge`
@@ -310,9 +392,20 @@ records, per tool, what it does, whether it mutates state, and whether it is
 implemented - a catalogued name that is not implemented is listed but not
 callable.
 
-Non-mutating tools are enabled by default. Every tool that changes state ships
-disabled, stays disabled until an operator enables it by name, and refuses the
-call while it is off.
+The read-only tools, `send_paper_order` and `notify_operator` are enabled by default. Every
+other tool that changes state ships disabled, stays disabled until an operator
+enables it by name, and refuses the call while it is off. An operator can
+disable any tool by name.
+
+An embedding host can call `ToolRegistry.SetToolFilter` before serving to
+restrict the tools visible to each session caller. The filter runs again on
+every call, including calls by name without a preceding listing. Hidden tools
+return the disabled-command notice. A filter cannot enable an operator-disabled
+tool or grant authorization. Standalone Officer lists its full catalog.
+
+Ordinary tool errors set `isError` and carry the message as text without
+`structuredContent`. An error can include a public body only when the tool's
+output schema explicitly allows it.
 
 An error Officer reports for a tool call answers a text of the form
 `<code>: <message>`, with the same code and message the REST API answers for
@@ -326,7 +419,7 @@ argument the tool parses itself, except in the list tools (below) - and from
 the MCP gate's own refusals: an unauthorized caller, a failed command-access
 check, and a disabled command.
 
-The two test-policy tools, `get_test_execution_policy` and
+The two execution policy tools, `get_test_execution_policy` and
 `set_test_execution_policy`, return a different tool-error shape after argument
 decoding: `isError: true`, the public REST error body in `structuredContent`, and
 the error's detail or message as text. Validation pointers and constraints are
@@ -355,8 +448,12 @@ the realized P&L: another asset - a position included - an account without a
 currency of its own, a delta above zero, an absolute above the field's current
 value and an `averageEntryPrice` or `realizedPnl` other than the current one
 are refused, and so is any `realizedPnl` while the position's P&L calculation
-is halted, as it would restart it. An `id` starting with `trading:` is refused
-too, as that namespace is reserved for the trading runtime. `delete_asset`
+is halted, as it would restart it. `set_account_currency` is refused when it
+would change the effective currency of an account whose realized P&L is non-zero
+or halted, as the change resets that P&L. An `id` starting with `trading:` is
+refused too, as that namespace is reserved for the trading runtime. Any valid
+`shortProceeds` object is refused with `loosening_refused`, even for zero
+or the current amount. A null field counts as absent. `delete_asset`
 without `force` and a code change in
 `update_asset` are refused while a rate-limit, order-size or position barrier
 references the asset or a Spot Funds P&L bound is denominated in it, and `delete_asset`
@@ -369,7 +466,10 @@ barriers among them.
 cap must be no looser than the reject asset-tier cap it overrides. For every
 policy with a rule mode, `add_limit` and `update_limit` address only the reject
 barrier and refuse a `mode` argument. Review barriers are read-only for an
-agent. MCP deletes no barrier.
+agent. MCP deletes no barrier. A new position barrier carries no `maxShort`: a
+`maxShort` sent to `add_limit`, zero included, is refused with
+`loosening_refused`: any `maxShort` replaces the check of the asset's holdings,
+so in a review mode a sale that check would refuse goes to review instead.
 A new account or group bound must use the currency of the bound it takes over
 from and be at least as strict. The first reject order-size barrier is refused
 while a rate-limit barrier is configured, as installing it rebuilds the engine
@@ -381,8 +481,12 @@ barrier at least as strict. A rate limit can admit no more orders, and its
 window must stay the same on a broker or asset scope or be at least as long on
 an account or account_asset scope. Keep every cap and bound, and keep the
 currency of each P&L bound. Caps and upper bounds can only stay the same or
-decrease. Lower bounds can only stay the same or increase. For `position_limit` the ceiling
-can only stay the same or decrease.
+decrease. Lower bounds can only stay the same or increase. For `position_limit`
+the call replaces the whole barrier, so an agent sends both current ceilings to
+keep them. `maxPosition` can be added, kept or lowered. A stored `maxShort` can
+only be kept or lowered: adding, raising or removing it is refused in every
+fund-control mode. A call with neither ceiling answers `validation` before
+`loosening_refused`.
 `update_limit` with policy `spot_funds_limit_mode` accepts `enforce` and
 `track_only` as arguments. It refuses a switch down to `track_only` with
 `loosening_refused` and either review value with `validation`. Set the
@@ -399,17 +503,94 @@ with no fee account on a provider with unlinked fees while exactly one could
 before, as the connection's venue fees would then be skipped instead of
 debited; any other revoke, a disable and a label-only update pass.
 
+### Quotes by connection
+
+The standalone `list_market_data_quotes` tool reads each configured instrument
+and its applied synthetic inverse, optionally filtered by
+`pair: {baseAsset, quoteAsset}`. Each row identifies the connection, symbol
+and pair. A `fresh` or `stale` row carries the available decimal price fields,
+source and receipt timestamps, and source age in milliseconds. Disabled and
+unquoted instruments have no prices. `manual` identifies BYO data and
+`derived` identifies an inverse. The engine excludes stale quotes from order
+pricing. For a specific order, `check_order` reports the settlement price the
+engine would lock, if any. With no enabled source the call returns
+`market_data_not_configured`. An unconfigured pair returns `not_found`.
+Operators are responsible for permission to provide their feeds to agents.
+
 ### List tools
 
-`list_orders`, `list_trades`, `list_accounts` and `list_groups` are read-only
+`list_orders`, `list_trades`, `list_balances`, `list_accounts` and `list_groups` are read-only
 and enabled by default. Each returns one page of the rows the matching REST
 list returns, under the same key with the total:
-`{"orders": [...], "total": N}`, and likewise `trades`, `accounts` and
+`{"orders": [...], "total": N}`, and likewise `trades`, `balances`, `accounts` and
 `groups`.
 
-They take the filters the REST lists apply and check them with the core
-list-filter rules, the limits under Values included; each tool's description
-names its filters and sort columns.
+`list_balances` takes `account` and `asset` text matcher objects and the
+same `limit`/`page` defaults and caps as the other list tools. It applies
+the backend's account restriction. A matcher anchored at both ends with
+one nonempty fragment explicitly names an account. In single-account mode,
+naming a different account returns `validation` and omits the requested
+code from the message. Other matchers search within the caller's scope.
+The Positions rows include held-only, proceeds-only and
+realized-P&L-only rows. Filter by exact `group`, decimal ranges `available`,
+`held`, `incoming`, denominated ranges `averageEntryPrice` and `realizedPnl`
+(`currency` and `range`), and the `updatedAt` time range.
+`includeUnsetRealizedPnl` and `includeHaltedRealizedPnl` require a P&L
+currency. Sort by account, asset, available, held, incoming, realizedPnl
+or updatedAt. Its output uses the REST balance row,
+including the request-time position valuation described below.
+
+### Balance valuation
+
+`accountArchived` reports whether the account is archived and takes no adjustments.
+
+`GET /balances` and MCP `list_balances` return exactly one of
+`unrealizedPnl` and `unrealizedPnlHaltReason` for every served position row:
+one with an `averageEntryPrice`, a nonempty `realizedPnlHaltReason`, or a
+short in the account-currency asset holding foreign proceeds.
+Both fields are absent on other balances. Unrealized P&L is an exact decimal
+in `accountCurrency`, computed by the SDK rule at request time from
+`available + held`, the average entry price and engine-resolved marks. A short
+adds its counted foreign proceeds as `amount * rate - cost`. A short counts
+its foreign proceeds when it has an average, is in the account-currency asset,
+or its realized halt is not `missing_cost_basis`. A missing average of the
+account-currency asset reads as one.
+Expired quotes are accepted; a direct mark precedes a reciprocal reverse
+mark, without conversion through a third currency. The account-currency
+asset prices at one without a quote. A flat position is `"0"` even when
+currency, quote and cost basis are missing. A realized halt's reason is not
+copied into the unrealized halt; which proceeds count is described above.
+
+A halt is not zero. `missing_account_currency` asks the operator to set the
+account's effective currency; `missing_fx` asks for a direct or reverse mark
+against it; `unrealizedPnlMissingQuotes` names the missing assets in row order,
+including proceeds currencies. It appears only with `missing_fx`.
+`missing_cost_basis` asks for the missing average entry price or proceeds cost;
+`arithmetic_overflow` asks for correction of values outside the SDK decimal
+range. Their priority is arithmetic overflow, missing account currency,
+missing FX, missing cost basis. A quote-service failure fails the request.
+
+After restoring quotes, use adjustments to restore all lost average entry prices
+and short proceeds costs, then halted position realized P&L. Reset halted account
+realized P&L next and unblock the account last if the stop blocked it.
+
+This is a snapshot: a later order may use a newer quote. `updatedAt` remains
+the holdings timestamp. The values are never stored or exported in business
+CSV and cannot be sorted or filtered. The realized-P&L PUT response
+omits both unrealized fields. Like GET and MCP, it includes `shortProceeds`,
+an array ordered by unique currency code or `[]` when empty. Each entry holds
+a `currency`, its strictly positive `amount` as stored and `costBasis`: the
+signed cost of the whole amount in account currency. It is always present,
+empty when unknown; `"0"` is a known zero. These proceeds are
+separate from free money and cannot be sorted or filtered.
+
+### Other list filters
+
+`list_orders`, `list_trades`, `list_accounts` and `list_groups` take the filters
+the REST lists apply and check them with the
+core list-filter rules, the limits under Values included. Each tool's
+description names its filters and, for tools that support sorting, its sort
+columns.
 REST checks the same values in its own query parser, so its spellings differ -
 an omitted argument here stands for REST's `all` - and so do its 422 texts.
 The JSON shapes:
@@ -445,7 +626,20 @@ These tools map to the following REST operations:
 
 - `create_account`, `update_account`, `delete_account`: `POST /accounts`,
   `PUT /accounts/{code}`, `DELETE /accounts/{code}`;
+- `arm_killswitch`: `POST /accounts/{code}/block` with `missingAccount=reject`.
+  An account with its own block is unchanged, including its reason and source;
+  no audit is added. An account blocked only by its group receives its own block
+  and an audit row, which remain after the group is unblocked. An operator can
+  still replace the reason, except on a block the engine set with a typed
+  cause, such as `pnl_kill_switch_triggered`: that answers `409 conflict` until
+  the account is unblocked.
+  It immediately blocks an existing account, accepts an optional `reason` and
+  returns the stored account. The block refuses every new order, including one
+  that reduces a position. Orders already sent stay at the venue and can still
+  fill: cancel them there. Only an operator can unblock the account. Read its
+  status with `get_account_state`.
 - `set_account_currency`: `PUT /accounts/{code}/currency`;
+- `set_account_status`: `PUT /accounts/{code}/status`;
 - `get_account_pnl_reset_schedule`: `GET /account-pnl-reset-schedule`;
 - `apply_adjustment`: `POST /accounts/{code}/adjustments`;
 - `create_asset`, `update_asset`, `delete_asset`: `POST /assets`,
@@ -455,7 +649,8 @@ These tools map to the following REST operations:
 - `add_limit`: `POST /limits/rate`, `POST /limits/order-size`,
   `POST /limits/position`, `POST /limits/spot-funds-pnl-bounds`,
   `POST /limits/spot-funds-unrealized-pnl-bounds` or
-  `POST /limits/spot-funds-total-pnl-bounds`, by its `policy` argument;
+  `POST /limits/spot-funds-total-pnl-bounds`, by its `policy` argument; its
+  schema omits `mode` and `maxShort`;
 - `update_limit`: `PUT /limits/rate`, `PUT /limits/order-size`,
   `PUT /limits/position`, `PUT /limits/spot-funds-pnl-bounds`,
   `PUT /limits/spot-funds-unrealized-pnl-bounds`,
@@ -466,7 +661,7 @@ These tools map to the following REST operations:
 For keyed barriers, `update_limit` returns `not_found` when the key is absent.
 REST `PUT` creates the barrier in that case.
 
-The fourteen mutating tools are protective and ship disabled. The path code or id
+The mutating control-plane tools are protective and ship disabled. The path code or id
 is the `account`, `asset`, `group` or `order` argument, a delete's `force` query
 parameter is the `force` argument, `missingAccount` keeps its query name, and
 body fields keep their REST names; `apply_adjustment` takes the whole REST body
@@ -492,16 +687,43 @@ answers any code its REST operation documents - most often `validation`,
 retryable `engine_restarting` - except that the default group `-` given as
 `group` is refused with `validation`, where REST answers `reserved_group`.
 
+Setting or clearing an archived account's currency returns HTTP 409
+`conflict` with the standard error code and message. A refusal due to
+economic state returns HTTP 409 `currency_change_blocked` with the currency
+field, path, constraint and target.
+
 A REST `currency_change_blocked` error also carries `reasons` when the guard
 reports blocking facts. Each fact names the affected `account` and its `kind`:
 `available`, `held`, `incoming`, `average_entry_price`, `realized_pnl`,
-`balance_pnl_halt`, `account_pnl`, `account_pnl_halt`, `active_order` or
-`pnl_limit`. Balance facts include `asset` and exact `value`; halt facts carry
+`balance_pnl_halt`, `account_pnl`, `account_pnl_halt`, `active_order`,
+`short_proceeds` or `pnl_limit`. For `short_proceeds`, `asset` is the short
+asset, `currency` the proceeds currency and `value` the amount. Balance facts include `asset` and exact `value`; halt facts carry
 the engine's reason code in `value`. Orders include their external `order` ID
 and `status`. Limits include `scope`, `axis`, `currency`, the owning `group`
 where applicable, and the set `lowerBound` and `upperBound`. These facts come
 from the same read that refused the operation, including every blocking member
 of a group. The panel translates reason kinds and keeps decimal strings exact.
+
+When `PUT /accounts/{code}/currency` assigns the first effective currency, an
+available cash balance in that currency can remain. Any non-zero balance in
+another asset, held or incoming amounts, short-sale proceeds, position
+accounting state, active orders or applicable P&L limits still block the
+assignment.
+
+The account's own realized P&L, non-zero or halted, blocks no edit of an
+account, group or default currency. When the edit changes the effective
+currency of an account, a non-zero or halted realized P&L of that account
+becomes 0 and its halt is cleared in the same operation; an unset one stays
+unset. An edit that is refused, or that leaves the effective currency as it
+was, resets nothing. Each reset writes a
+`reset_account_pnl` audit row with the previous value and halt reason beside
+the row of the currency edit. A block the account already has stays. Moving an
+account between groups and deleting a group reset nothing: where they change the
+effective currency of an account, `account_pnl` and `account_pnl_halt` still
+block them.
+
+The `currency` member of the three currency requests is required: an empty
+string clears the currency, and an omitted or null one is refused with 422.
 
 A tool answers the body its REST operation answers: `{"account": ...}`,
 `{"asset": ...}`, `{"group": ...}`, `{"adjustment": ...}`, `{"rateLimit": ...}`,
@@ -514,10 +736,75 @@ own input. An adjustment the engine rejects, such as one whose resulting balance
 leaves its bounds, is recorded and answered with its `rejected` outcome, as REST
 answers it; one that changes nothing answers `{}`, where REST answers 204.
 
+A used adjustment `id` is refused with 409 `conflict` and changes no balance. A
+repeat of the recorded adjustment gets `adjustment "<id>": already exists`. When
+another amount or field came under that id, the message names each differing
+field with the recorded and the sent value: `adjustment "div-1" is recorded with
+balance delta 54.34, not delta 60.00: already exists`. The recorded adjustment
+stays applied, so correct a `delta` with the difference, here `5.66`, under an id
+of its own. An adjustment whose `id` another request is still applying waits for
+that request and is then answered by the same rules.
+
 `report_fill` leaves a report on a drop-copy order unattested; a report on an
 ordinary order is attested, and signed unless eSign-off is set. REST's `force`
 is not offered, and a present `commission` is passed as given: REST reads an
 all-empty commission as none, the core refuses it.
+
+## Duplicate orders
+
+The check applies to all accounts and is off until configured. Read it with
+`GET /limits/duplicate-orders`. REST `GET /accounts/{code}` and MCP
+`get_account_state` and `get_limits` always include the realm-wide setting
+in `limits.duplicateOrders`, even when the barriers are filtered by account.
+
+Only the operator can change it, in Policies or with
+`PUT /limits/duplicate-orders`. Enabling requires `threshold` (2 to
+2147483647) and `windowMs` (1 to 9223372036854), both integers.
+Send only `{"enabled":false}` to disable it.
+
+Rejection starts at attempt `threshold` and continues while at least
+`threshold - 1` earlier matching attempts remain in the rolling window.
+For example, `{"enabled":true,"threshold":3,"windowMs":60000}` rejects
+every attempt with at least two earlier matches in the last minute.
+
+The account, base and quote assets, side, amount kind, numeric amount and
+limit price must match. Market orders match other market orders. An order
+for 1 unit and one for 1.00 units match. An order for 1 unit and one for 1
+unit of quote currency do not. Attempts across clients and submission modes
+count together. The check counts stored submission times
+after the window start and up to and including the decision time. Rejection
+details record both UTC bounds, the threshold and the window in milliseconds.
+
+Officer counts recorded submissions, including rejections, across restarts.
+It records a `duplicate_order` rejection and an audit entry before reserving
+any funds. Dry runs preview the decision without counting as attempts. Drop
+copies record external events and neither count nor trigger this check.
+
+## Signing keys and event verification
+
+`GET /signing/config` returns the boolean `noESign`. Read the current setting
+separately from the algorithm recorded with an event. Turning signing off
+does not change past events. `GET /signing/keys` lists public metadata in
+`keys`. Generating or importing a key returns `{key}` with that metadata.
+It retires the previous private key in the same transaction. An order
+operation already prepared with the previous key keeps that identity.
+
+To verify a signed event, use the public key for its recorded ID from
+`GET /signing/keys/{keyId}/public?format=raw-base64`. Check that the key ID
+and algorithm agree across the attestation, envelope and approval. Verify
+the Ed25519 signature over the exact approval bytes. An unsigned envelope
+has algorithm `none`, no signature and no signing key.
+
+`GET /orders/{id}/events/{eventId}/reproduction` preserves the recorded
+attestation even when its envelope cannot be decoded or its identity differs.
+In that case `reason` explains the failure and the response omits verification
+material. A recorded `signed` flag alone does not establish a valid signature.
+
+Reproduction reconstructs the attested part of the response. For an
+execution report it preserves the recorded blocks and returns an empty
+`outcomes` array. Per-asset balance changes are outside the attestation.
+Keep the live response for reconciliation. Review confirmation and force
+reproduce only the decision. Alert failures are omitted for all events.
 
 ## Order submission
 
@@ -531,16 +818,40 @@ execution report. This is an incompatible REST and MCP change in 0.1: before
 it, a market order in `immediate` settled at the engine's reservation lock
 price.
 
+Officer checks a market buy given as a quantity, and reserves the money for it,
+at the mark price plus 15%, or at the ask if the ask is higher. An account that
+can pay the market price but not that one lacks funds, and the funds mode decides
+the order; a limit order needs the money for its own price.
+
+Call `POST /orders/{id}/cancel` and the MCP `cancel` tool only after the venue
+has confirmed the cancellation. Officer sends nothing to the venue and releases
+the reserve at once: while the order still trades there, the same money can pay
+for another one.
+
+[What Officer does not know](limitations.md) lists what no check covers.
+
 ## Order review
 
-A review-mode rule can return `verdict: review` with `reviews` (the rule marks
-and their `mode`). The order waits in `awaiting_review` without being sent.
+When a submission returns `verdict: review`, `reviews` contains the rule marks
+and their `mode`. The order waits in `awaiting_review` without being sent.
 Funds are held if and only if the review has at least one mark and every mark
 is `review_with_hold`; any
 `review_without_hold` mark means nothing is held. `review.held` on
-`GET /orders/{id}` is the authority. Any verdict other than `accept` means
-**do not send**. Submit and send-paper/send-live return the marks; check returns
-them without mutation.
+`GET /orders/{id}` reports the actual hold. Local submit records the decision
+without sending to a venue. With send-paper/send-live, Officer attempts venue
+delivery on acceptance, including after operator approval of a waiting order.
+
+Check returns `verdict` (`accept`, `review` or `reject`) and any marks.
+`passed` is true on accept and review. `held` is true only when this review
+would hold funds on a permitted submission with the same risk result. The check
+creates no order and reserves nothing. Submission runs its own risk check.
+
+A reservation has one settlement price in the Spot Funds policy group.
+Officer uses that price for the order's `displayPrice` and reports it as
+`wouldDisplayPrice` on a successful check that would reserve funds. A review
+without a hold has no lock price. A missing or duplicate price in a reservation
+is an error. Prices from other policy groups cannot replace it.
+A disabled or unauthorized MCP `submit_order` creates no order.
 
 `GET /orders/{id}` includes `review` only while waiting: `held`, `marks`, the last
 failed confirmation (`lastConfirm`, or null), and the stored trading
@@ -586,6 +897,11 @@ the review alert and its lifecycle.
 
 ## Backups
 
+Restoring an archive preserves the installation's active signing key and its
+private material. Imported keys are inactive public identities. All existing
+signing identities are retained, including retired keys omitted from the archive.
+A failed restore can leave its imported public identities behind.
+
 A release build copies the database before a migration. `GET
 /database/pre-migration-backups` lists these raw SQLite copies; `POST
 /database/pre-migration-backups/{id}/download` downloads one and `DELETE
@@ -597,6 +913,36 @@ An archive exported by a non-release build has
 `nonRelease: true` in its manifest. A release build refuses it with `422`
 `non_release_archive` before decoding its data, so an `edge` backup restores
 only into a non-release build.
+
+Before it commits, a restore seeds balances into an isolated engine: those it
+wrote, the stored balances of every account it reactivated and, for an online
+restore that rebuilds the engine because of its balances, every active balance
+of the resulting state. It does so when the restore changes the short-sale
+proceeds of any active balance, also by only deleting balances, or clears the
+average entry price or P&L halt of an open position and leaves neither. With none
+to seed no engine is started. A balance the engine refuses to seed, for example
+its short-sale proceeds, fails the whole restore with `422` `validation`, and
+nothing is stored. The answer names the account and asset, the proceeds
+currency when the engine refused proceeds, and the engine's code, reason and
+details; after such a change that can be a balance the archive did not touch.
+
+Officer installs this check itself; a custom host must
+[install it](development.md). Without it a restore is refused when it writes
+balances or changes an account status, and an online restore also when it
+rebuilds the engine because of its balances, even by only deleting them, while
+any active balance remains.
+
+The rebuild has the costs listed in [Account status](#account-status). A
+tighten-only restore is refused with `loosening_refused` when it needs one for
+its balances while any rate limit was stored before it, because the rebuild
+resets every rate-limit window, and when it raises or removes a stored
+`maxPosition` or adds, raises or removes a `maxShort`.
+
+A row restored from an archive written before short-sale proceeds were recorded
+has none, as does a short opened by such a version. Officer does not
+reconstruct them and changes no balance for it: the sale's money stays in the
+free balance. Reconcile such a short with adjustments: set its `shortProceeds`
+and lower the currency's free balance by the same amount.
 
 A restore in a non-release build disables enabled trading connections it
 restores. Its summary names those disabled for this reason in
@@ -617,11 +963,22 @@ or market-data sources hold keys in plain text. `GET /credential-storage` also
 reports `sealedAt`, when the database was sealed, and `resealedSecrets`, how
 many stored secret values that sealing re-sealed - `null` and `0` for a
 database never sealed; the MCP tool reports neither.
-An instrument mapping whose base or quote asset Officer does not know creates
-that asset, as a market-data instrument mapping does; each created asset is
-audited as `create_asset`. An asset code Officer cannot accept is refused with
-`validation`, and an unknown connection or market-data source with `not_found`;
-neither creates an asset.
+
+Trading and market-data setting updates match stored names without case.
+A blank string keeps the stored value. A request containing two names that
+differ only by case is refused with `validation`.
+
+Officer refuses to move a symbol mapping to another asset pair or remove it
+while an active order on that connection and asset pair awaits acknowledgement.
+The original symbol is needed for reconciliation. The response is HTTP 409 with
+`trading_mapping_pending`. Enabling or disabling the same pair is allowed.
+
+Trading and market-data instrument writes require `missingAsset` for the
+base and quote together. Both codes are checked before either is registered.
+With `reject`, an unknown code returns `asset_missing`. With `create`, each
+new asset is audited as `create_asset` with detail `create_asset_on_request`.
+An invalid code returns `validation` and an unknown connection or source
+returns `not_found`. Neither registers an asset.
 
 In a non-release build, creating a trading connection enabled or enabling an
 existing one requires `nonReleaseConfirmed: true`, accepted only on the panel
@@ -633,7 +990,8 @@ sends the confirmation.
 
 A venue-linked order is managed by its venue connection. Manual execution
 reports, confirm and cancel refuse it with `venue_order_managed`. Trading MCP
-tools follow the catalog rule above: mutating tools ship disabled.
+tools follow the catalog rule above: `send_paper_order` ships enabled and
+every other mutating trading tool ships disabled.
 
 Access to a connection is granted to an Officer account or an account group:
 `PUT` and `DELETE /trading/connections/{id}/access` take `account` or
@@ -648,8 +1006,8 @@ second account, needs the fee account there and is refused with
 `fee_account_required` without one.
 
 Paper and live sends require `destination.route`, a JSON object. The built-in
-Alpaca, Binance, Bybit, Coinbase, IB, eToro, OKX and OpenAlgo providers require
-`amountKind: "quantity"`. The first seven support only the `timeInForce` route
+Alpaca, Binance, Bybit, Coinbase, IB, eToro, OKX, Kraken, Bitget and OpenAlgo
+providers require `amountKind: "quantity"`. All except OpenAlgo support only the `timeInForce` route
 field. OpenAlgo requires `product`. Values are case-sensitive and are never
 normalized:
 
@@ -662,6 +1020,12 @@ normalized:
   `{"timeInForce":"FOK"}` for a limit order and `{}` for a market order.
 - Bybit, Coinbase and OKX require `{"timeInForce":"GTC"}`, `{"timeInForce":"IOC"}`
   or `{"timeInForce":"FOK"}` for a limit order and `{}` for a market order.
+- Kraken requires `{"timeInForce":"GTC"}` or `{"timeInForce":"IOC"}` for
+  a limit order and `{}` for a market order.
+- Bitget requires `{"timeInForce":"GTC"}`, `{"timeInForce":"IOC"}` or
+  `{"timeInForce":"FOK"}` for a limit order and `{}` for a market sell.
+  A Bitget buy requires a limit price. The venue sizes market buys in quote
+  currency, so a quantity cannot be forwarded as a market buy.
 - IB requires `{"timeInForce":"day"}`, `{"timeInForce":"gtc"}` or
   `{"timeInForce":"ioc"}`. Crypto buys require a limit price; crypto market
   buys are unsupported.
@@ -681,6 +1045,48 @@ carry an order. Commissions arrive with their fills. IB returns executions only
 since local midnight: when reconciliation needs older executions, the order
 stays pending and the connection shows a diagnostic. It
 never treats the order as missing and never infers a fill.
+
+The `kraken` provider uses spot live keys only. Supply `{apiKey, apiSecret}`
+with the base64 secret as issued by Kraken. Enable account and order queries,
+trade history, Query ledger entries, order creation and WebSocket access.
+Use one API key per sender so its nonce advances in order.
+Trade IDs identify booked fills even when equal-time executions arrive out of
+order. A history missing a booked trade or changing its quantity or price is
+refused. Ledger fees are fetched across all order trades in
+[batches of 20 IDs](https://docs.kraken.com/api-reference/account-data/query-ledgers).
+
+The `bitget` provider uses Classic spot `{apiKey, apiSecret, passphrase}`.
+Use a demo key in paper mode and a live key in live mode. Grant read and trade
+access. Disable BGB fee deduction in the account settings; connections with it
+enabled and fills reporting a deduction are refused. Both providers use private order notifications and reconcile fills
+and fees with the venue's trade history after a disconnect. Neither needs
+withdrawal access. Bitget market sells send `force: "gtc"`, which the
+[venue requires but ignores for market orders](https://www.bitget.com/legacy-docs/classic/spot/trade/Place-Order).
+
+Kraken execution notifications may omit the client order ID, cumulative quantity
+or order status. IDs anywhere in a frame correlate all its rows; all evidence is
+recorded before delivery. Unmatched rows retain progress and request lookup only
+while tracked orders await an ID. That evidence is pruned when none does.
+Bitget notifications require `accBaseVolume`. Supplied fields must be valid.
+Each connection tracks at most 4096 orders and 4096 progress records; exhaustion
+is an error. Evidence survives reconnects until history catches up or Officer
+releases the order. Unknown client IDs are released.
+
+Lookup uses a remembered venue ID when the stored ID is missing. Without one,
+Kraken reports absence only for present, empty open and closed query objects
+without a positive closed `count`. A matching client ID wins regardless of other
+rows or `count`; unrelated rows alone are an error. Bitget reports absence for
+an empty list or error `43001` only with a stored creation time whose age is
+nonnegative and below 1h55m. The
+[venue limits client ID queries to two hours](https://www.bitget.com/docs/classic/changelog/2025-03).
+Officer waits two minutes before cancelling an absent placement. Stream evidence
+blocks absence; lookup errors retain the hold. A known venue ID is never absent.
+An order cancelled as absent can still reach the venue. When a notification
+or a lookup after a reconnect shows it, Officer reads its state at the venue
+and, unless it ended there with no further fill, blocks the account: Officer
+holds neither the order's reservation nor its fills. The reason names the order,
+the connection, the venue order ID and its state there; correct the balances
+before unblocking. After a restart only a notification reveals such an order.
 
 The `okx` provider requires `{apiKey, apiSecret, passphrase, site}` credentials.
 All four fields are required. `site` is the OKX site the account is registered
@@ -719,20 +1125,28 @@ the lot size, limit prices are multiples of the tick size, and currency is INR.
 NSE and BSE symbols use the form `NSE:SYMBOL`. Semi-auto mode queues orders in
 OpenAlgo's Action Center; their outcome stays unknown with a diagnostic.
 Reconciliation reads `orderstatus` and `tradebook` per order, covering the
-current trading day. Fills are booked only at a final status; a closed order's
+current trading day. Placement and order status requests send the same
+`"Pit Officer"` strategy, as required by the
+[order status contract](https://docs.openalgo.in/api-documentation/v1/orders-api/orderstatus).
+Fills are booked only at a final status; a closed order's
 fills require the order
 stream's filled quantity to match the trade book. No commission is reported.
 
-Execution Simulator (provider `test`) is a paper-only venue that takes credentials
-`{}` and sends no requests to external venues.
-It accepts quantity orders with `destination.route: {}` and uses Officer asset
-codes directly, without an external symbol mapping. Its saved execution rules
+Execution (provider `execution`) takes credentials `{}` and fills orders inside
+Officer, in paper or live mode; it sends no requests to external venues. The
+send operation must match the connection mode, and a live connection asks for
+the same confirmations and permissions as any other live one. It accepts
+quantity and quote-volume orders with `destination.route: {}`.
+The provider and destination advertise this capability as `volumeOrders`.
+See [price and amount rules](test_trading.md#prices-and-the-send-path)
+for the quantity a quote volume fills. It uses Officer asset codes directly,
+without an external symbol mapping. Its saved execution rules
 are checked from top to bottom; the first matching mask wins. An unknown symbol
-is refused with `test_policy_no_match`. Only orders sent to this connection
+is refused with `execution_policy_no_match`. Only orders sent to this connection
 are processed; a normal `hold` submission stays open. `GET` and
 `PUT /trading/connections/{id}/test-policy` read and replace that policy through
 REST; `get_test_execution_policy` and `set_test_execution_policy` do the same
-through MCP. The policy write alone permits an agent to replace test rules;
+through MCP. The policy write alone permits an agent to replace execution rules;
 other trading setup remains subject to the restrictions above. An account may
 access any combination of provider kinds and paper/live modes. Effective access
 includes own and group grants, including disabled connections. A successful
@@ -740,21 +1154,25 @@ change that first creates mixed paper/live access publishes an account-named
 warning alert. Repeated writes while already mixed do not repeat it; removing
 the mixed access and later restoring it publishes another alert. The panel
 shows a current warning beside its effective venue count and in its access dialog.
+A change that takes an account from fewer than two to at least two distinct
+live connections of any provider publishes one `multiple_live_connections`
+alert. While the account has at least two, the panel notes that they share its
+balance and limits in Officer.
 
 Account `venueAccess` sorting orders by the effective number of distinct
 connections, combining direct and inherited grants, including disabled
 connections and deduplicating overlap. The row's `venueAccess` flag and the
-`any`/`none` filters retain their boolean meaning. Mixed-access alert reads and
-acknowledgement use the installed account scope; hidden events contribute no
-unread or total count. Delivery completes synchronously after administrative
-locks and restore runtime completion. Warning-only failures use
+`any`/`none` filters retain their boolean meaning. Reads and acknowledgement for
+both trading-access alert types use the installed account scope. Hidden events
+contribute no unread or total count. Delivery completes synchronously after
+administrative locks and restore runtime completion. Warning-only failures use
 `trading_access_notification_failed`; joined operational completion failures use
 `trading_access_completion_failed` and require service reconciliation as well.
 Acknowledging the alert records awareness and changes no access or orders.
 If notification fails after persistence, `409`
 `trading_access_notification_failed` explicitly reports that access was saved;
 review current access and alerts before retrying the mutation.
-See the [test trading guide](test_trading.md) for setup and examples.
+See the [Execution guide](test_trading.md) for setup and examples.
 
 Paper sends use `POST /orders/send-paper` or `send_paper_order`; live sends use
 `POST /orders/send-live` or `send_live_order`, with the same checks and outcomes.
@@ -770,11 +1188,63 @@ MCP results for `submit_order`, `send_paper_order` and `send_live_order` also
 include the optional `alertFailure` member when the committed order's alert step
 fails.
 
+## Registering a missing asset
+
+Supply `missingAsset=reject|create` on adjustments, manual realized P&L
+corrections, instrument mappings and position limits. It is also required
+for a nonempty currency on account or group creation or currency changes
+(including the default group), and for rate or order-size limits naming
+an asset. Known codes require the same choice. Omitting it returns 422.
+The corresponding MCP tools take `missingAsset` as a separate argument.
+
+On `POST /accounts/{code}/adjustments`, `missingAsset` covers only the adjusted
+asset. An operator can include
+`"shortProceeds":{"currency":"USD","amount":{"mode":"delta","value":"-100.00"}}`
+alongside other fields. Using the adjusted asset as the currency returns 422
+`validation` at `/shortProceeds/currency`. An unregistered currency returns
+404 `asset_missing` for that code, even with `create`.
+Use `absolute` to replace an amount, including zero to clear it, or `delta`
+to change it. Omission or null leaves proceeds unchanged. Repeated keys
+at any level, including case variants, are refused. Each currency requires
+a separate, independently committed request. Clear other currencies before
+closing a short. The engine checks the combined operation and can reject it
+with a recorded reason and details. POST and both history lists echo the
+request and return `outcome.accepted.shortProceeds` as an array of
+`{currency, delta, result, costBasis}` with exact decimal strings. The named
+currency is required in every accepted result, including a zero delta.
+`costBasis` is empty when unknown or no proceeds remain. Without a proceeds
+request the array is empty.
+
+Optional `shortProceeds.costBasis` states the signed cost of the whole resulting
+amount in account currency. An omitted or empty cost preserves the engine's cost
+per unit; when the currency had no proceeds, that cost is unknown. The engine
+ignores a stated cost for proceeds in account currency. A cost with an absolute
+zero (`0`, `0.00`, `-0`) is refused with 422 `validation` at
+`/shortProceeds/costBasis`, as is a malformed cost. To set only the cost, send
+`amount` in delta mode with value `"0"`. To recover a cost-basis halt, state the
+cost of any remaining proceeds and the average entry price if unknown, then
+restate halted position realized P&L, then reset account P&L only if its own P&L
+is halted. Unblock the account last if the stop blocked it. Cost alone does not
+resume a halted calculation.
+
+Start with `reject`. An unknown code returns 404 `asset_missing` with the
+asset code. Check it before retrying with `create`. Creation on request
+is audited as `create_asset` with detail `create_asset_on_request`.
+An agent cannot register an adjustment asset or write instrument mappings.
+Clearing a currency needs no asset choice. P&L bounds require an existing
+currency and ignore this choice.
+
+Order intake and execution-report recording (including commission currency)
+register unfamiliar assets without this argument. The trading runtime
+explicitly selects `create` when recording venue fees. Backup restore and
+startup hydration do not ask for registration consent.
+
 ## Adding and editing keyed limits
 
 Send `POST` to add a barrier at a new key or `PUT` to create or replace the
-barrier at that key. Both methods accept the same request body and
-`missingAccount` query parameter on these paths:
+barrier at that key. Both methods accept the same request body and query
+parameters. Use `missingAccount` for a named account and `missingAsset` for
+an asset on rate, order-size and position limits on these paths:
 
 - `/limits/rate`
 - `/limits/order-size`
@@ -785,7 +1255,9 @@ barrier at that key. Both methods accept the same request body and
 
 Both return the stored barrier, with `201 Created` for POST and `200 OK` for PUT.
 A POST to an existing key returns `409` with code `limit_exists` and leaves the
-barrier intact. Use PUT to edit the barrier.
+barrier intact. Use PUT to edit the barrier. POST and PUT both return
+`409` with code `conflict` for an archived account, including all three
+Spot Funds P&L bounds.
 
 Every body above accepts `mode` with one of the values `reject`,
 `review_without_hold` or `review_with_hold`. An absent or empty mode means
@@ -829,33 +1301,62 @@ P&L.
 
 ## Position limit
 
-The SDK's SpotFunds policy enforces a non-negative position ceiling for each
+The SDK's SpotFunds policy enforces the non-negative ceilings of each
 (account, asset) pair; Officer stores exact decimal strings and computes no
-position or decision. A buy adds the order to the owned position
+position or decision. A barrier carries `maxPosition`, `maxShort` or both.
+A buy adds the order to the owned position
 (`available + held`) plus open positive `incoming`. A sell subtracts the order
-from the owned position less open positive `held`. A buy above the ceiling or
-a sell below minus the ceiling triggers the barrier, while equality passes.
-The barrier refuses the order in `reject` mode and requests review in either
-review mode.
+from the owned position less open positive `held`. `maxPosition` bounds the
+absolute position on both sides: a buy projected above it or a sell projected
+below minus it exceeds it. `maxShort` bounds sells only: a sell projected below
+minus it exceeds it. A projection equal to a ceiling does not exceed that
+ceiling. Within one rule mode the smaller of the two bounds a sale below zero,
+and the modes act independently.
+An exceeded ceiling refuses the order in `reject` mode and requests review in
+either review mode, so a zero `maxShort` refuses every sale below zero in
+`reject` and sends it to review in a review mode.
 The reject is policy `SpotFundsPolicy`, scope `order`, code
 `position_limit_exceeded`, reason "position limit exceeded", with details
 `asset {asset}, side long|short, projected worst-case position {projected}, limit {limit}`;
 the account is not blocked.
 
+One `maxShort` on the account and asset, whatever its mode, lifts only the
+availability check of the sold asset. The settlement side of the sale still
+follows the funds mode, as a negative price needs money. Removing the last
+`maxShort` restores `insufficient_funds` in `enforce`. A buy within the part of
+the open short that the asset's positive `incoming`, usually from open buys,
+does not cover yet is not refused for funds in any mode; only the rest needs
+money, checked per the global funds mode. A working buy-back holds its whole
+cost without that check, and releases no short-sale proceeds until its
+fill, so free money can go negative while it works, even when it is profitable,
+and after a losing one. While free money in a currency is negative, a sale that
+opens or extends a short settled in that currency triggers
+`short_sale_restriction` per the global funds mode.
+
+A payment received in the shorted asset for another trade covers the short
+like a purchase and releases the matching share of proceeds; fee rebates and
+released proceeds received in that asset, and trades of instruments settled in
+their own asset, release proceeds only when they close the short completely.
+
 `POST /limits/position` and `PUT /limits/position` take
-`{scope, account, asset, maxPosition, mode}` with scope `account_asset`, a
-required asset, an optional rule mode and a required non-negative exact decimal
-`maxPosition` in plain notation; zero is valid. A negative or non-decimal
-ceiling answers `422` `validation`. `?missingAccount=create|reject` is
+`{scope, account, asset, maxPosition, maxShort, mode}` with scope
+`account_asset`, a required asset, an optional rule mode and at least one
+ceiling. Each ceiling is a non-negative exact decimal in plain notation; zero is
+valid, and an absent or empty one is unset. PUT replaces the whole barrier: a
+body with only `maxPosition` removes a stored `maxShort`. A negative or
+non-decimal ceiling answers `422` `validation` at its field, and a body with
+neither ceiling answers `422` `validation`. `missingAsset=create|reject` is always
+required. `missingAccount=create|reject` is
 required when an account is named, choosing whether to register a missing
 account or refuse with `404`. In single-account mode an omitted or empty
 account stands for that account. The answer is
-`{"positionLimit": {scope, account, asset, maxPosition, mode}}`, read back as
-stored.
+`{"positionLimit": {scope, account, asset, maxPosition, maxShort, mode}}`, read
+back as stored; both ceilings are always present, an unset one as `""`.
 
 `GET /limits` lists the barrier as kind `position_limit`, scope `account_asset`,
-with `values.position.maxPosition`; `policy=position` selects it alone and
-`policy=all` includes it. The account answer includes `limits.positionLimits`,
+with `values.position.maxPosition` and `values.position.maxShort`, an unset one
+as `""`; `policy=position` selects it alone and `policy=all` includes it.
+`maxShort` is not a sort key. The account answer includes `limits.positionLimits`,
 always an array, and account-scoped callers see only their visible accounts'
 pairs. `DELETE /limits?policy=position_limit&scope=account_asset&account=acc-1&asset=BTC`
 clears the reject barrier for that pair and answers `204`, or `404` when no
@@ -885,6 +1386,12 @@ database set up before that requirement may have none.
 - `track_only` does not refuse on funds but records every hold, so balances and
   positions may go negative: an account trades from zero without prepared
   balances.
+
+In every mode a sale of an asset under a position barrier's `maxShort` is
+bounded by it, not by holdings, and a buy within the part of the open short
+that the asset's positive `incoming`, usually from open buys, does not cover
+yet is not refused for funds; only the rest needs money, checked per the mode
+in force.
 
 P&L-bound, rate, order-size and position barriers apply in all four modes
 according to their own rule modes.
@@ -941,7 +1448,10 @@ none named, the one existing account, or a new account `default` when there is
 none. Several accounts without one named are refused with 422 with constraint
 `required` at pointer `/account`, and a running single-account mode accepts
 only its own account (409 `accounts_not_managed`: put `multi` into effect
-first). A database reset or a backup restore that changes the stored choice is
+first). An archived account, named or selected automatically, is refused
+with 409 `conflict`. If a restore removed the running default, selecting it
+again cancels a pending switch. Officer recreates it at startup.
+A database reset or a backup restore that changes the stored choice is
 reported by `restartRequired` too.
 
 While the mode runs:
@@ -987,9 +1497,7 @@ The mode narrows what clients see, not what they may do: backup export, backup
 restore and `POST /database/reset` act on every account, and any client can
 switch the mode.
 
-The stdio MCP server is a process of its own: it reads the mode when it starts,
-so it sees a change only once its host restarts it. MCP tool input schemas, over
-stdio and over HTTP, follow the mode in effect when the session opens; in
+MCP tool input schemas follow the mode in effect when the session opens. In
 single-account mode `account` and `missingAccount` are optional and
 `accountGroup` is not a property. An HTTP session opened before the mode in
 effect changed - a database reset returns Officer to the first-run setup, which

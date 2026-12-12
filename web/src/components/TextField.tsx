@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 /** A labelled text or password field with an optional error under it. */
 export function TextField({
   ref,
+  trim,
   id,
   label,
   type,
@@ -39,6 +40,7 @@ export function TextField({
 }: {
   /** The input element, for a caller that moves the focus to it. */
   ref?: Ref<HTMLInputElement>;
+  trim: boolean;
   id: string;
   label: string;
   type: "text" | "password";
@@ -61,11 +63,13 @@ export function TextField({
   action?: ReactNode;
 }) {
   const errorId = `${id}-error`;
+  const password = type === "password";
   const input = (
     <Input
       ref={ref}
       id={id}
       type={type}
+      masked={password || verbatim ? password : undefined}
       value={value}
       placeholder={placeholder}
       autoComplete={autoComplete}
@@ -78,7 +82,8 @@ export function TextField({
         action !== undefined && "min-w-0 flex-1",
         error !== undefined && "border-[var(--danger)]",
       )}
-      onChange={(e) => onChange(e.target.value)}
+      trim={trim}
+      onValueChange={onChange}
       disabled={disabled}
       required={required}
     />

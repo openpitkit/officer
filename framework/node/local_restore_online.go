@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 
 	"go.openpit.dev/openpit/accountadjustment"
@@ -33,6 +34,7 @@ import (
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/restorebalances"
 )
 
 type restoreBalanceChainState struct {
@@ -73,24 +75,24 @@ type restoreRuntimePlan struct {
 
 func (n *localNode) captureRestoreRuntimeSnapshot(
 	ctx context.Context,
-) (restoreRuntimeSnapshot, backup.Archive, error) {
+) (restoreRuntimeSnapshot, error) {
 	archive, err := n.realm.ExportBackup(ctx, backup.Scope{All: true})
 	if err != nil {
-		return restoreRuntimeSnapshot{}, backup.Archive{}, err
+		return restoreRuntimeSnapshot{}, err
 	}
 	accounts, err := n.realm.ListAccounts(ctx)
 	if err != nil {
-		return restoreRuntimeSnapshot{}, backup.Archive{}, err
+		return restoreRuntimeSnapshot{}, err
 	}
 	groups, err := n.realm.ListGroups(ctx)
 	if err != nil {
-		return restoreRuntimeSnapshot{}, backup.Archive{}, err
+		return restoreRuntimeSnapshot{}, err
 	}
 	// The reserved default group is a runtime currency tier but ordinary group
 	// listings may omit it. Capture it explicitly so a default-currency restore
 	// cannot disappear from the before/after delta.
 	if defaultGroup, ok, err := n.realm.GetGroup(ctx, ""); err != nil {
-		return restoreRuntimeSnapshot{}, backup.Archive{}, err
+		return restoreRuntimeSnapshot{}, err
 	} else if ok {
 		found := false
 		for _, group := range groups {
@@ -102,11 +104,11 @@ func (n *localNode) captureRestoreRuntimeSnapshot(
 	}
 	assets, err := n.realm.ListAssets(ctx)
 	if err != nil {
-		return restoreRuntimeSnapshot{}, backup.Archive{}, err
+		return restoreRuntimeSnapshot{}, err
 	}
 	marketDataInstances, err := n.realm.ListMarketDataInstances(ctx)
 	if err != nil {
-		return restoreRuntimeSnapshot{}, backup.Archive{}, err
+		return restoreRuntimeSnapshot{}, err
 	}
 	snapshot := restoreRuntimeSnapshot{
 		data:                archive.Data,
@@ -115,8 +117,31 @@ func (n *localNode) captureRestoreRuntimeSnapshot(
 		assets:              make(map[string]domain.Asset, len(assets)),
 		groups:              make(map[string]domain.AccountGroup, len(groups)),
 	}
+	archived := make(map[domain.AccountID]bool)
 	for _, account := range accounts {
+		if account.Archived {
+			archived[account.Code] = true
+			continue
+		}
 		snapshot.accounts[account.Code] = account
+	}
+	if len(archived) > 0 {
+		data := &snapshot.data
+		active := filterSnapshotAccounts(engine.Snapshot{
+			RateLimits:               data.RateLimits,
+			OrderSizeLimits:          data.OrderSizeLimits,
+			PositionLimits:           data.PositionLimits,
+			SpotFundsPnlBoundsLimits: data.SpotFundsPnlBounds(),
+		}, func(code domain.AccountID) bool { return archived[code] })
+		data.RateLimits = active.RateLimits
+		data.OrderSizeLimits = active.OrderSizeLimits
+		data.PositionLimits = active.PositionLimits
+		if err := data.SetSpotFundsPnlBounds(active.SpotFundsPnlBoundsLimits); err != nil {
+			return restoreRuntimeSnapshot{}, err
+		}
+		data.Balances = slices.DeleteFunc(data.Balances, func(row backup.Balance) bool {
+			return archived[row.Account]
+		})
 	}
 	for _, asset := range assets {
 		snapshot.assets[asset.Code] = asset
@@ -124,7 +149,7 @@ func (n *localNode) captureRestoreRuntimeSnapshot(
 	for _, group := range groups {
 		snapshot.groups[group.Code] = group
 	}
-	return snapshot, archive, nil
+	return snapshot, nil
 }
 
 func restoreAddsAssets(
@@ -203,38 +228,38 @@ func classifyRestoreRuntimeDelta(
 	plan.assetsChanged = len(
 		sortedNewAssetCodes(before.data.Assets, after.data.Assets),
 	) > 0
-	beforeRate, err := limitMap(before.data.RateLimits)
+	beforeRate, err := domain.LimitMap(before.data.RateLimits)
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
-	afterRate, err := limitMap(after.data.RateLimits)
+	afterRate, err := domain.LimitMap(after.data.RateLimits)
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
 	plan.rateChanged = !reflect.DeepEqual(beforeRate, afterRate)
-	beforeOrderSize, err := limitMap(before.data.OrderSizeLimits)
+	beforeOrderSize, err := domain.LimitMap(before.data.OrderSizeLimits)
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
-	afterOrderSize, err := limitMap(after.data.OrderSizeLimits)
+	afterOrderSize, err := domain.LimitMap(after.data.OrderSizeLimits)
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
 	plan.orderSizeChanged = !reflect.DeepEqual(beforeOrderSize, afterOrderSize)
-	beforePosition, err := limitMap(before.data.PositionLimits)
+	beforePosition, err := domain.LimitMap(before.data.PositionLimits)
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
-	afterPosition, err := limitMap(after.data.PositionLimits)
+	afterPosition, err := domain.LimitMap(after.data.PositionLimits)
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
 	plan.positionChanged = !reflect.DeepEqual(beforePosition, afterPosition)
-	beforeSpotFunds, err := limitMap(before.data.SpotFundsPnlBounds())
+	beforeSpotFunds, err := domain.LimitMap(before.data.SpotFundsPnlBounds())
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
-	afterSpotFunds, err := limitMap(after.data.SpotFundsPnlBounds())
+	afterSpotFunds, err := domain.LimitMap(after.data.SpotFundsPnlBounds())
 	if err != nil {
 		return restoreRuntimePlan{}, err
 	}
@@ -251,6 +276,15 @@ func classifyRestoreRuntimeDelta(
 		plan.reason = "restore changes the order-size mode set"
 		return plan, nil
 	}
+	reason, err := restorebalances.RebuildReason(activeBalances(before.data.Balances), activeBalances(after.data.Balances))
+	if err != nil {
+		return restoreRuntimePlan{}, domain.Internal(err)
+	}
+	if reason != "" {
+		plan.rebuild = true
+		plan.reason = reason
+		return plan, nil
+	}
 	plan.marketDataChanged = !reflect.DeepEqual(
 		marketDataRuntimeShape(before.marketDataInstances, before.data.MarketDataInstruments),
 		marketDataRuntimeShape(after.marketDataInstances, after.data.MarketDataInstruments),
@@ -261,6 +295,18 @@ func classifyRestoreRuntimeDelta(
 		plan.assetsChanged || plan.rateChanged || plan.orderSizeChanged || plan.positionChanged ||
 		plan.spotFundsChanged || plan.marketDataChanged
 	return plan, nil
+}
+
+func activeBalances(rows []backup.Balance) []restorebalances.Entry {
+	entries := make([]restorebalances.Entry, len(rows))
+	for i, b := range rows {
+		entries[i] = restorebalances.Entry{
+			Account: b.Account, Asset: b.Asset, Proceeds: b.ShortProceeds,
+			Available: b.Available, Held: b.Held, AverageEntryPrice: b.AverageEntryPrice,
+			PnlHalted: b.RealizedPnlHaltReason != "",
+		}
+	}
+	return entries
 }
 
 func restoreRuntimeShapeChanged(
@@ -338,18 +384,6 @@ func balanceRuntimeMap(balances []backup.Balance) map[string]domain.Balance {
 		}
 	}
 	return out
-}
-
-func limitMap[Limit domain.KeyedLimit](limits []Limit) (map[domain.LimitKey]Limit, error) {
-	out := make(map[domain.LimitKey]Limit, len(limits))
-	for _, limit := range limits {
-		key, err := domain.StoredLimitKey(limit)
-		if err != nil {
-			return nil, err
-		}
-		out[key] = limit
-	}
-	return out, nil
 }
 
 func orderSizeModes(limits []domain.LimitOrderSize) map[domain.RuleMode]bool {
@@ -932,7 +966,12 @@ func (n *localNode) applyRestoredBalances(
 		sort.Slice(balances, func(i, j int) bool { return balances[i].Asset < balances[j].Asset })
 		reqs := make([]domain.AdjustmentRequest, 0, len(balances))
 		for _, balance := range balances {
-			reqs = append(reqs, snapshotAdjustmentRequest(balance))
+			if balance.RealizedPnl == "" && balance.RealizedPnlHaltReason == "" {
+				// The engine reads a balance without P&L as "keep it", and it can
+				// hold a P&L or a halt for a position storage no longer lists.
+				balance.RealizedPnl = "0"
+			}
+			reqs = append(reqs, domain.RestoreHaltedAverages([]domain.AdjustmentRequest{snapshotAdjustmentRequest(balance)})...)
 		}
 		storedAccount, found, err := n.realm.GetAccount(ctx, account)
 		if err != nil {

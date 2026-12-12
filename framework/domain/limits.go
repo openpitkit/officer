@@ -19,7 +19,6 @@ package domain
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
@@ -121,8 +120,10 @@ func (l LimitOrderSize) Key() (LimitKey, error) {
 	return NewLimitKey(PolicyOrderSizeLimit, l.Mode, l.Scope, l.Account, "", l.Asset)
 }
 
-// LimitPosition bounds the long and short position magnitude for one account
-// and asset. The engine computes the projected position and enforces the bound.
+// LimitPosition bounds the position of one account and asset with a two-sided
+// ceiling, a ceiling on its short side, or both; at least one is set. The
+// engine computes the projected position and enforces the bounds: within one
+// mode the smaller ceiling bounds a sale, and modes act independently.
 type LimitPosition struct {
 	// Mode is the barrier's action; the zero value is not a valid mode.
 	Mode RuleMode
@@ -132,9 +133,16 @@ type LimitPosition struct {
 	Account AccountID
 	// Asset is the required asset axis.
 	Asset string
-	// MaxPosition is the inclusive, non-negative ceiling (exact decimal).
-	// Zero permits only a flat projected position.
-	MaxPosition string
+	// MaxPosition is the inclusive, non-negative ceiling on the magnitude of a
+	// long or short position (exact decimal); empty when unset. Mode decides
+	// an order that takes the position beyond a set ceiling, zero included.
+	MaxPosition string `json:",omitempty"`
+	// MaxShort is the inclusive, non-negative ceiling on the magnitude of a
+	// short position (exact decimal); empty when unset. A set ceiling, zero
+	// included, replaces the check of a sale against the holding, and Mode
+	// decides a deeper sale; without one in any mode the engine checks such
+	// sales against the holding.
+	MaxShort string `json:",omitempty"`
 }
 
 // Key returns the barrier's identity without validating its payload.
@@ -375,20 +383,38 @@ func (l LimitOrderSize) Validate() error {
 	return nil
 }
 
-// Validate requires an account, an asset and a non-negative exact ceiling.
+// Validate requires an account, an asset and at least one ceiling, each set
+// one a non-negative exact decimal.
 func (l LimitPosition) Validate() error {
 	if _, err := l.Key(); err != nil {
 		return err
 	}
-	if l.MaxPosition == "" {
-		return invalidField("/maxPosition", "required", fmt.Errorf("max_position is required: %w", ErrInvalid))
+	if l.MaxPosition == "" && l.MaxShort == "" {
+		return invalidField(
+			"", "",
+			fmt.Errorf(
+				"position_limit requires at least max_position or max_short: %w",
+				ErrInvalid,
+			),
+		)
 	}
-	value, err := parseEngineExactDecimal(l.MaxPosition)
+	if err := validateCeiling("/maxPosition", "max_position", l.MaxPosition); err != nil {
+		return err
+	}
+	return validateCeiling("/maxShort", "max_short", l.MaxShort)
+}
+
+// validateCeiling accepts an unset ceiling and a non-negative exact decimal.
+func validateCeiling(pointer, field, text string) error {
+	if text == "" {
+		return nil
+	}
+	value, err := ParseEngineDecimal(text)
 	if err != nil {
-		return invalidField("/maxPosition", "decimal", fmt.Errorf("max_position: %w", err))
+		return invalidField(pointer, "decimal", fmt.Errorf("%s: %w", field, err))
 	}
-	if value.IsNegative() || strings.HasPrefix(l.MaxPosition, "-") {
-		return invalidField("/maxPosition", "range", fmt.Errorf("max_position must be non-negative: %w", ErrInvalid))
+	if value.IsNegative() || strings.HasPrefix(text, "-") {
+		return invalidField(pointer, "range", fmt.Errorf("%s must be non-negative: %w", field, ErrInvalid))
 	}
 	return nil
 }
@@ -524,14 +550,14 @@ func ValidateLimitScopeAndAxes(
 
 // validatePnlBounds checks that each set bound is a decimal the engine can
 // hold, written as the engine parses it, and that the lower bound is not above
-// the upper one. Both are parsed with parseEngineExactDecimal before they are
+// the upper one. Both are parsed with ParseEngineDecimal before they are
 // compared, so the comparison never rescales by the exponent a bound is
 // written with.
 func validatePnlBounds(lowerBound, upperBound string) error {
 	var lowerD, upperD decimal.Decimal
 	var err error
 	if lowerBound != "" {
-		lowerD, err = parseEngineExactDecimal(lowerBound)
+		lowerD, err = ParseEngineDecimal(lowerBound)
 		if err != nil {
 			return invalidField(
 				"/lowerBound", "decimal", fmt.Errorf("lower_bound: %w", err),
@@ -539,7 +565,7 @@ func validatePnlBounds(lowerBound, upperBound string) error {
 		}
 	}
 	if upperBound != "" {
-		upperD, err = parseEngineExactDecimal(upperBound)
+		upperD, err = ParseEngineDecimal(upperBound)
 		if err != nil {
 			return invalidField(
 				"/upperBound", "decimal", fmt.Errorf("upper_bound: %w", err),
@@ -555,51 +581,6 @@ func validatePnlBounds(lowerBound, upperBound string) error {
 		)
 	}
 	return nil
-}
-
-// parseEngineExactDecimal parses a decimal as ParseEngineDecimal does and also
-// refuses, with an error wrapping ErrInvalid, a spelling the engine does not
-// parse. The engine reads a decimal with rust_decimal's
-// Decimal::from_str_exact (rust_decimal 1.42.1, parse_str_radix_10_exact in
-// src/str.rs): an optional leading sign, then digits with at most one point,
-// every digit kept as written, at most 28 of them after the point, and all of
-// them, read as one integer, below 2^96. ParseEngineDecimal takes more: an
-// exponent, a sign right after a leading point, and trailing fractional zeros
-// past either limit, since it drops them before it checks the scale and the
-// range. A stored value the engine cannot parse fails the policy
-// configuration, and undoing that rebuilds the engine, which resets every
-// rate-limit window.
-func parseEngineExactDecimal(value string) (decimal.Decimal, error) {
-	parsed, err := ParseEngineDecimal(value)
-	if err != nil {
-		return decimal.Decimal{}, err
-	}
-	unsigned := value
-	if strings.HasPrefix(value, "-") || strings.HasPrefix(value, "+") {
-		unsigned = value[1:]
-	}
-	whole, fraction, _ := strings.Cut(unsigned, ".")
-	digits := whole + fraction
-	if strings.ContainsFunc(digits, func(r rune) bool { return r < '0' || r > '9' }) {
-		return decimal.Decimal{}, fmt.Errorf(
-			"%q is not in plain notation, an optional leading sign and digits with at most one point: %w",
-			value, ErrInvalid,
-		)
-	}
-	if len(fraction) > engineDecimalMaxScale {
-		return decimal.Decimal{}, fmt.Errorf(
-			"%q has %d fractional digits as written, at most %d: %w",
-			value, len(fraction), engineDecimalMaxScale, ErrInvalid,
-		)
-	}
-	coefficient, ok := new(big.Int).SetString(digits, 10)
-	if !ok || coefficient.BitLen() > engineDecimalMantissaBits {
-		return decimal.Decimal{}, fmt.Errorf(
-			"%q has digits that, read as one integer as written, exceed %d bits: %w",
-			value, engineDecimalMantissaBits, ErrInvalid,
-		)
-	}
-	return parsed, nil
 }
 
 // NoLooserThan returns nil when the rate barrier is at least as strict as ref,
@@ -657,9 +638,25 @@ func (l LimitOrderSize) NoLooserThan(ref LimitOrderSize) error {
 	)
 }
 
-// NoLooserThan returns ErrLoosening when the ceiling is raised or removed.
+// NoLooserThan returns nil when the position barrier is at least as strict as
+// ref, the barrier it would replace; for a new barrier ref is the zero value.
+// Neither ceiling may be raised or removed. MaxPosition may be added, because
+// it only restricts. MaxShort may not, zero included: any short ceiling
+// replaces the availability check of a sale beyond the holding, so in a review
+// mode a sale that check would refuse goes to review instead. Otherwise it
+// returns an error wrapping ErrLoosening that names the looser ceiling.
 func (l LimitPosition) NoLooserThan(ref LimitPosition) error {
-	return boundNoLooserThan("max_position", l.MaxPosition, ref.MaxPosition, false)
+	if l.MaxShort != "" && ref.MaxShort == "" {
+		return fmt.Errorf(
+			"max_short %s set while the current is unset: %w", l.MaxShort, ErrLoosening,
+		)
+	}
+	if err := boundNoLooserThan(
+		"max_position", l.MaxPosition, ref.MaxPosition, false,
+	); err != nil {
+		return err
+	}
+	return boundNoLooserThan("max_short", l.MaxShort, ref.MaxShort, false)
 }
 
 // NoLooserThan returns nil when the Spot Funds P&L-bounds barrier is at least
@@ -686,15 +683,20 @@ func (l LimitSpotFundsPnlBounds) NoLooserThan(ref LimitSpotFundsPnlBounds) error
 }
 
 // SpotFundsLimitMode is the global mode of the Spot Funds policy, one setting
-// for the whole realm. Enforce refuses an order whose hold exceeds the
+// for the whole realm. Enforce refuses an order whose checked hold exceeds the
 // available funds. ReviewWithHold and ReviewWithoutHold request review on a
 // shortfall, with or without a hold while review is pending. TrackOnly records
 // the hold even into negative available and refuses nothing on funds, while
 // every other policy check and the Spot Funds P&L barrier stay in force.
+//
+// Two holds are not checked in any mode: the asset of a sale under a position
+// barrier's MaxShort, which bounds the sale instead, and the cost of the part
+// of a buy within the open short that the asset's positive incoming, usually
+// from open buys, does not cover yet.
 type SpotFundsLimitMode string
 
 const (
-	// SpotFundsLimitModeEnforce refuses an order whose hold exceeds the
+	// SpotFundsLimitModeEnforce refuses an order whose checked hold exceeds the
 	// available funds. It is the documented default and the SDK's zero value.
 	SpotFundsLimitModeEnforce SpotFundsLimitMode = "enforce"
 	// SpotFundsLimitModeReviewWithHold requests review on a funds shortfall
@@ -860,6 +862,9 @@ func agentMayAdjust(currency string) string {
 // Otherwise it returns an error wrapping ErrLoosening that says what an agent
 // may change.
 func (r AdjustmentRequest) NoLooserThan(currency string, current Balance) error {
+	if r.ShortProceeds != nil {
+		return fmt.Errorf("short proceeds: %w", ErrLoosening)
+	}
 	if err := r.InAccountCurrency(currency); err != nil {
 		return err
 	}
@@ -993,7 +998,7 @@ func boundNoLooserThan(field, value, ref string, floor bool) error {
 	}
 	r, err := ParseEngineDecimal(ref)
 	if err != nil {
-		return fmt.Errorf("the current %s: %w", field, err)
+		return Internal(fmt.Errorf("the current %s: %w", field, err))
 	}
 	switch {
 	case floor && v.LessThan(r):

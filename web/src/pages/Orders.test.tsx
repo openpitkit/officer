@@ -15,6 +15,11 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as FrameworkModule from "@/framework";
+import type * as TableControlsModule from "@/components/TableControls";
+import type * as BusinessCsvDialogsModule from "@/components/BusinessCsvDialogs";
+import type * as UseOrdersModule from "@/api/useOrders";
+import type * as UseTradesModule from "@/api/useTrades";
 import {
   act,
   fireEvent,
@@ -26,10 +31,19 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import {
   jsonResponse,
+  limitedAccountVisibility,
   makeApi,
   renderWithApi as render,
+  type RenderWithApiOptions,
 } from "@/test/apiClient";
-import { filterSetShare, shareLinkParams } from "@/test/pageHelpers";
+import {
+  chooseDialogOption,
+  confirmRefusedSegment,
+  filterSetShare,
+  shareLinkParams,
+  reopenFilterLink,
+  storeDecimals,
+} from "@/test/pageHelpers";
 import { holdPolling } from "@/test/polling";
 import { I18nextProvider } from "react-i18next";
 import { Link, MemoryRouter, useLocation } from "react-router-dom";
@@ -54,13 +68,12 @@ import { badgeVariants } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { SidebarProvider } from "@/components/SidebarContext";
 import i18n from "@/i18n";
-import { formatDateTime } from "@/i18n/format";
+import { formatDate, formatDateTime, formatTime } from "@/i18n/format";
 import { Orders } from "@/pages/Orders";
 import { Detail as OrderReviewAlertDetail } from "@/alerts/OrderReviewAlert";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 import { setAccountScope } from "@/lib/accountScope";
-import { setGlobalAccountFilter } from "@/lib/globalAccountFilter";
 import { DEFAULT_SEARCH_DEBOUNCE_MS } from "@/lib/useDebounce";
 
 // Replace the polling hooks with ready-empty stubs and the one-shot account
@@ -69,8 +82,7 @@ vi.mock("@/api/useOrders", () => ({ useOrdersPage: vi.fn() }));
 vi.mock("@/api/useTrades", () => ({ useTradesPage: vi.fn() }));
 vi.mock("@/api/useBalances", () => ({ useBalances: vi.fn() }));
 vi.mock("@/framework", async () => {
-  const actual =
-    await vi.importActual<typeof import("@/framework")>("@/framework");
+  const actual = await vi.importActual<typeof FrameworkModule>("@/framework");
   const { VenueFilterStandIn } = await import("@/test/venueFilterStandIn");
   return {
     ...actual,
@@ -107,6 +119,7 @@ vi.mock("@/api/useTrading", () => ({
           {
             type: "alpaca",
             title: "Alpaca",
+            volumeOrders: false,
             venueAccounts: true,
             verifiesSymbols: true,
             searchesSymbols: true,
@@ -136,12 +149,12 @@ vi.mock("@/api/useTrading", () => ({
   })),
 }));
 vi.mock("@/components/TableControls", async () => {
-  const actual = await vi.importActual<
-    typeof import("@/components/TableControls")
-  >("@/components/TableControls");
-  const dialogs = await vi.importActual<
-    typeof import("@/components/BusinessCsvDialogs")
-  >("@/components/BusinessCsvDialogs");
+  const actual = await vi.importActual<typeof TableControlsModule>(
+    "@/components/TableControls",
+  );
+  const dialogs = await vi.importActual<typeof BusinessCsvDialogsModule>(
+    "@/components/BusinessCsvDialogs",
+  );
   return {
     ...actual,
     CsvTransferMenu: ({
@@ -243,7 +256,7 @@ function orderFilterWasRequested(
   );
 }
 const checkOrderMock = vi.fn();
-const createOrderMock = vi.fn();
+const submitOrderMock = vi.fn();
 const exportBusinessCsvMock = vi.fn();
 const fetchAccountsMock = vi.fn();
 const fetchAssetsMock = vi.fn();
@@ -302,6 +315,7 @@ const sampleTrade: Trade = {
 };
 
 const alpacaDestination: TradingDestination = {
+  volumeOrders: false,
   connection: "alpaca-paper",
   label: "Primary Alpaca",
   provider: "alpaca",
@@ -309,6 +323,13 @@ const alpacaDestination: TradingDestination = {
   enabled: true,
   venueAccount: "PA-1",
   state: "running",
+};
+
+const executionDestination: TradingDestination = {
+  ...alpacaDestination,
+  provider: "execution",
+  label: "Execution",
+  volumeOrders: true,
 };
 
 const binanceDestination: TradingDestination = {
@@ -358,8 +379,9 @@ function renderOrders(
   initialEntry: string,
   navigation?: ReactNode,
   apiOverrides?: Partial<OfficerApi>,
+  options: Pick<RenderWithApiOptions, "auth" | "persistGlobalAccount"> = {},
 ) {
-  render(
+  return render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
         <DisplayPreferencesProvider
@@ -376,9 +398,10 @@ function renderOrders(
       </ThemeProvider>
     </I18nextProvider>,
     {
+      ...options,
       api: {
         checkOrder: checkOrderMock,
-        createOrder: createOrderMock,
+        submitOrder: submitOrderMock,
         exportBusinessCsv: exportBusinessCsvMock,
         fetchAccounts: fetchAccountsMock,
         fetchAssets: fetchAssetsMock,
@@ -403,28 +426,29 @@ function renderOrders(
 beforeEach(async () => {
   // Reset, not clear: clearing keeps queued *Once results, so a case that
   // ends before its submit (a timeout on a stalled machine) would hand its
-  // queued createOrder result to the next cases.
+  // queued submitOrder result to the next cases.
   vi.resetAllMocks();
   useTradingMock.mockReturnValue(defaultTradingResult);
   await i18n.changeLanguage("en");
   useOrdersMock.mockReturnValue(readyPage<Order>([]));
   useTradesMock.mockReturnValue(readyPage<Trade>([]));
   useBalancesMock.mockReturnValue(readyEmpty<Balance[]>([]));
-  setGlobalAccountFilter("");
   removeStoredPreference("pit-officer-orders-submit-tab");
   removeStoredPreference("pit-officer-orders-venue-mode");
   fetchAccountsMock.mockResolvedValue([]);
   fetchAssetsMock.mockResolvedValue([]);
   fetchTradingDestinationsMock.mockResolvedValue([]);
   checkOrderMock.mockResolvedValue({
+    verdict: "accept",
+    held: false,
     passed: true,
     rejects: [],
     reviews: [],
     wouldDisplayPrice: "",
     wouldBlock: null,
   });
-  createOrderMock.mockResolvedValue({
-    order: sampleOrder,
+  submitOrderMock.mockResolvedValue({
+    id: sampleOrder.id,
     approval: {
       signedApproval: "hold-envelope",
       keyId: "key-1",
@@ -647,7 +671,8 @@ describe("Orders account pre-fill", () => {
       screen.getByRole("dialog", { name: /more filters/i }),
     ).toBeInTheDocument();
     expect(amount).toBeInvalid();
-    expect(amount).toHaveProperty("validationMessage", "Enter a valid number.");
+    expect(amount).toHaveProperty("validationMessage", invalidNumber);
+    expect(within(dialog).getAllByText(invalidNumber)).toHaveLength(1);
     expect(lastOrderFilters()).not.toEqual(
       expect.objectContaining({
         amountMode: "greater_than",
@@ -720,6 +745,34 @@ describe("Orders account pre-fill", () => {
   });
 });
 
+const invalidNumber =
+  "Enter a number such as 1234.5: a point for decimals, no commas or spaces.";
+const signNotAllowed = "Enter the number without a plus or minus sign.";
+
+/** The field keeps `text` as typed and shows `message` once, in its own box. */
+async function expectRefusedText(
+  user: ReturnType<typeof userEvent.setup>,
+  field: HTMLElement,
+  text: string,
+  message = invalidNumber,
+) {
+  await user.clear(field);
+  await user.paste(text);
+  expect(field).toHaveValue(text);
+  expect(field).toHaveAccessibleDescription(message);
+  expect(
+    within(field.parentElement!.parentElement!).getAllByText(message),
+  ).toHaveLength(1);
+}
+
+async function waitForLiveCheck() {
+  await act(async () => {
+    await new Promise((resolve) =>
+      window.setTimeout(resolve, DEFAULT_SEARCH_DEBOUNCE_MS + 50),
+    );
+  });
+}
+
 async function openDialog(
   user: ReturnType<typeof userEvent.setup>,
   pickTab = true,
@@ -787,20 +840,12 @@ async function enablePaperSending(
 async function chooseTimeInForce(
   user: ReturnType<typeof userEvent.setup>,
   dialog: HTMLElement,
-  option: string,
+  option: string | RegExp,
 ) {
-  const focusSpy = vi
-    .spyOn(HTMLElement.prototype, "focus")
-    .mockImplementation(() => {});
-  try {
-    const select = await within(dialog).findByRole("combobox", {
-      name: "Time in force",
-    });
-    await user.click(select);
-    await user.click(await screen.findByRole("option", { name: option }));
-  } finally {
-    focusSpy.mockRestore();
-  }
+  const select = await within(dialog).findByRole("combobox", {
+    name: "Time in force",
+  });
+  await chooseDialogOption(user, select, option);
 }
 
 describe("Orders status filter", () => {
@@ -1058,6 +1103,29 @@ describe("Orders submit mode", () => {
     },
   );
 
+  it("shows the sending guide beside the footer buttons only for Send to venue", async () => {
+    const user = userEvent.setup();
+    renderOrders("/orders");
+    const dialog = await openDialog(user, false);
+    const guide = () =>
+      within(dialog).queryByRole("link", {
+        name: "Video guide on YouTube: what happens to a sent order",
+      });
+
+    // No submit mode is chosen yet.
+    expect(guide()).not.toBeInTheDocument();
+    await user.click(
+      within(dialog).getByRole("tab", { name: "Send to venue" }),
+    );
+    expect(guide()?.nextElementSibling).toBe(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
+    for (const label of ["Submit and settle", "Submit and wait", "Drop copy"]) {
+      await user.click(within(dialog).getByRole("tab", { name: label }));
+      expect(guide()).not.toBeInTheDocument();
+    }
+  });
+
   it("shows the paper-first guide in the submit mode row only for Send to venue", async () => {
     const user = userEvent.setup();
     renderOrders("/orders");
@@ -1112,8 +1180,8 @@ describe("Orders submit mode", () => {
     ).toHaveAttribute("aria-selected", "true");
     expect(within(dialog).getByLabelText("Account")).toHaveFocus();
     await fillOrderFields(user, dialog);
-    await user.click(within(dialog).getByRole("button", { name: "Add Order" }));
-    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(1));
+    await user.click(within(dialog).getByRole("button", { name: "Add order" }));
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(1));
     const detail = await screen.findByRole("dialog", {
       name: `Order ${sampleOrder.id}`,
     });
@@ -1168,6 +1236,12 @@ describe("Orders submit mode", () => {
     const dialog = await openDialog(user);
     await fillOrderFields(user, dialog);
     await within(dialog).findByText("Preview: would pass");
+    expect(
+      within(dialog).getByRole("link", { name: "Details" }),
+    ).toHaveAttribute(
+      "href",
+      "https://officer.openpit.dev/how-it-works/pre-trade-checks/?officer#three-answers",
+    );
     await user.click(within(dialog).getByRole("tab", { name: "Drop copy" }));
     checkOrderMock.mockClear();
     const content = within(dialog).getByRole("tabpanel", { name: "Drop copy" });
@@ -1176,6 +1250,12 @@ describe("Orders submit mode", () => {
         "Run every policy but enforce no rejects or account and group blocks. A limit price is required.",
       ),
     ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("link", { name: "Details" }),
+    ).toHaveAttribute(
+      "href",
+      "https://officer.openpit.dev/how-it-works/drop-copy/?officer#report-a-trade",
+    );
     const price = within(content).getByLabelText(
       "Limit price (required for drop-copy)",
     );
@@ -1244,7 +1324,7 @@ describe("Orders submit mode", () => {
       within(dialog).getByText("Select a submit mode."),
     ).toBeInTheDocument();
     expect(
-      within(dialog).getByRole("button", { name: "Add Order" }),
+      within(dialog).getByRole("button", { name: "Add order" }),
     ).toBeDisabled();
   });
 
@@ -1270,7 +1350,7 @@ describe("Orders submit mode", () => {
       within(dialog).getByText("Select a submit mode."),
     ).toBeInTheDocument();
     const submitButton = within(dialog).getByRole("button", {
-      name: "Add Order",
+      name: "Add order",
     });
     expect(submitButton).toBeDisabled();
     await act(async () => {
@@ -1345,10 +1425,10 @@ describe("Orders submit mode", () => {
     expect(submitButton).toBeEnabled();
 
     await user.click(submitButton);
-    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(1));
-    const submitted = createOrderMock.mock.calls[0][0];
-    const missingAccount = createOrderMock.mock.calls[0][1];
-    const signal = createOrderMock.mock.calls[0][2];
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(1));
+    const submitted = submitOrderMock.mock.calls[0][0];
+    const missingAccount = submitOrderMock.mock.calls[0][1];
+    const signal = submitOrderMock.mock.calls[0][2];
     expect(submitted).toMatchObject({
       id: "ord-supplied-000001",
       account: "desk-alpha",
@@ -1386,7 +1466,7 @@ describe("Orders submit mode", () => {
     expect(
       within(dialog).getByRole("button", { name: /add order/i }),
     ).toBeEnabled();
-    expect(createOrderMock).not.toHaveBeenCalled();
+    expect(submitOrderMock).not.toHaveBeenCalled();
 
     await user.click(within(dialog).getByRole("tab", { name: /^drop copy/i }));
     await user.clear(
@@ -1403,13 +1483,9 @@ describe("Orders submit mode", () => {
 
   it("requires confirmation for the exclusive drop-copy mode", async () => {
     const user = userEvent.setup();
-    createOrderMock.mockResolvedValueOnce({
-      order: {
-        ...sampleOrder,
-        id: "ord-drop-copy-000001",
-        source: "panel",
-        dropCopy: true,
-      },
+    submitOrderMock.mockResolvedValueOnce({
+      id: "ord-drop-copy-000001",
+      status: "committed",
     });
     renderOrders("/orders");
     const dialog = await openDialog(user);
@@ -1453,7 +1529,7 @@ describe("Orders submit mode", () => {
     );
 
     await user.click(submit);
-    expect(createOrderMock).not.toHaveBeenCalled();
+    expect(submitOrderMock).not.toHaveBeenCalled();
 
     const confirmation = await screen.findByRole("alertdialog", {
       name: /submit without enforced pre-trade approval/i,
@@ -1476,15 +1552,15 @@ describe("Orders submit mode", () => {
     );
     await user.click(confirmAction);
 
-    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(1));
-    expect(createOrderMock.mock.calls[0][0]).toMatchObject({
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(1));
+    expect(submitOrderMock.mock.calls[0][0]).toMatchObject({
       mode: "drop_copy",
     });
-    expect(createOrderMock.mock.calls[0][0]).not.toHaveProperty("id");
-    expect(createOrderMock.mock.calls[0][0]).not.toHaveProperty("dropCopy");
+    expect(submitOrderMock.mock.calls[0][0]).not.toHaveProperty("id");
+    expect(submitOrderMock.mock.calls[0][0]).not.toHaveProperty("dropCopy");
     // Drop-copy reports a fact that already happened, so the account is
     // always created on demand rather than asked about.
-    expect(createOrderMock.mock.calls[0][1]).toBe("create");
+    expect(submitOrderMock.mock.calls[0][1]).toBe("create");
   });
 
   it("requires a provided decimal limit price to submit and settle", async () => {
@@ -1505,12 +1581,12 @@ describe("Orders submit mode", () => {
       "Limit price (required to settle)",
       "Market orders cannot be settled on submit. Use Submit and wait instead.",
     );
-    expect(createOrderMock).not.toHaveBeenCalled();
+    expect(submitOrderMock).not.toHaveBeenCalled();
   });
 
   it("offers to create a missing account for an immediate submit and resubmits with create", async () => {
     const user = userEvent.setup();
-    createOrderMock.mockRejectedValueOnce(
+    submitOrderMock.mockRejectedValueOnce(
       new ApiError(
         'block account: account "desk-new" does not exist',
         "account_missing",
@@ -1519,7 +1595,10 @@ describe("Orders submit mode", () => {
         "desk-new",
       ),
     );
-    createOrderMock.mockResolvedValueOnce({ order: sampleOrder });
+    submitOrderMock.mockResolvedValueOnce({
+      id: sampleOrder.id,
+      approval: { verdict: "accept" },
+    });
     renderOrders("/orders");
     const dialog = await openDialog(user);
 
@@ -1543,8 +1622,8 @@ describe("Orders submit mode", () => {
     const confirmation = await screen.findByRole("alertdialog", {
       name: "Account does not exist",
     });
-    expect(createOrderMock).toHaveBeenCalledTimes(1);
-    expect(createOrderMock.mock.calls[0][1]).toBe("reject");
+    expect(submitOrderMock).toHaveBeenCalledTimes(1);
+    expect(submitOrderMock.mock.calls[0][1]).toBe("reject");
 
     await user.click(
       within(confirmation).getByRole("button", {
@@ -1552,18 +1631,18 @@ describe("Orders submit mode", () => {
       }),
     );
 
-    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(2));
-    expect(createOrderMock.mock.calls[1][0]).toMatchObject({
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(2));
+    expect(submitOrderMock.mock.calls[1][0]).toMatchObject({
       account: "desk-new",
       mode: "immediate",
     });
-    expect(createOrderMock.mock.calls[1][1]).toBe("create");
+    expect(submitOrderMock.mock.calls[1][1]).toBe("create");
   });
 
   it("surfaces a drop-copy validation error returned by the API", async () => {
     const user = userEvent.setup();
     const apiMessage = "Drop-copy market orders require a limit price.";
-    createOrderMock.mockRejectedValueOnce(
+    submitOrderMock.mockRejectedValueOnce(
       new ApiError(apiMessage, "validation", 400),
     );
     renderOrders("/orders");
@@ -1612,12 +1691,12 @@ describe("Orders submit mode", () => {
     expect(
       within(dialog).getByRole("button", { name: /add order/i }),
     ).toBeDisabled();
-    expect(createOrderMock).not.toHaveBeenCalled();
+    expect(submitOrderMock).not.toHaveBeenCalled();
   });
 
   it("forwards signed amounts and prices and displays the API refusal", async () => {
     const user = userEvent.setup();
-    createOrderMock.mockRejectedValue(
+    submitOrderMock.mockRejectedValue(
       new ApiError("Signed amount refused by API", "validation", 400),
     );
     renderOrders("/orders");
@@ -1639,6 +1718,9 @@ describe("Orders submit mode", () => {
 
     await user.clear(within(dialog).getByLabelText("Amount"));
     await user.type(within(dialog).getByLabelText("Amount"), "-100,25");
+    expect(submit).toBeDisabled();
+    await user.clear(within(dialog).getByLabelText("Amount"));
+    await user.type(within(dialog).getByLabelText("Amount"), "-100.25");
     expect(submit).toBeEnabled();
 
     await user.type(
@@ -1652,10 +1734,16 @@ describe("Orders submit mode", () => {
       within(dialog).getByLabelText("Limit price (optional)"),
       "-10,000000000000000001",
     );
+    expect(submit).toBeDisabled();
+    await user.clear(within(dialog).getByLabelText("Limit price (optional)"));
+    await user.type(
+      within(dialog).getByLabelText("Limit price (optional)"),
+      "-10.000000000000000001",
+    );
     expect(submit).toBeEnabled();
     await user.click(submit);
     await waitFor(() =>
-      expect(createOrderMock).toHaveBeenCalledWith(
+      expect(submitOrderMock).toHaveBeenCalledWith(
         expect.objectContaining({
           amountValue: "-100.25",
           price: "-10.000000000000000001",
@@ -1670,37 +1758,63 @@ describe("Orders submit mode", () => {
     );
   });
 
-  it("shows create-order enrichment warnings in the detail dialog", async () => {
+  it("neither checks nor submits a refused amount or price until it is corrected", async () => {
     const user = userEvent.setup();
-    const warning =
-      "Order was created, but detail enrichment failed: store down";
-    createOrderMock.mockResolvedValueOnce({ order: sampleOrder, warning });
     renderOrders("/orders");
-    const dialog = await openDialog(user);
-
-    await user.type(within(dialog).getByLabelText("Account"), "desk-alpha");
-    await user.type(within(dialog).getByLabelText("Base asset"), "AAPL");
-    await user.type(within(dialog).getByLabelText("Quote asset"), "USD");
-    await user.type(within(dialog).getByLabelText("Amount"), "100");
-    await user.click(within(dialog).getByRole("button", { name: /buy/i }));
-    await user.click(within(dialog).getByRole("button", { name: /quantity/i }));
+    const dialog = await openDialog(user, false);
     await user.click(
-      within(dialog).getByRole("tab", { name: /submit and settle/i }),
+      within(dialog).getByRole("tab", { name: "Submit and wait" }),
     );
-    await user.type(
-      within(dialog).getByLabelText("Limit price (required to settle)"),
-      "100",
-    );
-    await user.click(
-      within(dialog).getByRole("button", { name: /add order/i }),
-    );
+    await fillOrderFields(user, dialog);
+    const amount = within(dialog).getByLabelText("Amount");
+    const price = within(dialog).getByLabelText("Limit price (optional)");
+    const submit = within(dialog).getByRole("button", { name: "Add order" });
+    await user.type(price, "20");
+    await within(dialog).findByText("Preview: would pass");
+    checkOrderMock.mockClear();
 
-    expect(await screen.findByText(warning)).toBeInTheDocument();
+    for (const [field, texts, corrected] of [
+      [amount, ["1e3", "1.234,50", "1,234.50", " 10"], "1000.50"],
+      [price, ["1e3", "1,5", " 20", " "], "1.5"],
+    ] as const) {
+      for (const text of texts) {
+        await expectRefusedText(user, field, text);
+        expect(submit).toBeDisabled();
+        await user.type(field, "{Enter}");
+        await waitForLiveCheck();
+        expect(checkOrderMock).not.toHaveBeenCalled();
+        expect(
+          within(dialog).queryByText("Preview: would pass"),
+        ).not.toBeInTheDocument();
+      }
+      await user.clear(field);
+      await user.paste(corrected);
+      expect(field).toBeValid();
+      await within(dialog).findByText("Preview: would pass");
+      expect(checkOrderMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining(
+          field === amount
+            ? { amountValue: "1000.50", price: "20" }
+            : { amountValue: "1000.50", price: "1.5" },
+        ),
+        expect.any(AbortSignal),
+      );
+      checkOrderMock.mockClear();
+    }
+    expect(submitOrderMock).not.toHaveBeenCalled();
+    await user.click(submit);
+    await waitFor(() =>
+      expect(submitOrderMock).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ amountValue: "1000.50", price: "1.5" }),
+        "reject",
+        expect.any(AbortSignal),
+      ),
+    );
   });
 
   it("clears busy after aborting an in-flight submit", async () => {
     const user = userEvent.setup();
-    createOrderMock.mockImplementation(
+    submitOrderMock.mockImplementation(
       (_body, _missingAccount, signal) =>
         new Promise((_, reject) => {
           signal?.addEventListener(
@@ -1731,7 +1845,7 @@ describe("Orders submit mode", () => {
     await user.click(
       within(dialog).getByRole("button", { name: /add order/i }),
     );
-    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(1));
 
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() =>
@@ -1875,6 +1989,34 @@ describe("Orders workflow confirm/cancel shortcuts", () => {
     },
   );
 
+  it("does not cancel with refused leaves until they are corrected", async () => {
+    const user = userEvent.setup();
+    renderOrders("/orders");
+    await submitWorkflowOrder(user);
+    const detail = await screen.findByRole("dialog", {
+      name: "Order ord-alpha-1",
+    });
+    await user.click(
+      within(detail).getByRole("button", { name: "Cancel order" }),
+    );
+    const leaves = within(detail).getByLabelText("Leaves quantity");
+    const cancel = within(detail).getByRole("button", { name: "Cancel order" });
+    for (const text of ["1e3", "1,5", " 1", " "]) {
+      await expectRefusedText(user, leaves, text);
+      expect(cancel).toBeDisabled();
+    }
+    await user.type(leaves, "{Enter}");
+    expect(cancelOrderMock).not.toHaveBeenCalled();
+    await user.clear(leaves);
+    await user.type(leaves, "1.5");
+    await user.click(cancel);
+    await waitFor(() =>
+      expect(cancelOrderMock).toHaveBeenCalledExactlyOnceWith("ord-alpha-1", {
+        leavesQuantity: "1.5",
+      }),
+    );
+  });
+
   it("cancels with no leaves instead of inventing a replacement", async () => {
     const user = userEvent.setup();
     renderOrders("/orders");
@@ -1901,8 +2043,8 @@ describe("Orders workflow confirm/cancel shortcuts", () => {
   it("does not offer shortcuts for a rejected workflow submit", async () => {
     const user = userEvent.setup();
     const rejectedOrder: Order = { ...sampleOrder, status: "rejected" };
-    createOrderMock.mockResolvedValueOnce({
-      order: rejectedOrder,
+    submitOrderMock.mockResolvedValueOnce({
+      id: rejectedOrder.id,
       approval: {
         signedApproval: "rejected-hold-envelope",
         keyId: "key-1",
@@ -1969,8 +2111,8 @@ describe("Orders workflow confirm/cancel shortcuts", () => {
   it("hides shortcuts for a terminal order even with a recorded approval", async () => {
     const user = userEvent.setup();
     const terminalOrder: Order = { ...sampleOrder, status: "filled" };
-    createOrderMock.mockResolvedValueOnce({
-      order: terminalOrder,
+    submitOrderMock.mockResolvedValueOnce({
+      id: terminalOrder.id,
       approval: {
         signedApproval: "hold-envelope",
         keyId: "key-1",
@@ -2016,6 +2158,26 @@ describe("Orders workflow confirm/cancel shortcuts", () => {
     expect(
       within(detail).getByRole("button", { name: "Cancel order" }),
     ).toBeInTheDocument();
+  });
+
+  it("hides Cancel order and keeps Confirm when orders.cancel.post is denied", async () => {
+    const user = userEvent.setup();
+    useOrdersMock.mockReturnValue(readyPage<Order>([sampleOrder]));
+    renderOrders("/orders", undefined, undefined, {
+      auth: { can: (id: string) => id !== "orders.cancel.post" },
+    });
+
+    await user.click(screen.getByText("ord-alpha-1"));
+    const detail = await screen.findByRole("dialog", {
+      name: "Order ord-alpha-1",
+    });
+
+    expect(
+      await within(detail).findByRole("button", { name: "Confirm" }),
+    ).toBeInTheDocument();
+    expect(
+      within(detail).queryByRole("button", { name: "Cancel order" }),
+    ).not.toBeInTheDocument();
   });
 
   it("hides shortcuts without a recorded pre-trade accept attestation", async () => {
@@ -2125,6 +2287,287 @@ describe("Orders drop-copy marker", () => {
   });
 });
 
+describe("Order status rows", () => {
+  it("uses neutral submitted, cancelled and source badges and danger tone for rejected and rolled-back rows", () => {
+    const submitted: Order = { ...sampleOrder, status: "submitted" };
+    const rejected: Order = {
+      ...sampleOrder,
+      id: "ord-rejected",
+      status: "rejected",
+      source: "mcp",
+    };
+    const cancelled: Order = {
+      ...sampleOrder,
+      id: "ord-cancelled",
+      status: "cancelled",
+    };
+    const rolledBack: Order = {
+      ...sampleOrder,
+      id: "ord-rolled-back",
+      status: "rolled_back",
+    };
+    useOrdersMock.mockReturnValue(
+      readyPage([submitted, rejected, cancelled, rolledBack]),
+    );
+    renderOrders("/orders");
+
+    const submittedRow = screen.getByText(submitted.id).closest("tr")!;
+    const rejectedRow = screen.getByText(rejected.id).closest("tr")!;
+    const neutral = badgeVariants({ variant: "neutral" });
+    expect(within(submittedRow).getByText("Submitted")).toHaveClass(neutral, {
+      exact: true,
+    });
+    expect(within(submittedRow).getByText("Panel")).toHaveClass(neutral, {
+      exact: true,
+    });
+    expect(within(rejectedRow).getByText("MCP")).toHaveClass(neutral, {
+      exact: true,
+    });
+    expect(within(rejectedRow).getByText("MCP")).toHaveClass("text-muted-lt");
+    expect(screen.getByText("Cancelled")).toHaveClass(neutral, { exact: true });
+    const cancelledRow = screen.getByText(cancelled.id).closest("tr")!;
+    for (const row of [submittedRow, cancelledRow]) {
+      expect(row).not.toHaveClass("bg-[var(--danger-wash)]");
+    }
+    const rolledBackRow = screen.getByText(rolledBack.id).closest("tr")!;
+    for (const row of [rejectedRow, rolledBackRow]) {
+      expect(row).toHaveClass("bg-[var(--danger-wash)]");
+    }
+
+    act(() => {
+      rejectedRow.focus();
+    });
+    expect(rejectedRow).toHaveClass("bg-[var(--danger-wash)]", "ring-1");
+  });
+});
+
+describe("Orders ledger display", () => {
+  it("groups order values in both the table and read-only details", async () => {
+    const order: Order = {
+      ...sampleOrder,
+      amountValue: "1200.00",
+      price: "2345.67",
+      displayPrice: "3456.7800",
+      commissionSubtotals: [{ amount: "-1234.50", currency: "USD" }],
+    };
+    const trade: Trade = {
+      ...sampleTrade,
+      quantity: "2345.00",
+      price: "3456.78",
+      lockPrice: "4567.8900",
+      commission: { amount: "-2345.60", currency: "USD" },
+    };
+    useOrdersMock.mockReturnValue(readyPage([order]));
+    fetchOrderDetailMock.mockResolvedValue({
+      order,
+      events: [],
+      trades: [trade],
+    });
+    renderOrders("/orders");
+    const row = screen.getByText(order.id).closest("tr")!;
+    const expected = [
+      "1\u202f200.00 qty",
+      "2\u202f345.67",
+      "3\u202f456.7800",
+      "-1\u202f234.50 USD",
+    ];
+    const cells = within(row).getAllByRole("cell");
+    for (const value of expected) {
+      expect(cells.map((cell) => cell.textContent)).toContain(value);
+    }
+
+    await userEvent.setup().click(within(row).getByText(order.id));
+    const detail = await screen.findByRole("dialog");
+    expect(detail).toHaveAccessibleDescription(
+      /1\u202f200\.00 qty · 2\u202f345\.67$/,
+    );
+    const dialog = within(detail);
+    for (const value of ["3\u202f456.7800", "-1\u202f234.50 USD"]) {
+      expect(
+        dialog.getByText(value, { normalizer: (text) => text }),
+      ).toBeVisible();
+    }
+
+    const tradeRow = dialog.getByText(trade.id).closest("tr")!;
+    const tradeCells = within(tradeRow).getAllByRole("cell");
+    for (const value of [
+      "2\u202f345.00",
+      "3\u202f456.78",
+      "4\u202f567.8900",
+      "-2\u202f345.60 USD",
+    ]) {
+      expect(tradeCells.map((cell) => cell.textContent)).toContain(value);
+    }
+  });
+
+  it("cuts the decimals of the orders table and keeps the details full", async () => {
+    storeDecimals(2);
+    const order: Order = {
+      ...sampleOrder,
+      amountValue: "1.5",
+      price: "2345.6789",
+      displayPrice: "3456.7899",
+      commissionSubtotals: [{ amount: "-0.0099", currency: "USD" }],
+    };
+    const trade: Trade = {
+      ...sampleTrade,
+      quantity: "2345.6789",
+      price: "3456",
+      lockPrice: "4567.8999",
+      commission: { amount: "0.12345", currency: "USD" },
+    };
+    useOrdersMock.mockReturnValue(readyPage([order]));
+    fetchOrderDetailMock.mockResolvedValue({
+      order,
+      events: [],
+      trades: [trade],
+    });
+    renderOrders("/orders");
+    const row = screen.getByText(order.id).closest("tr")!;
+    expect(
+      within(row)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual(
+      expect.arrayContaining([
+        "1.50 qty",
+        "2\u202f345.67",
+        "3\u202f456.78",
+        "-0.00 USD",
+      ]),
+    );
+
+    await userEvent.setup().click(within(row).getByText(order.id));
+    const detail = await screen.findByRole("dialog");
+    expect(detail).toHaveAccessibleDescription(/1\.5 qty · 2\u202f345\.6789$/);
+    const tradeRow = within(detail).getByText(trade.id).closest("tr")!;
+    expect(
+      within(tradeRow)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual(
+      expect.arrayContaining([
+        "2\u202f345.6789",
+        "3\u202f456",
+        "4\u202f567.8999",
+        "0.12345 USD",
+      ]),
+    );
+  });
+
+  it("applies the menu above the trades table to it at once", async () => {
+    const user = userEvent.setup();
+    useTradesMock.mockReturnValue(
+      readyPage<Trade>([
+        {
+          ...sampleTrade,
+          quantity: "1.50000000",
+          price: "2345.67899",
+          lockPrice: "3456.78999",
+          commission: { amount: "0.12345", currency: "USD" },
+        },
+      ]),
+    );
+    renderOrders("/orders?tab=trades");
+    const cells = () =>
+      within(screen.getByText(sampleTrade.id).closest("tr")!)
+        .getAllByRole("cell", { hidden: true })
+        .map((cell) => cell.textContent);
+    expect(cells()).toEqual(
+      expect.arrayContaining([
+        "1.50000000",
+        "2\u202f345.67899",
+        "3\u202f456.78999",
+        "0.12345 USD",
+      ]),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Decimals: all" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "4" }));
+    expect(cells()).toEqual(
+      expect.arrayContaining([
+        "1.5000",
+        "2\u202f345.6789",
+        "3\u202f456.7899",
+        "0.1234 USD",
+      ]),
+    );
+    await user.click(
+      screen.getByRole("menuitemcheckbox", { name: "Hide trailing zeros" }),
+    );
+    expect(cells()).toEqual(
+      expect.arrayContaining(["1.5", "2\u202f345.6789", "0.1234 USD"]),
+    );
+  });
+
+  it("wraps a cell between its amounts, never between a number and its unit", () => {
+    useOrdersMock.mockReturnValue(
+      readyPage([
+        {
+          ...sampleOrder,
+          amountValue: "1.11111111111",
+          commissionSubtotals: [
+            { amount: "1234.50", currency: "USD" },
+            { amount: "-0.25", currency: "BTC" },
+          ],
+        },
+      ]),
+    );
+    renderOrders("/orders");
+
+    for (const amount of [
+      "1.11111111111 qty",
+      "1\u202f234.50 USD,",
+      "-0.25 BTC",
+    ]) {
+      expect(
+        screen.getByText(amount, { normalizer: (text) => text }),
+      ).toHaveClass("whitespace-nowrap");
+    }
+    expect(
+      screen.getByRole("cell", { name: "1\u202f234.50 USD, -0.25 BTC" }),
+    ).toBeVisible();
+  });
+
+  it("maps timeline badges to the domain event types", async () => {
+    const cases = [
+      ["submitted", "Submitted", "neutral"],
+      ["pre_trade_accepted", "Pre-trade accepted", "ok"],
+      ["pre_trade_review", "Pre-trade review", "warn"],
+      ["pre_trade_rejected", "Pre-trade rejected", "danger"],
+      ["committed", "Committed", "ok"],
+      ["rolled_back", "Rolled back", "danger"],
+      ["confirmed", "Confirmed", "neutral"],
+      ["fill", "Fill", "ok"],
+      ["commission", "Commission", "neutral"],
+      ["cancelled", "Cancelled", "neutral"],
+      ["future_event", "future_event", "neutral"],
+    ] as const;
+    const events: OrderEvent[] = cases.map(([type]) => ({
+      id: `event-${type}`,
+      order: sampleOrder.id,
+      at: sampleOrder.at,
+      type,
+      source: "api",
+      principal: "",
+      signed: false,
+    }));
+    const dialog = within(
+      await openSampleOrderDetail(userEvent.setup(), {
+        order: sampleOrder,
+        events,
+        trades: [],
+      }),
+    );
+
+    for (const [, label, variant] of cases) {
+      expect(
+        dialog.getByText(label, { selector: "[data-slot=badge]" }),
+      ).toHaveClass(badgeVariants({ variant }), { exact: true });
+    }
+  });
+});
+
 describe("Orders drop-copy submission id", () => {
   async function submitDropCopy(externalId?: string) {
     const user = userEvent.setup();
@@ -2159,8 +2602,8 @@ describe("Orders drop-copy submission id", () => {
       within(confirmation).getByRole("button", { name: /submit drop-copy/i }),
     );
 
-    await waitFor(() => expect(createOrderMock).toHaveBeenCalledTimes(1));
-    return createOrderMock.mock.calls[0][0];
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(1));
+    return submitOrderMock.mock.calls[0][0];
   }
 
   it("does not send an ID when the operator leaves it blank", async () => {
@@ -2219,9 +2662,10 @@ describe("Orders row filters", () => {
           baseAsset: "AAPL",
           quoteAsset: "USD",
           side: "buy",
-          quantity: "2",
-          price: "12",
-          lockPrice: "12",
+          quantity: "1200.00",
+          price: "2345.67",
+          lockPrice: "3456.7800",
+          commission: { amount: "-1234.50", currency: "USD" },
         },
       ]),
     );
@@ -2229,6 +2673,19 @@ describe("Orders row filters", () => {
 
     await user.click(screen.getByRole("tab", { name: /^trades$/i }));
     const link = screen.getByRole("link", { name: "ord-alpha-1" });
+    expect(link).toHaveClass("text-accent", "hover:underline");
+    const row = link.closest("tr")!;
+    const cells = within(row)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent);
+    expect(cells).toEqual(
+      expect.arrayContaining([
+        "1\u202f200.00",
+        "2\u202f345.67",
+        "3\u202f456.7800",
+        "-1\u202f234.50 USD",
+      ]),
+    );
     expect(link).toHaveAttribute(
       "href",
       expect.stringContaining("order=ord-alpha-1"),
@@ -2266,9 +2723,10 @@ describe("Order detail account block placement", () => {
         type: "fill",
         source: "panel",
         principal: "",
-        fillQuantity: "2",
-        fillPrice: "99",
-        fillLockPrice: "99",
+        fillQuantity: "1200.00",
+        fillPrice: "2345.67",
+        fillLockPrice: "3456.7800",
+        commission: { amount: "-1234.50", currency: "USD" },
         rejectCode: "missing_required_field",
         rejectScope: "account",
         rejectReason: "failed to access required field 'remaining quantity'",
@@ -2297,6 +2755,17 @@ describe("Order detail account block placement", () => {
     expect(
       within(fillEvent as HTMLElement).getByText("Fill"),
     ).toBeInTheDocument();
+    for (const value of [
+      "qty\u00a01\u202f200.00 @ 2\u202f345.67",
+      " (lock\u00a03\u202f456.7800)",
+      "commission -1\u202f234.50 USD",
+    ]) {
+      expect(
+        within(fillEvent as HTMLElement).getByText(value, {
+          normalizer: (text) => text,
+        }),
+      ).toBeVisible();
+    }
 
     const orderFields = within(dialog).getByText("Account").closest(".grid");
     expect(orderFields).not.toBeNull();
@@ -2447,6 +2916,7 @@ describe("Orders business CSV export", () => {
 
     expect(useOrdersMock).toHaveBeenCalledWith(
       expect.objectContaining({ account: "desk-alpha", source: undefined }),
+      true,
     );
     expect(useTradesMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2455,6 +2925,7 @@ describe("Orders business CSV export", () => {
         limit: 50,
         offset: 0,
       }),
+      true,
     );
 
     await user.click(
@@ -2572,12 +3043,11 @@ describe("Execution report leaves contract", () => {
     user: ReturnType<typeof userEvent.setup>,
     label: string,
   ) {
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    await user.click(screen.getByLabelText("Target status"));
-    await user.click(screen.getByRole("option", { name: label }));
-    focusSpy.mockRestore();
+    await chooseDialogOption(
+      user,
+      screen.getByLabelText("Target status"),
+      label,
+    );
   }
 
   it.each([
@@ -2631,9 +3101,14 @@ describe("Execution report leaves contract", () => {
     },
   );
 
-  it("rejects surrounding spaces without rewriting execution-report fields", async () => {
+  it("keeps refused execution-report texts and submits only corrected ones", async () => {
     const user = userEvent.setup();
     await openReport(user);
+    expect(
+      screen.getByRole("link", {
+        name: "Video guide on YouTube: reporting an execution by hand",
+      }).nextElementSibling,
+    ).toBe(screen.getByRole("button", { name: "Cancel" }));
 
     await user.click(
       screen.getByRole("button", { name: "Calculate leaves quantity" }),
@@ -2646,10 +3121,10 @@ describe("Execution report leaves contract", () => {
     ] as const;
 
     for (const [field, invalidValue, validValue] of fields) {
-      await user.clear(field);
-      await user.paste(invalidValue);
-
-      expect(field).toHaveValue("");
+      for (const text of [invalidValue, "1e3", "1,5"]) {
+        await expectRefusedText(user, field, text);
+        expect(submit).toBeDisabled();
+      }
       expect(submitExecutionReportMock).not.toHaveBeenCalled();
 
       await user.clear(field);
@@ -2658,10 +3133,24 @@ describe("Execution report leaves contract", () => {
       expect(submit).toBeEnabled();
     }
     const leaves = screen.getByLabelText("Leaves quantity");
-    await user.clear(leaves);
-    await user.paste(" 0");
-    expect(leaves).toHaveValue("");
+    await expectRefusedText(user, leaves, " 0");
     expect(submit).toBeDisabled();
+    expect(submitExecutionReportMock).not.toHaveBeenCalled();
+    await user.clear(leaves);
+    await user.type(leaves, "0");
+    await user.click(submit);
+    await waitFor(() =>
+      expect(submitExecutionReportMock).toHaveBeenCalledExactlyOnceWith(
+        "ord-alpha-4",
+        {
+          status: "filled",
+          quantity: "2",
+          price: "12",
+          lockPrice: "12",
+          leavesQuantity: "0",
+        },
+      ),
+    );
   });
 
   it("refuses a commission-only fill draft the API would reject", async () => {
@@ -2715,11 +3204,8 @@ describe("Execution report leaves contract", () => {
 
     await user.type(leaves, ".");
 
-    expect(
-      screen.getByText(
-        "Leaves quantity must be a plain decimal without surrounding spaces.",
-      ),
-    ).toBeInTheDocument();
+    expect(leaves).toHaveAccessibleDescription(invalidNumber);
+    expect(screen.getAllByText(invalidNumber)).toHaveLength(1);
     expect(submit).toBeDisabled();
   });
 
@@ -2731,11 +3217,8 @@ describe("Execution report leaves contract", () => {
     expect(screen.queryByLabelText("Fill quantity")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Fill price")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Leaves quantity")).toHaveValue("");
-    expect(
-      screen.queryByText(
-        "Leaves quantity must be a plain decimal without surrounding spaces.",
-      ),
-    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Leaves quantity")).toBeValid();
+    expect(screen.queryByText(invalidNumber)).not.toBeInTheDocument();
     const submit = screen.getByRole("button", { name: "Submit" });
     expect(submit).toBeEnabled();
     await user.click(submit);
@@ -3014,11 +3497,8 @@ describe("Execution report leaves contract", () => {
     expect(screen.getByLabelText("Fill quantity")).toHaveValue("2");
     expect(screen.getByLabelText("Leaves quantity")).toHaveValue("");
     expect(submit).toBeDisabled();
-    expect(
-      screen.queryByText(
-        "Leaves quantity must be a plain decimal without surrounding spaces.",
-      ),
-    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Leaves quantity")).toBeValid();
+    expect(screen.queryByText(invalidNumber)).not.toBeInTheDocument();
 
     await user.click(
       screen.getByRole("button", { name: "Calculate leaves quantity" }),
@@ -3046,9 +3526,12 @@ describe("Execution report leaves contract", () => {
       screen.getByRole("button", { name: "Calculate leaves quantity" }),
     );
     await user.click(screen.getByRole("button", { name: "Fee" }));
-    await user.type(screen.getByLabelText("Commission amount"), "-0.50");
-    expect(screen.getByLabelText("Commission amount")).toHaveValue("0.50");
+    const commission = screen.getByLabelText("Commission amount");
     await user.type(screen.getByLabelText("Commission currency"), " USD ");
+    await expectRefusedText(user, commission, "-0.50", signNotAllowed);
+    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    await user.clear(commission);
+    await user.type(commission, "0.50");
     await user.click(screen.getByRole("button", { name: "Submit" }));
 
     await waitFor(() =>
@@ -3062,6 +3545,48 @@ describe("Execution report leaves contract", () => {
       }),
     );
   });
+
+  it.each([
+    { mode: "Fee", amount: "5" },
+    { mode: "Rebate", amount: "-5" },
+  ])(
+    "refuses a sign in the amount of a $mode, which states it itself",
+    async ({ mode, amount }) => {
+      const user = userEvent.setup();
+      await openReport(user);
+      await user.click(
+        screen.getByRole("button", { name: "Calculate leaves quantity" }),
+      );
+      await user.click(screen.getByRole("button", { name: mode }));
+      await user.type(screen.getByLabelText("Commission currency"), "USD");
+      const commission = screen.getByLabelText("Commission amount");
+      const submit = screen.getByRole("button", { name: "Submit" });
+      for (const [text, message] of [
+        ["+5", signNotAllowed],
+        ["-0", signNotAllowed],
+        ["-5", signNotAllowed],
+        ["1e3", invalidNumber],
+        [" 5", invalidNumber],
+      ]) {
+        await expectRefusedText(user, commission, text, message);
+        expect(submit).toBeDisabled();
+      }
+      await user.type(commission, "{Enter}");
+      expect(submitExecutionReportMock).not.toHaveBeenCalled();
+      await user.clear(commission);
+      await user.type(commission, "5");
+      expect(commission).toBeValid();
+      await user.click(submit);
+      await waitFor(() =>
+        expect(submitExecutionReportMock).toHaveBeenCalledExactlyOnceWith(
+          "ord-alpha-4",
+          expect.objectContaining({
+            commission: { amount, currency: "USD" },
+          }),
+        ),
+      );
+    },
+  );
 
   it("disables submit while a structured commission is incomplete", async () => {
     const user = userEvent.setup();
@@ -3659,6 +4184,9 @@ describe("Orders venue list integration", () => {
         expect(
           screen.getByRole("button", { name: "More filters 1" }),
         ).toBeInTheDocument();
+        expect(
+          screen.getByRole("button", { name: "Remove all advanced filters" }),
+        ).toBeInTheDocument();
         await user.click(screen.getAllByRole("button", { name: "Next" })[0]);
         expect(filters()?.offset).toBeGreaterThan(0);
         await user.click(
@@ -3926,22 +4454,12 @@ describe("Orders venue sending", () => {
       expect(submit).toBeDisabled();
       await user.click(submit);
       expect(sendPaperOrderMock).not.toHaveBeenCalled();
-      const focusSpy = vi
-        .spyOn(HTMLElement.prototype, "focus")
-        .mockImplementation(() => {});
-      try {
-        await user.click(select);
-        expect(
-          (await screen.findAllByRole("option")).map(
-            (option) => option.textContent,
-          ),
-        ).toEqual(["CNC - delivery", "MIS - intraday"]);
-        await user.click(
-          screen.getByRole("option", { name: "CNC - delivery" }),
-        );
-      } finally {
-        focusSpy.mockRestore();
-      }
+      await chooseDialogOption(user, select, "CNC - delivery", (options) => {
+        expect(options.map((option) => option.textContent)).toEqual([
+          "CNC - delivery",
+          "MIS - intraday",
+        ]);
+      });
       expect(submit).toBeEnabled();
       await user.click(submit);
       await waitFor(() =>
@@ -4061,15 +4579,15 @@ describe("Orders venue sending", () => {
   });
 
   it.each(["", "42.5", "-42.5"])(
-    "sends simulator orders with limit price %j and no venue parameters",
+    "sends Execution orders with limit price %j and no venue parameters",
     async (price) => {
       const user = userEvent.setup();
       fetchTradingDestinationsMock.mockResolvedValue([
         {
           ...alpacaDestination,
-          provider: "test",
-          connection: "simulator",
-          label: "Execution Simulator",
+          provider: "execution",
+          connection: "execution-paper",
+          label: "Execution",
         },
       ]);
       sendPaperOrderMock.mockRejectedValue(
@@ -4092,13 +4610,21 @@ describe("Orders venue sending", () => {
         within(dialog).getByRole("link", { name: "OpenAPI" }),
       ).toHaveAttribute("href", "/docs");
       expect(
-        within(dialog).getByText(/Run pre-trade checks, reserve funds/),
+        within(dialog).getByRole("link", { name: "Details" }),
+      ).toHaveAttribute(
+        "href",
+        "https://officer.openpit.dev/how-it-works/pre-trade-checks/?officer#who-sends",
+      );
+      expect(
+        within(dialog).getByText(
+          /An approved order goes to the selected trading connection, and its funds are held\./,
+        ),
       ).toBeVisible();
       expect(
         within(dialog).queryByRole("combobox", { name: "Time in force" }),
       ).not.toBeInTheDocument();
       expect(
-        within(dialog).queryByText(/Sending to test is not supported/),
+        within(dialog).queryByText(/Sending to execution is not supported/),
       ).not.toBeInTheDocument();
       const submit = within(dialog).getByRole("button", {
         name: "Submit PAPER order",
@@ -4110,7 +4636,7 @@ describe("Orders venue sending", () => {
           expect.objectContaining({
             amountValue: price.startsWith("-") ? "-100" : "10",
             destination: {
-              connection: "simulator",
+              connection: "execution-paper",
               venueAccount: alpacaDestination.venueAccount,
               route: {},
             },
@@ -4225,21 +4751,13 @@ describe("Orders venue sending", () => {
             within(dialog).getByRole("link", { name: "About time in force" }),
           ).toHaveAttribute("href", docsUrl);
 
-          const focusSpy = vi
-            .spyOn(HTMLElement.prototype, "focus")
-            .mockImplementation(() => {});
-          try {
-            await user.click(select);
-            const options = await screen.findAllByRole("option");
+          await chooseDialogOption(user, select, label, (options) => {
             expect(options.map((option) => option.textContent)).toEqual([
               "GTC - Good till cancelled",
               "IOC - Immediate or cancel",
               "FOK - Fill or kill",
             ]);
-            await user.click(screen.getByRole("option", { name: label }));
-          } finally {
-            focusSpy.mockRestore();
-          }
+          });
           expect(submit).toBeEnabled();
           await user.click(submit);
           await waitFor(() =>
@@ -4434,21 +4952,16 @@ describe("Orders venue sending", () => {
       name: "Submit PAPER order",
     });
     expect(submit).toBeDisabled();
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    try {
-      await user.click(select);
-      const options = await screen.findAllByRole("option");
-      expect(options.map((option) => option.textContent)).toEqual([
-        "IOC - Immediate or cancel",
-      ]);
-      await user.click(
-        screen.getByRole("option", { name: "IOC - Immediate or cancel" }),
-      );
-    } finally {
-      focusSpy.mockRestore();
-    }
+    await chooseDialogOption(
+      user,
+      select,
+      "IOC - Immediate or cancel",
+      (options) => {
+        expect(options.map((option) => option.textContent)).toEqual([
+          "IOC - Immediate or cancel",
+        ]);
+      },
+    );
     expect(submit).toBeEnabled();
     await user.click(submit);
     await waitFor(() =>
@@ -4539,24 +5052,18 @@ describe("Orders venue sending", () => {
       name: "Submit PAPER order",
     });
     expect(submit).toBeDisabled();
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    try {
-      await user.click(tif);
-      expect(
-        screen.getAllByRole("option").map((option) => option.textContent),
-      ).toEqual([
-        "DAY - Day",
-        "GTC - Good till cancelled",
-        "IOC - Immediate or cancel",
-      ]);
-      await user.click(
-        screen.getByRole("option", { name: "IOC - Immediate or cancel" }),
-      );
-    } finally {
-      focusSpy.mockRestore();
-    }
+    await chooseDialogOption(
+      user,
+      tif,
+      "IOC - Immediate or cancel",
+      (options) => {
+        expect(options.map((option) => option.textContent)).toEqual([
+          "DAY - Day",
+          "GTC - Good till cancelled",
+          "IOC - Immediate or cancel",
+        ]);
+      },
+    );
     expect(submit).toBeEnabled();
     await user.click(submit);
     expect(sendPaperOrderMock).toHaveBeenCalledWith(
@@ -4584,24 +5091,12 @@ describe("Orders venue sending", () => {
     const target = await within(dialog).findByRole("combobox", {
       name: "Target",
     });
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    try {
-      await user.click(target);
-      await user.click(screen.getByRole("option", { name: /Primary Alpaca/ }));
-      await user.click(
-        await within(dialog).findByRole("combobox", { name: "Time in force" }),
-      );
-      await user.click(screen.getByRole("option", { name: /^OPG/ }));
-      expect(
-        within(dialog).getByRole("button", { name: "Submit PAPER order" }),
-      ).toBeEnabled();
-      await user.click(target);
-      await user.click(screen.getByRole("option", { name: /IB paper/ }));
-    } finally {
-      focusSpy.mockRestore();
-    }
+    await chooseDialogOption(user, target, /Primary Alpaca/);
+    await chooseTimeInForce(user, dialog, /^OPG/);
+    expect(
+      within(dialog).getByRole("button", { name: "Submit PAPER order" }),
+    ).toBeEnabled();
+    await chooseDialogOption(user, target, /IB paper/);
     expect(
       within(dialog).getByRole("combobox", { name: "Time in force" }),
     ).toHaveTextContent("Choose time in force");
@@ -4645,9 +5140,6 @@ describe("Orders venue sending", () => {
       within(content).getByRole("button", { name: "Volume (quote)" }),
     ).toBeDisabled();
     expect(
-      within(content).getByText("Orders are sent to the venue by quantity."),
-    ).toBeInTheDocument();
-    expect(
       within(dialog).getByRole("button", { name: "Submit order" }),
     ).toBeDisabled();
     await fillOrderFields(user, dialog);
@@ -4655,6 +5147,11 @@ describe("Orders venue sending", () => {
     expect(
       await within(content).findByRole("combobox", { name: "Target" }),
     ).toHaveTextContent(/Primary Alpaca.*Alpaca.*PA-1/);
+    expect(
+      within(content).getByText(
+        "This connection accepts orders by quantity only.",
+      ),
+    ).toBeInTheDocument();
     expect(
       within(content).getByRole("combobox", { name: "Time in force" }),
     ).toHaveTextContent("Choose time in force");
@@ -4729,9 +5226,196 @@ describe("Orders venue sending", () => {
     ).toHaveClass("border-[var(--ok)]");
   });
 
+  it("submits quote volume to the selected paper Execution connection", async () => {
+    const user = userEvent.setup();
+    fetchTradingDestinationsMock.mockResolvedValue([executionDestination]);
+    sendPaperOrderMock.mockRejectedValue(
+      new ApiError("Request inspected", "upstream", 502),
+    );
+    renderOrders("/orders");
+    const dialog = await openDialog(user);
+    await fillOrderFields(user, dialog);
+    await enablePaperSending(user, dialog);
+    expect(
+      await within(dialog).findByRole("combobox", { name: "Target" }),
+    ).toHaveTextContent(executionDestination.label);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Volume (quote)" }),
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Submit PAPER order" }),
+    );
+    expect(sendPaperOrderMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ amountKind: "volume" }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("sends base quantity to a venue when no amount kind was chosen", async () => {
+    const user = userEvent.setup();
+    fetchTradingDestinationsMock.mockResolvedValue([executionDestination]);
+    sendPaperOrderMock.mockRejectedValue(
+      new ApiError("Request inspected", "upstream", 502),
+    );
+    renderOrders("/orders");
+    const dialog = await openDialog(user, false);
+    await enablePaperSending(user, dialog);
+    expect(
+      within(dialog).getByRole("button", { name: "Quantity (base)" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await user.type(within(dialog).getByLabelText("Account"), "desk-alpha");
+    await user.type(within(dialog).getByLabelText("Base asset"), "AAPL");
+    await user.type(within(dialog).getByLabelText("Quote asset"), "USD");
+    await user.click(within(dialog).getByRole("button", { name: "Buy" }));
+    await user.type(within(dialog).getByLabelText("Amount"), "10");
+    await within(dialog).findByRole("combobox", { name: "Target" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Submit PAPER order" }),
+    );
+    expect(sendPaperOrderMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ amountKind: "quantity", amountValue: "10" }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("holds a quote amount back while the target takes quantity only", async () => {
+    const user = userEvent.setup();
+    fetchTradingDestinationsMock.mockResolvedValue([
+      executionDestination,
+      {
+        ...executionDestination,
+        connection: "plain",
+        label: "Quantity desk",
+        volumeOrders: false,
+      },
+    ]);
+    sendPaperOrderMock.mockRejectedValue(
+      new ApiError("Request inspected", "upstream", 502),
+    );
+    renderOrders("/orders");
+    const dialog = await openDialog(user);
+    await fillOrderFields(user, dialog);
+    await enablePaperSending(user, dialog);
+    const target = await within(dialog).findByRole("combobox", {
+      name: "Target",
+    });
+    const quantity = within(dialog).getByRole("button", {
+      name: "Quantity (base)",
+    });
+    const volume = within(dialog).getByRole("button", {
+      name: "Volume (quote)",
+    });
+    const submit = within(dialog).getByRole("button", {
+      name: "Submit PAPER order",
+    });
+    const noTarget = "Choose a target that accepts orders by volume.";
+    const quantityOnly = "This connection accepts orders by quantity only.";
+    expect(volume).toBeDisabled();
+    expect(within(dialog).getByText(noTarget)).toBeInTheDocument();
+
+    await chooseDialogOption(user, target, /Execution/);
+    expect(volume).toBeEnabled();
+    expect(within(dialog).queryByText(noTarget)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(quantityOnly)).not.toBeInTheDocument();
+    await user.click(volume);
+    expect(submit).toBeEnabled();
+
+    await chooseDialogOption(user, target, /Quantity desk/);
+    expect(volume).toBeDisabled();
+    expect(volume).toHaveAttribute("aria-pressed", "false");
+    expect(quantity).toHaveAttribute("aria-pressed", "false");
+    expect(within(dialog).getByText(quantityOnly)).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+
+    await chooseDialogOption(user, target, /Execution/);
+    expect(volume).toHaveAttribute("aria-pressed", "true");
+    await user.click(submit);
+    expect(sendPaperOrderMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ amountKind: "volume", amountValue: "10" }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("never turns a cloned quote amount into base quantity", async () => {
+    const user = userEvent.setup();
+    useOrdersMock.mockReturnValue(
+      readyPage([
+        {
+          ...sampleOrder,
+          amountKind: "volume",
+          amountValue: "1000",
+          venueConnection: executionDestination.connection,
+        },
+      ]),
+    );
+    fetchTradingDestinationsMock.mockResolvedValue([
+      { ...executionDestination, volumeOrders: false },
+    ]);
+    renderOrders("/orders");
+    await user.click(
+      await screen.findByRole("button", {
+        name: `Clone order ${sampleOrder.id}`,
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Add order" });
+    expect(
+      await within(dialog).findByRole("combobox", { name: "Target" }),
+    ).toHaveTextContent(executionDestination.label);
+    const quantity = within(dialog).getByRole("button", {
+      name: "Quantity (base)",
+    });
+    const submit = within(dialog).getByRole("button", {
+      name: "Submit PAPER order",
+    });
+    expect(within(dialog).getByLabelText("Amount")).toHaveValue("1000");
+    expect(quantity).toHaveAttribute("aria-pressed", "false");
+    expect(submit).toBeDisabled();
+  });
+
+  it("sends a live Execution order with an empty route", async () => {
+    const user = userEvent.setup();
+    const destination: TradingDestination = {
+      ...alpacaDestination,
+      provider: "execution",
+      connection: "execution-live",
+      label: "Execution desk",
+      mode: "live",
+      venueAccount: "",
+    };
+    fetchTradingDestinationsMock.mockResolvedValue([destination]);
+    sendLiveOrderMock.mockRejectedValue(
+      new ApiError("Request inspected", "upstream", 502),
+    );
+    renderOrders("/orders");
+    const dialog = await openDialog(user);
+    await fillOrderFields(user, dialog);
+    await user.click(
+      within(dialog).getByRole("tab", { name: "Send to venue" }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Live" }));
+    expect(
+      await within(dialog).findByRole("combobox", { name: "Target" }),
+    ).toHaveTextContent(destination.label);
+    const submit = within(dialog).getByRole("button", {
+      name: "Submit LIVE order",
+    });
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    expect(sendLiveOrderMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        destination: {
+          connection: destination.connection,
+          venueAccount: "",
+          route: {},
+        },
+      }),
+      expect.any(AbortSignal),
+    );
+  });
+
   it("keeps the existing submit request unchanged while sending is off", async () => {
     const user = userEvent.setup();
-    createOrderMock.mockRejectedValue(
+    submitOrderMock.mockRejectedValue(
       new ApiError("Request inspected", "validation", 400),
     );
     renderOrders("/orders");
@@ -4741,10 +5425,10 @@ describe("Orders venue sending", () => {
       within(dialog).getByRole("tab", { name: /Submit and wait/ }),
     );
 
-    await user.click(within(dialog).getByRole("button", { name: "Add Order" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add order" }));
 
     await waitFor(() =>
-      expect(createOrderMock).toHaveBeenCalledWith(
+      expect(submitOrderMock).toHaveBeenCalledWith(
         {
           account: "desk-alpha",
           baseAsset: "AAPL",
@@ -5132,24 +5816,19 @@ describe("Orders venue sending", () => {
       within(dialog).getByRole("button", { name: "Submit PAPER order" }),
     ).toBeDisabled();
 
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    try {
-      await user.click(target);
-      const targets = await screen.findByRole("listbox");
-      const primary = within(targets).getByRole("option", {
-        name: /Primary Alpaca.*PA-1/,
-      });
-      const secondary = within(targets).getByRole("option", {
-        name: /Secondary Alpaca.*PA-2/,
-      });
-      expect(primary).toHaveAttribute("data-state", "unchecked");
-      expect(secondary).toHaveAttribute("data-state", "unchecked");
-      await user.click(secondary);
-    } finally {
-      focusSpy.mockRestore();
-    }
+    await chooseDialogOption(
+      user,
+      target,
+      /Secondary Alpaca.*PA-2/,
+      (_, secondary) => {
+        const targets = screen.getByRole("listbox");
+        const primary = within(targets).getByRole("option", {
+          name: /Primary Alpaca.*PA-1/,
+        });
+        expect(primary).toHaveAttribute("data-state", "unchecked");
+        expect(secondary).toHaveAttribute("data-state", "unchecked");
+      },
+    );
     expect(target).toHaveTextContent(/Secondary Alpaca.*PA-2/);
     await chooseTimeInForce(user, dialog, "GTC - Good till cancelled");
     expect(
@@ -5226,23 +5905,18 @@ describe("Orders venue sending", () => {
     const target = await within(dialog).findByRole("combobox", {
       name: "Target",
     });
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    try {
-      await user.click(target);
-      const targets = await screen.findByRole("listbox");
-      expect(
-        within(targets).getByRole("option", { name: /Primary Alpaca/ }),
-      ).not.toHaveTextContent("Degraded");
-      const degraded = within(targets).getByRole("option", {
-        name: /Degraded Alpaca.*PA-2.*Degraded: Trade updates refused/,
-      });
-      expect(degraded).not.toHaveAttribute("data-disabled");
-      await user.click(degraded);
-    } finally {
-      focusSpy.mockRestore();
-    }
+    await chooseDialogOption(
+      user,
+      target,
+      /Degraded Alpaca.*PA-2.*Degraded: Trade updates refused/,
+      (_, degraded) => {
+        const targets = screen.getByRole("listbox");
+        expect(
+          within(targets).getByRole("option", { name: /Primary Alpaca/ }),
+        ).not.toHaveTextContent("Degraded");
+        expect(degraded).not.toHaveAttribute("data-disabled");
+      },
+    );
     expect(target).toHaveTextContent(
       /Degraded Alpaca.*Degraded: Trade updates refused/,
     );
@@ -5319,7 +5993,9 @@ describe("Orders venue sending", () => {
     expect(volume).toHaveAttribute("aria-pressed", "false");
     expect(quantity).toHaveAttribute("aria-pressed", "false");
     expect(
-      within(dialog).getByText("Orders are sent to the venue by quantity."),
+      within(dialog).getByText(
+        "Choose a target that accepts orders by volume.",
+      ),
     ).toBeInTheDocument();
     expect(
       within(dialog).getByRole("tab", { name: "Send to venue" }),
@@ -5404,7 +6080,7 @@ describe("Orders venue sending", () => {
     expect(
       await within(dialog).findByText("Request inspected"),
     ).toBeInTheDocument();
-    expect(createOrderMock).not.toHaveBeenCalled();
+    expect(submitOrderMock).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -5628,13 +6304,31 @@ describe("Orders venue sending", () => {
   });
 });
 
+it.each(["orders", "trades"])(
+  "keeps an unlisted account local on %s",
+  async (tab) => {
+    renderOrders(`/orders?tab=${tab}`, undefined, undefined, {
+      auth: { visibility: limitedAccountVisibility },
+    });
+    const input = screen.getByPlaceholderText(/filter by account/i);
+    fireEvent.change(input, { target: { value: "unlisted-account" } });
+
+    await waitFor(() => expect(fetchAccountsMock).toHaveBeenCalled());
+    expect(input).toHaveValue("unlisted-account");
+    expect(
+      screen.getByRole("button", { name: /global account filter/i }),
+    ).toBeDisabled();
+  },
+);
+
 async function openSampleOrderDetail(
   user: ReturnType<typeof userEvent.setup>,
   detail: OrderDetail,
+  persistGlobalAccount = false,
 ) {
   useOrdersMock.mockReturnValue(readyPage<Order>([detail.order]));
   fetchOrderDetailMock.mockResolvedValue(detail);
-  renderOrders("/orders");
+  renderOrders("/orders", undefined, undefined, { persistGlobalAccount });
   await user.click(screen.getByText(detail.order.id));
   return screen.findByRole("dialog", {
     name: `Order ${detail.order.id}`,
@@ -5882,8 +6576,8 @@ describe("Order review panel", () => {
     "opens a successful review submit with publish alert failure=%s",
     async (hasAlertFailure) => {
       const user = userEvent.setup();
-      createOrderMock.mockResolvedValue({
-        order: waiting.order,
+      submitOrderMock.mockResolvedValue({
+        id: waiting.order.id,
         approval: {
           verdict: "review",
           reviews: review.marks,
@@ -5929,7 +6623,7 @@ describe("Order review panel", () => {
       expect(
         await within(dialog).findByText("Size needs review"),
       ).toBeInTheDocument();
-      expect(createOrderMock).toHaveBeenCalledTimes(1);
+      expect(submitOrderMock).toHaveBeenCalledTimes(1);
       expect(
         screen.queryByRole("dialog", { name: "Add order" }),
       ).not.toBeInTheDocument();
@@ -6001,70 +6695,156 @@ describe("Order review panel", () => {
     },
   );
 
+  const marketBuyHint =
+    "Without a price this is a market order. A market buy is checked and reserved at the mark price plus 15%, or at the ask if the ask is higher.";
+  const marketBuyShortage =
+    "The order had no price, so the engine asked for the mark price plus 15%, or the ask if the ask is higher. With a limit price it asks for that price.";
+  const fundsReject = {
+    code: "insufficient_funds",
+    scope: "account",
+    policy: "SpotFundsPolicy",
+    reason: "spot funds insufficient",
+    details: "asset USD: available 1100, requested 1161.5",
+  };
+
+  it("says what money a market buy needs", async () => {
+    const user = userEvent.setup();
+    checkOrderMock.mockResolvedValue({
+      verdict: "reject",
+      held: false,
+      passed: false,
+      reviews: [],
+      rejects: [fundsReject],
+      wouldDisplayPrice: "",
+      wouldBlock: null,
+    });
+    renderOrders("/orders");
+    const dialog = await openDialog(user, false);
+    await user.click(
+      within(dialog).getByRole("tab", { name: "Submit and wait" }),
+    );
+    await fillOrderFields(user, dialog);
+    expect(within(dialog).getByText(marketBuyHint)).toBeVisible();
+    expect(await within(dialog).findByText(marketBuyShortage)).toBeVisible();
+
+    await user.type(
+      within(dialog).getByLabelText("Limit price (optional)"),
+      "101",
+    );
+    expect(await within(dialog).findByText(fundsReject.reason)).toBeVisible();
+    expect(within(dialog).queryByText(marketBuyHint)).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(marketBuyShortage),
+    ).not.toBeInTheDocument();
+
+    await user.clear(within(dialog).getByLabelText("Limit price (optional)"));
+    expect(within(dialog).getByText(marketBuyHint)).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Sell" }));
+    expect(within(dialog).queryByText(marketBuyHint)).not.toBeInTheDocument();
+  });
+
   it.each([
-    [false, false, "Preview: would reject"],
-    [false, true, "Preview: would reject"],
-    [true, true, "Preview: would wait for review"],
-    [true, false, "Preview: would pass"],
-  ])(
-    "previews passed=%s with marks=%s as %s",
-    async (passed, marks, headline) => {
+    ["a market buy by quantity", {}, 1],
+    ["a limit buy", { price: "101" }, 0],
+    ["a market buy by volume", { amountKind: "volume" }, 0],
+    ["a market sale", { side: "sell" }, 0],
+  ] as const)(
+    "explains the refusal of %s in the order detail",
+    async (_, fields, count) => {
       const user = userEvent.setup();
-      checkOrderMock.mockResolvedValue({
-        passed,
-        reviews: marks ? review.marks : [],
-        rejects: passed ? [] : [{ ...review.marks[0], reason: "Size refused" }],
-        wouldDisplayPrice: "",
-        wouldBlock: null,
+      const order: Order = {
+        ...sampleOrder,
+        price: "",
+        status: "rejected",
+        ...fields,
+      };
+      useOrdersMock.mockReturnValue(readyPage<Order>([order]));
+      fetchOrderDetailMock.mockResolvedValueOnce({
+        order,
+        events: [
+          {
+            id: "evt-refused",
+            order: order.id,
+            at: order.at,
+            type: "pre_trade_rejected",
+            source: "panel",
+            principal: "",
+            rejectCode: fundsReject.code,
+            rejectReason: fundsReject.reason,
+            rejectDetails: fundsReject.details,
+            signed: false,
+          },
+        ],
+        trades: [],
       });
       renderOrders("/orders");
-      const dialog = await openDialog(user);
-      await fillOrderFields(user, dialog);
-      const preview = await within(dialog).findByText(headline);
-      if (passed && marks) {
-        expect(preview).toHaveClass("text-[var(--warn)]");
-        expect(
-          within(dialog).getByText("Size needs review"),
-        ).toBeInTheDocument();
-        expect(
-          within(dialog).getByText("Review without hold"),
-        ).toBeInTheDocument();
-        expect(
-          within(dialog).getByText(/policy\s+order_size/),
-        ).toBeInTheDocument();
-        expect(
-          within(dialog).queryByText("Preview: would pass"),
-        ).not.toBeInTheDocument();
-      } else {
-        expect(
-          within(dialog).queryByText("Size needs review"),
-        ).not.toBeInTheDocument();
-        expect(
-          within(dialog).queryByText("Review without hold"),
-        ).not.toBeInTheDocument();
-        expect(
-          within(dialog).queryByText("Preview: would wait for review"),
-        ).not.toBeInTheDocument();
-      }
-      if (!passed) {
-        expect(preview).toHaveClass("text-[var(--danger)]");
-        expect(within(dialog).getByText("Size refused")).toBeInTheDocument();
-      }
+      await user.click(screen.getByText(order.id));
+      const dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByText(fundsReject.reason)).toBeVisible();
+      expect(within(dialog).queryAllByText(marketBuyShortage)).toHaveLength(
+        count,
+      );
     },
   );
 
   it.each([
-    [undefined, true],
-    ["Detail enrichment failed", true],
-    ["Detail enrichment failed", false],
-  ])(
-    "opens a review submit with warning %s and detail available=%s in a waiting banner",
-    async (warning, detailAvailable) => {
+    ["reject", "Preview: would reject"],
+    ["review", "Preview: would wait for review"],
+    ["accept", "Preview: would pass"],
+  ])("previews verdict %s as %s", async (verdict, headline) => {
+    const user = userEvent.setup();
+    checkOrderMock.mockResolvedValue({
+      verdict,
+      held: false,
+      passed: verdict !== "reject",
+      reviews: verdict === "review" ? review.marks : [],
+      rejects:
+        verdict === "reject"
+          ? [{ ...review.marks[0], reason: "Size refused" }]
+          : [],
+      wouldDisplayPrice: verdict === "accept" ? "100" : "",
+      wouldBlock: null,
+    });
+    renderOrders("/orders");
+    const dialog = await openDialog(user);
+    await fillOrderFields(user, dialog);
+    const preview = await within(dialog).findByText(headline);
+    if (verdict === "review") {
+      expect(preview).toHaveClass("text-[var(--warn)]");
+      expect(within(dialog).getByText("Size needs review")).toBeInTheDocument();
+      expect(
+        within(dialog).getByText("Review without hold"),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(/policy\s+order_size/),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).queryByText("Preview: would pass"),
+      ).not.toBeInTheDocument();
+    } else {
+      expect(
+        within(dialog).queryByText("Size needs review"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(dialog).queryByText("Review without hold"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(dialog).queryByText("Preview: would wait for review"),
+      ).not.toBeInTheDocument();
+    }
+    if (verdict === "reject") {
+      expect(preview).toHaveClass("text-[var(--danger)]");
+      expect(within(dialog).getByText("Size refused")).toBeInTheDocument();
+    }
+  });
+
+  it.each([true, false])(
+    "keeps the review decision with detail available=%s",
+    async (detailAvailable) => {
       const user = userEvent.setup();
-      createOrderMock.mockResolvedValue({
-        order: waiting.order,
+      submitOrderMock.mockResolvedValue({
+        id: waiting.order.id,
         approval: { verdict: "review", reviews: review.marks },
-        warning,
       });
       if (detailAvailable) {
         fetchOrderDetailMock.mockResolvedValue(waiting);
@@ -6088,7 +6868,7 @@ describe("Order review panel", () => {
       });
       expect(
         await within(dialog).findByText(
-          `Order added and awaiting operator review.${warning ? ` ${warning}` : ""}`,
+          "Order added and awaiting operator review.",
         ),
       ).toHaveClass("border-[var(--warn)]");
       expect(within(dialog).queryByText("Order added")).not.toBeInTheDocument();
@@ -6103,8 +6883,8 @@ describe("Order review panel", () => {
   it("reports a rejected submit as rejected when opening order detail", async () => {
     const user = userEvent.setup();
     const order = { ...sampleOrder, status: "rejected" };
-    createOrderMock.mockResolvedValue({
-      order,
+    submitOrderMock.mockResolvedValue({
+      id: order.id,
       approval: {
         verdict: "reject",
         reasons: [
@@ -6126,7 +6906,7 @@ describe("Order review panel", () => {
       within(submit).getByRole("tab", { name: "Submit and wait" }),
     );
     await fillOrderFields(user, submit);
-    await user.click(within(submit).getByRole("button", { name: "Add Order" }));
+    await user.click(within(submit).getByRole("button", { name: "Add order" }));
 
     const detail = await screen.findByRole("dialog", {
       name: `Order ${order.id}`,
@@ -6140,9 +6920,7 @@ describe("Order review panel", () => {
 
   it("shows an unknown submit verdict and refreshes the orders list", async () => {
     const { useOrdersPage: useActualOrdersPage } =
-      await vi.importActual<typeof import("@/api/useOrders")>(
-        "@/api/useOrders",
-      );
+      await vi.importActual<typeof UseOrdersModule>("@/api/useOrders");
     useOrdersMock.mockImplementation(useActualOrdersPage);
     const polling = holdPolling();
     const order = { ...sampleOrder, amountValue: "10", leavesQuantity: "10" };
@@ -6175,7 +6953,7 @@ describe("Order review panel", () => {
     try {
       const user = userEvent.setup();
       renderOrders("/orders", undefined, {
-        createOrder: api.createOrder,
+        submitOrder: api.submitOrder,
         fetchOrdersPage: api.fetchOrdersPage,
       });
       const submit = await openDialog(user, false);
@@ -6184,7 +6962,7 @@ describe("Order review panel", () => {
       );
       await fillOrderFields(user, submit);
       await user.click(
-        within(submit).getByRole("button", { name: "Add Order" }),
+        within(submit).getByRole("button", { name: "Add order" }),
       );
 
       expect(
@@ -6277,7 +7055,7 @@ describe("Order review panel", () => {
     expect(
       within(confirm).getByText(/without a pre-trade check/),
     ).toHaveTextContent(
-      "The order proceeds without a pre-trade check. An order submitted to wait for execution reports is committed, then sent to its trading connection, or approved for its caller when it has none. An order submitted to settle at once is filled. This decision cannot be undone.",
+      "The order proceeds as submitted, without a pre-trade check; this decision cannot be undone.",
     );
     expect(within(confirm).getByRole("button", { name: "Force" })).toHaveClass(
       ...buttonVariants({ variant: "danger", size: null }).split(" "),
@@ -7270,8 +8048,11 @@ describe("Order review panel", () => {
       within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!,
     );
     const orderB = { ...sampleOrder, id: "order-B" };
-    const bannerB = "Order B enrichment warning";
-    createOrderMock.mockResolvedValue({ order: orderB, warning: bannerB });
+    const bannerB = "Order added and awaiting operator review.";
+    submitOrderMock.mockResolvedValue({
+      id: orderB.id,
+      approval: { verdict: "review", reviews: review.marks },
+    });
     fetchOrderDetailMock.mockResolvedValue({
       order: orderB,
       events: [],
@@ -7537,13 +8318,17 @@ describe("Order detail venue section", () => {
 
   it("omits the adjustments link for a different global account", async () => {
     const user = userEvent.setup();
-    setGlobalAccountFilter("desk-other");
-    const dialog = await openSampleOrderDetail(user, {
-      order: sampleOrder,
-      events: [],
-      trades: [],
-      venueOrder: linkedVenueOrder,
-    });
+    localStorage.setItem("pit-officer-global-account-filter", "desk-other");
+    const dialog = await openSampleOrderDetail(
+      user,
+      {
+        order: sampleOrder,
+        events: [],
+        trades: [],
+        venueOrder: linkedVenueOrder,
+      },
+      true,
+    );
 
     expect(
       within(dialog).getByText(
@@ -7767,6 +8552,8 @@ describe("Order detail venue section", () => {
 // reject that causes it.
 function failedCheckBlocking(account: string, code: string, reason: string) {
   return {
+    verdict: "reject",
+    held: false,
     passed: false,
     reviews: [],
     rejects: [
@@ -7867,10 +8654,10 @@ describe("Orders add-order dialog with accounts hidden", () => {
     };
     expect(checkOrderMock).toHaveBeenCalledWith(order, expect.any(AbortSignal));
 
-    await user.click(within(dialog).getByRole("button", { name: "Add Order" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add order" }));
 
     await waitFor(() =>
-      expect(createOrderMock).toHaveBeenCalledWith(
+      expect(submitOrderMock).toHaveBeenCalledWith(
         { ...order, mode: "hold" },
         "reject",
         expect.any(AbortSignal),
@@ -7900,7 +8687,7 @@ describe("Orders add-order dialog with accounts hidden", () => {
     );
 
     await waitFor(() =>
-      expect(createOrderMock).toHaveBeenCalledWith(
+      expect(submitOrderMock).toHaveBeenCalledWith(
         {
           account: "main",
           baseAsset: "AAPL",
@@ -8105,7 +8892,17 @@ describe("Orders account surfaces with accounts shown", () => {
   it.each(["orders", "trades"])(
     "carries the %s account filter into suggestions and the share link",
     async (tab) => {
-      renderOrders(`/orders?tab=${tab}&account=desk-alpha`);
+      renderOrders(
+        `/orders?tab=${tab}&account=+desk-alpha+&baseAsset=+EUR+&quoteAsset=+USD+&id=+fill-7+`,
+      );
+      for (const filters of [lastOrderFilters(), lastTradeFilters()]) {
+        expect(filters).toMatchObject({
+          account: "desk-alpha",
+          baseAsset: "EUR",
+          quoteAsset: "USD",
+        });
+      }
+      expect(lastTradeFilters()?.id).toBe("fill-7");
 
       await waitFor(() =>
         expect(fetchAccountsMock).toHaveBeenCalledWith(
@@ -8118,6 +8915,21 @@ describe("Orders account surfaces with accounts shown", () => {
       );
     },
   );
+
+  it("omits whitespace-only URL filters on both tabs", () => {
+    renderOrders(
+      "/orders?tab=trades&account=++&id=++&baseAsset=++&quoteAsset=++",
+    );
+    for (const filters of [lastOrderFilters(), lastTradeFilters()]) {
+      expect(filters?.account).toBeUndefined();
+      expect(filters?.baseAsset).toBeUndefined();
+      expect(filters?.quoteAsset).toBeUndefined();
+    }
+    expect(lastTradeFilters()?.id).toBeUndefined();
+    const link = shareLinkParams(filterSetShare("link"));
+    for (const key of ["account", "id", "baseAsset", "quoteAsset"])
+      expect(link.has(key)).toBe(false);
+  });
 
   it("names the account in the timeline block banner", async () => {
     const user = userEvent.setup();
@@ -8172,8 +8984,15 @@ describe("Orders page with accounts hidden", () => {
     "keeps a stale account filter out of %s requests, export and share link",
     async (tab, exportButton) => {
       const user = userEvent.setup();
-      setGlobalAccountFilter("desk-alpha");
-      renderOrders(`/orders?tab=${tab}&account=desk-alpha`);
+      localStorage.setItem("pit-officer-global-account-filter", "desk-alpha");
+      renderOrders(
+        `/orders?tab=${tab}&account=desk-alpha`,
+        undefined,
+        undefined,
+        {
+          persistGlobalAccount: true,
+        },
+      );
 
       const requested = [
         ...useOrdersMock.mock.calls.map(([filters]) => filters?.account),
@@ -8236,3 +9055,700 @@ describe("Orders page with accounts hidden", () => {
     expect(screen.queryByText(/Account main/)).not.toBeInTheDocument();
   });
 });
+
+describe("Orders split rights", () => {
+  const without = (denied: string) => ({
+    auth: { can: (id: string) => id !== denied },
+  });
+
+  it("offers no drop-copy tab when orders.submit-drop-copy.post is denied", async () => {
+    const user = userEvent.setup();
+    renderOrders("/orders", undefined, undefined, {
+      auth: without("orders.submit-drop-copy.post").auth,
+    });
+    const dialog = await openDialog(user);
+
+    expect(
+      within(dialog).queryByRole("tab", { name: "Drop copy" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("tab", { name: "Submit and settle" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not send the preview check when orders.check.post is denied and still submits", async () => {
+    const user = userEvent.setup();
+    renderOrders("/orders", undefined, undefined, {
+      auth: without("orders.check.post").auth,
+    });
+    const dialog = await openDialog(user, false);
+    await user.click(
+      within(dialog).getByRole("tab", { name: "Submit and wait" }),
+    );
+    await user.type(within(dialog).getByLabelText("Account"), "desk-alpha");
+    await user.type(within(dialog).getByLabelText("Base asset"), "AAPL");
+    await user.type(within(dialog).getByLabelText("Quote asset"), "USD");
+    await user.type(within(dialog).getByLabelText("Amount"), "100");
+    await user.click(within(dialog).getByRole("button", { name: /buy/i }));
+    await user.click(within(dialog).getByRole("button", { name: /quantity/i }));
+    await act(async () => {
+      await new Promise((resolve) =>
+        window.setTimeout(resolve, DEFAULT_SEARCH_DEBOUNCE_MS + 50),
+      );
+    });
+
+    expect(checkOrderMock).not.toHaveBeenCalled();
+    expect(
+      within(dialog).queryByText("Preview: would pass"),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: /add order/i }),
+    );
+    await waitFor(() => expect(submitOrderMock).toHaveBeenCalledTimes(1));
+    expect(checkOrderMock).not.toHaveBeenCalled();
+  });
+
+  it("does not request trades and offers no trades tab when trades.list.get is denied", async () => {
+    const fetchTradesPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const actual =
+      await vi.importActual<typeof UseTradesModule>("@/api/useTrades");
+    useTradesMock.mockImplementation(actual.useTradesPage);
+    useOrdersMock.mockReturnValue(readyPage<Order>([sampleOrder]));
+    renderOrders(
+      "/orders?tab=trades",
+      undefined,
+      { fetchTradesPage },
+      without("trades.list.get"),
+    );
+
+    expect(
+      screen.queryByRole("tab", { name: /^trades$/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^orders$/i })).toBeInTheDocument();
+    expect(screen.getByText("ord-alpha-1")).toBeInTheDocument();
+    expect(fetchTradesPage).not.toHaveBeenCalled();
+  });
+
+  it("does not request orders and offers no orders tab when orders.list.get is denied", async () => {
+    const fetchOrdersPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const actual =
+      await vi.importActual<typeof UseOrdersModule>("@/api/useOrders");
+    useOrdersMock.mockImplementation(actual.useOrdersPage);
+    useTradesMock.mockReturnValue(readyPage<Trade>([]));
+    renderOrders(
+      "/orders",
+      undefined,
+      { fetchOrdersPage },
+      without("orders.list.get"),
+    );
+
+    expect(
+      screen.queryByRole("tab", { name: /^orders$/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^trades$/i })).toBeInTheDocument();
+    expect(fetchOrdersPage).not.toHaveBeenCalled();
+  });
+
+  it("shows no list tab, filter or list action when both lists are denied", async () => {
+    const fetchOrdersPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const fetchTradesPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const actualOrders =
+      await vi.importActual<typeof UseOrdersModule>("@/api/useOrders");
+    const actualTrades =
+      await vi.importActual<typeof UseTradesModule>("@/api/useTrades");
+    useOrdersMock.mockImplementation(actualOrders.useOrdersPage);
+    useTradesMock.mockImplementation(actualTrades.useTradesPage);
+    renderOrders(
+      "/orders",
+      undefined,
+      { fetchOrdersPage, fetchTradesPage },
+      {
+        auth: {
+          can: (id: string) =>
+            id !== "orders.list.get" && id !== "trades.list.get",
+        },
+      },
+    );
+
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    // A filter control that lives only inside the tabs block.
+    expect(
+      screen.queryByRole("button", { name: /more filters/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Refresh" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /export orders csv/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    expect(fetchOrdersPage).not.toHaveBeenCalled();
+    expect(fetchTradesPage).not.toHaveBeenCalled();
+  });
+
+  it("opens no order detail and reads none when orders.get is denied", async () => {
+    const user = userEvent.setup();
+    useOrdersMock.mockReturnValue(readyPage<Order>([sampleOrder]));
+    renderOrders(
+      "/orders?order=ord-alpha-1",
+      undefined,
+      undefined,
+      without("orders.get"),
+    );
+
+    // The deep link names an order, but its detail stays closed.
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByText("ord-alpha-1"));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(fetchOrderDetailMock).not.toHaveBeenCalled();
+    expect(
+      screen.queryByPlaceholderText(/^exact id$/i),
+    ).not.toBeInTheDocument();
+  });
+});
+
+it.each(["side=no", "status=filled,bogus", "amountMode=eq", "atMode=bad"])(
+  "blocks orders for %s until reset",
+  async (query) => {
+    const user = userEvent.setup();
+    renderOrders("/orders?" + query);
+    expect(
+      await screen.findByText(/Unknown filter in this link/),
+    ).toBeVisible();
+    expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(true);
+  },
+);
+
+it.each([
+  "side=no",
+  "atMode=bad",
+  "quantityMode=greater_than",
+  "priceMode=bad",
+  "lockPriceMode=bad",
+])("blocks orders?tab=trades for %s until reset", async (query) => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=trades&" + query);
+  expect(await screen.findByText(/Unknown filter in this link/)).toBeVisible();
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(true);
+});
+
+it("link recovery keeps an Orders time range out of Trades", async () => {
+  const user = userEvent.setup();
+  const atMin = "2026-01-01T00:00";
+  renderOrders("/orders?atMode=greater_than&atMin=" + atMin);
+  expect(lastOrderFilters()).toMatchObject({
+    atMode: "greater_than",
+    atMin: new Date(atMin).toISOString(),
+  });
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(lastTradeFilters()).not.toHaveProperty("atMin");
+  expect(shareLinkParams(filterSetShare("link")).get("atMode")).toBe(
+    "greater_than",
+  );
+  await user.click(screen.getByRole("tab", { name: "Trades" }));
+  const shared = shareLinkParams(filterSetShare("link"));
+  expect(shared.has("atMode")).toBe(false);
+  expect(shared.has("atMin")).toBe(false);
+});
+
+it("link recovery keeps a Trades price range out of Orders", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=trades&priceMode=gt&priceMin=10");
+  expect(lastTradeFilters()).toMatchObject({ priceMode: "gt", priceMin: "10" });
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(shareLinkParams(filterSetShare("link")).get("priceMode")).toBe("gt");
+  await user.click(screen.getByRole("tab", { name: "Orders" }));
+  expect(lastOrderFilters()).not.toHaveProperty("priceMode");
+  const shared = shareLinkParams(filterSetShare("link"));
+  expect(shared.has("priceMode")).toBe(false);
+  expect(shared.has("priceMin")).toBe(false);
+});
+
+it.each([
+  ["at", "Time", "2026-01-01T12:00"],
+  ["quantity", "Qty", "10"],
+  ["price", "Price", "10"],
+  ["lockPrice", "Order lock price", "10"],
+])("lets Trades confirm a refused %s operator", async (key, name, min) => {
+  const user = userEvent.setup();
+  renderOrders(`/orders?tab=trades&${key}Mode=bogus&${key}Min=${min}`);
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  const dialog = within(screen.getByRole("dialog"));
+  const operator = dialog.getByRole("combobox", { name });
+  expect(operator.textContent).toBe("");
+  const time = key === "at";
+  await chooseDialogOption(user, operator, time ? /after/i : /Equals/);
+  await user.click(
+    dialog.getByRole("button", { name: /apply advanced filter/i }),
+  );
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(lastTradeFilters()).toMatchObject({
+    [key + "Mode"]: time ? "after" : "eq",
+    [key + "Min"]: time ? new Date(min).toISOString() : min,
+  });
+  if (key === "price" || time)
+    expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(false);
+  expect(filterSetShare("link")).toBeVisible();
+});
+
+it("link recovery seeds both price ranges before and after a tab switch", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?priceMode=between&priceMin=10&priceMax=20");
+  const range = { priceMode: "between", priceMin: "10", priceMax: "20" };
+  expect(lastOrderFilters()).toMatchObject(range);
+  expect(lastTradeFilters()).toMatchObject(range);
+  await user.click(screen.getByRole("tab", { name: /^trades$/i }));
+  expect(lastTradeFilters()).toMatchObject(range);
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(true);
+});
+
+it("link recovery blocks both price readers and clears both tabs", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?priceMode=bad&priceMin=10&side=no");
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(false);
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(screen.getByRole("tab", { name: /^trades$/i }));
+  expect(screen.getByText(/Unknown filter in this link/)).toHaveTextContent(
+    "priceMode",
+  );
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(true);
+  await user.click(screen.getByRole("tab", { name: /^orders$/i }));
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+});
+
+it("keeps the pinned account on both tabs when clearing a refused link", async () => {
+  const user = userEvent.setup();
+  localStorage.setItem("pit-officer-global-account-filter", "desk-alpha");
+  renderOrders("/orders?side=bad", undefined, undefined, {
+    persistGlobalAccount: true,
+  });
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(lastOrderFilters()?.account).toBe("desk-alpha");
+  expect(lastTradeFilters()?.account).toBe("desk-alpha");
+});
+
+it("link recovery clears a refused trade operand before the first poll", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=trades&quantityMode=bad&quantityMin=7");
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  const first = useTradesMock.mock.calls.find(([, enabled]) => enabled);
+  expect(first?.[0]).not.toHaveProperty("quantityMin");
+  expect(first?.[0]).not.toHaveProperty("quantityMode");
+});
+
+it.each([
+  ["trades", "priceMode=bad&priceMin=10", "priceMode"],
+  ["orders", "status=filled,bogus", "status"],
+])(
+  "link recovery keeps an untouched %s filter blocked on apply",
+  async (tab, query, name) => {
+    const user = userEvent.setup();
+    renderOrders("/orders?tab=" + tab + "&" + query);
+    await user.click(screen.getByRole("button", { name: /more filters/i }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getAllByPlaceholderText("Value")[0], "2");
+    await user.click(
+      dialog.getByRole("button", { name: /apply advanced filter/i }),
+    );
+    const list = tab === "orders" ? useOrdersMock : useTradesMock;
+    expect(list.mock.calls.at(-1)?.[1]).toBe(false);
+    expect(screen.getByText(/Unknown filter in this link/)).toHaveTextContent(
+      name,
+    );
+  },
+);
+
+it("link recovery accepts a click on the selected Orders tab", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=bogus");
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(screen.getByRole("tab", { name: "Orders" }));
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+});
+
+it("link recovery clears only the tab issue on valid tab selection", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=bad&side=no");
+  const warning = screen.getByText(/Unknown filter in this link/);
+  expect(warning).toHaveTextContent("side");
+  expect(warning).toHaveTextContent("tab");
+  await user.click(screen.getByRole("tab", { name: /^trades$/i }));
+  expect(screen.getByText(/Unknown filter in this link/)).not.toHaveTextContent(
+    "tab",
+  );
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(false);
+});
+
+it("link recovery ignores order-card navigation after an edit", async () => {
+  const user = userEvent.setup();
+  renderOrders(
+    "/orders?side=no",
+    <Link to={"?side=no&order=ord-alpha-1"}>Open card</Link>,
+  );
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  await user.click(screen.getByText("Open card"));
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(true);
+});
+
+it("link recovery withholds sharing until reset", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?status=filled,bogus");
+  const share = () =>
+    screen.queryByRole("link", {
+      name: /copy a link to the current filter set/i,
+    });
+  expect(share()).toBeNull();
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(share()).toBeVisible();
+});
+
+it("link recovery scopes a refused price operator to each consumer", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=trades&priceMode=bad&priceMin=10");
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(false);
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(
+    screen.getByRole("button", { name: "Remove advanced filter" }),
+  );
+  expect(useTradesMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(lastTradeFilters()).not.toHaveProperty("priceMin");
+  expect(useOrdersMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(screen.getByRole("tab", { name: "Orders" }));
+  expect(screen.getByText(/Unknown filter in this link/)).toHaveTextContent(
+    "priceMode",
+  );
+});
+
+it.each([
+  ["amount", "Amount", "10"],
+  ["price", "Price", "10"],
+  ["at", "Submitted", "2026-01-01T12:00"],
+])("lets Orders confirm greater than for %s", async (key, name, min) => {
+  const user = userEvent.setup();
+  renderOrders(`/orders?${key}Mode=bogus&${key}Min=${min}`);
+  expect(useOrdersMock.mock.lastCall?.[1]).toBe(false);
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  const dialog = within(screen.getByRole("dialog"));
+  const operator = dialog.getByRole("combobox", { name });
+  expect(operator.textContent).toBe("");
+  await chooseDialogOption(user, operator, /Greater than/);
+  await user.click(
+    dialog.getByRole("button", { name: /apply advanced filter/i }),
+  );
+  expect(useOrdersMock.mock.lastCall?.[1]).toBe(true);
+  expect(lastOrderFilters()).toMatchObject({
+    [key + "Mode"]: "greater_than",
+    [key + "Min"]: key === "at" ? new Date(min).toISOString() : min,
+  });
+});
+
+it("gives the Orders table the whole width and splits its time", () => {
+  useOrdersMock.mockReturnValue(readyPage<Order>([sampleOrder]));
+  renderOrders("/orders");
+  expect(screen.getByRole("main").firstElementChild).not.toHaveClass(
+    "max-w-[var(--content-max)]",
+  );
+  const row = within(screen.getByRole("table")).getAllByRole("row")[1];
+  expect(within(row).getByText(formatDate(sampleOrder.at))).toBeVisible();
+  expect(within(row).getByText(formatTime(sampleOrder.at))).toBeVisible();
+});
+
+/** Pick an operator and type its operands in one advanced range control. */
+async function setAdvancedRange(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  option: RegExp,
+  ...operands: string[]
+) {
+  const operator = within(screen.getByRole("dialog")).getByRole("combobox", {
+    name,
+  });
+  await chooseDialogOption(user, operator, option);
+  const inputs = operator.closest(".grid")!.querySelectorAll("input");
+  operands.forEach((value, index) =>
+    fireEvent.change(inputs[index], { target: { value } }),
+  );
+}
+
+async function applyAdvancedFilters(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(
+    screen.getByRole("button", { name: /apply advanced filter/i }),
+  );
+}
+
+/** The range conditions among the names of a request or a share link. */
+function rangeParams(names: string[]) {
+  return names.filter((name) => /(Mode|Min|Max)$/.test(name));
+}
+
+it.each([
+  ["amount", "Amount", "10"],
+  ["price", "Price", "10"],
+  ["at", "Submitted", "2026-01-01T12:00"],
+])("sends the Orders less than operand of %s", async (key, name, value) => {
+  const user = userEvent.setup();
+  renderOrders("/orders");
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  await setAdvancedRange(user, name, /Less than/, value);
+  await applyAdvancedFilters(user);
+  expect(lastOrderFilters()).toMatchObject({
+    [key + "Mode"]: "less_than",
+    [key + "Max"]: key === "at" ? new Date(value).toISOString() : value,
+  });
+  expect(lastOrderFilters()).not.toHaveProperty(key + "Min");
+  expect(screen.getByText(`${name}: Less than ${value}`)).toBeVisible();
+});
+
+it("combines less than with greater than on another Orders field", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders");
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  await setAdvancedRange(user, "Amount", /Less than/, "10");
+  await setAdvancedRange(user, "Price", /Greater than/, "5");
+  await applyAdvancedFilters(user);
+  expect(lastOrderFilters()).toMatchObject({
+    amountMode: "less_than",
+    amountMax: "10",
+    priceMode: "greater_than",
+    priceMin: "5",
+  });
+  expect(screen.getByText("Amount: Less than 10")).toBeVisible();
+  expect(screen.getByText("Price: Greater than 5")).toBeVisible();
+});
+
+it("shows no chip for an Orders link that names the other bound", () => {
+  renderOrders("/orders?amountMode=less_than&amountMin=5");
+  expect(lastOrderFilters()).not.toHaveProperty("amountMode");
+  expect(screen.queryByText(/Amount: Less than/)).toBeNull();
+});
+
+it.each([
+  ["orders", "Less than", ["Amount", "Price"], "Submitted", "Less than"],
+  ["orders", "Greater than", ["Amount", "Price"], "Submitted", "Greater than"],
+  [
+    "trades",
+    "Less than",
+    ["Qty", "Price", "Order lock price"],
+    "Time",
+    "before",
+  ],
+])(
+  "leaves no chip on %s for an empty %s",
+  async (tab, option, numbers, time, timeOption) => {
+    const user = userEvent.setup();
+    renderOrders("/orders?tab=" + tab);
+    await user.click(screen.getByRole("button", { name: /more filters/i }));
+    for (const name of numbers) {
+      await setAdvancedRange(user, name, new RegExp(option), "10");
+      await setAdvancedRange(user, name, new RegExp(option), "");
+    }
+    const at = "2026-01-01T12:00";
+    await setAdvancedRange(user, time, new RegExp(timeOption), at);
+    await setAdvancedRange(user, time, new RegExp(timeOption), "");
+    await applyAdvancedFilters(user);
+    const filters = tab === "orders" ? lastOrderFilters() : lastTradeFilters();
+    expect(rangeParams(Object.keys(filters ?? {}))).toEqual([]);
+    expect(
+      screen.queryByRole("button", { name: "Remove advanced filter" }),
+    ).toBeNull();
+    expect(screen.queryByText(/active filters/i)).toBeNull();
+  },
+);
+
+it("removes a Trades bound that has no chip with all advanced filters", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=trades&priceMode=gt&priceMin=5");
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  await setAdvancedRange(user, "Qty", /Between/, "10", "20");
+  await setAdvancedRange(user, "Qty", /Less than/, "");
+  await applyAdvancedFilters(user);
+  await user.click(
+    screen.getByRole("button", { name: "Remove all advanced filters" }),
+  );
+  expect(rangeParams(Object.keys(lastTradeFilters() ?? {}))).toEqual([]);
+  const shared = shareLinkParams(filterSetShare("link"));
+  expect(rangeParams([...shared.keys()])).toEqual([]);
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  await setAdvancedRange(user, "Qty", /Between/);
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByPlaceholderText("Min")).toHaveValue("");
+  expect(dialog.getByPlaceholderText("Max")).toHaveValue("");
+});
+
+it.each(["amountMin=5", "amountMode=bad&amountMin=5", "status=bad"])(
+  "removes Orders conditions that have no chip with all advanced filters for %s",
+  async (query) => {
+    const user = userEvent.setup();
+    renderOrders(
+      "/orders?priceMode=greater_than&priceMin=5&atMode=less_than&" + query,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Remove all advanced filters" }),
+    );
+    expect(useOrdersMock.mock.lastCall?.[1]).toBe(true);
+    expect(rangeParams(Object.keys(lastOrderFilters() ?? {}))).toEqual([]);
+    const shared = shareLinkParams(filterSetShare("link"));
+    expect(rangeParams([...shared.keys()])).toEqual([]);
+  },
+);
+
+it.each([
+  ["trades", "orders", "amountMode=greater_than&amountMin=5"],
+  ["orders", "trades", "quantityMode=gt&quantityMin=5"],
+  // A bound of the kept list that its request does not carry.
+  ["trades", "orders", "amountMode=greater_than&amountMin=5&quantityMax=9"],
+  ["orders", "trades", "quantityMode=gt&quantityMin=5&amountMin=9"],
+])(
+  "keeps the %s page when the %s filters of %s are cleared",
+  async (kept, cleared, query) => {
+    const user = userEvent.setup();
+    useOrdersMock.mockReturnValue(readyPageWithTotal([sampleOrder], 100));
+    useTradesMock.mockReturnValue(readyPageWithTotal([sampleTrade], 100));
+    const [keptFilters, clearedFilters] =
+      kept === "trades"
+        ? [lastTradeFilters, lastOrderFilters]
+        : [lastOrderFilters, lastTradeFilters];
+    const openTab = (name: string) =>
+      user.click(
+        screen.getByRole("tab", { name: new RegExp(`^${name}$`, "i") }),
+      );
+    renderOrders(`/orders?tab=${kept}&${query}`);
+    await user.click(screen.getAllByRole("button", { name: "Next" })[0]);
+    expect(keptFilters()?.offset).toBe(50);
+    await openTab(cleared);
+    expect(rangeParams(Object.keys(clearedFilters() ?? {}))).not.toEqual([]);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(rangeParams(Object.keys(clearedFilters() ?? {}))).toEqual([]);
+    expect(keptFilters()?.offset).toBe(50);
+    await openTab(kept);
+    expect(keptFilters()?.offset).toBe(50);
+    const shared = shareLinkParams(filterSetShare("link"));
+    expect(rangeParams([...shared.keys()])).toEqual([]);
+  },
+);
+
+it("clears an Orders range that has no chip with the others", async () => {
+  const user = userEvent.setup();
+  renderOrders(
+    "/orders?amountMode=less_than&priceMode=greater_than&priceMin=5",
+  );
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  expect(
+    within(screen.getByRole("dialog")).getByRole("combobox", {
+      name: "Amount",
+    }),
+  ).toHaveTextContent("Greater than");
+});
+
+it.each([
+  ["quantity", "Qty", "lt", "Less than"],
+  ["price", "Price", "lt", "Less than"],
+  ["lockPrice", "Order lock price", "lt", "Less than"],
+  ["quantity", "Qty", "lte", "At most"],
+])("sends the Trades %s operand of %s %s", async (key, name, mode, label) => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=trades");
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  await setAdvancedRange(user, name, new RegExp(label), "10");
+  await applyAdvancedFilters(user);
+  expect(lastTradeFilters()).toMatchObject({
+    [key + "Mode"]: mode,
+    [key + "Max"]: "10",
+  });
+  expect(lastTradeFilters()).not.toHaveProperty(key + "Min");
+  expect(screen.getByText(`${name}: ${label} 10`)).toBeVisible();
+});
+
+it.each([
+  ["quantity", "Qty", "lt", "Less than", "10", "20"],
+  ["price", "Price", "lt", "Less than", "10", "20"],
+  ["lockPrice", "Order lock price", "lt", "Less than", "10", "20"],
+  ["at", "Time", "before", "before", "2026-01-01T12:00", "2026-01-02T12:00"],
+])(
+  "sends and shows the same Trades %s bound after between",
+  async (key, name, mode, label, min, max) => {
+    const user = userEvent.setup();
+    renderOrders("/orders?tab=trades");
+    await user.click(screen.getByRole("button", { name: /more filters/i }));
+    await setAdvancedRange(user, name, /between/i, min, max);
+    await setAdvancedRange(user, name, new RegExp(label));
+    await applyAdvancedFilters(user);
+    expect(lastTradeFilters()).toMatchObject({
+      [key + "Mode"]: mode,
+      [key + "Max"]: key === "at" ? new Date(min).toISOString() : min,
+    });
+    expect(lastTradeFilters()).not.toHaveProperty(key + "Min");
+    const field = key === "at" ? "Submitted" : name;
+    expect(screen.getByText(`${field}: ${label} ${min}`)).toBeVisible();
+  },
+);
+
+it.each([
+  "account=desk&status=submitted,accepted,committed,partially_filled&source=api&side=sell&amountMode=greater_than&amountMin=2",
+  "tab=trades&baseAsset=BTC&side=buy&source=mcp&priceMode=gt&priceMin=1",
+])("reopens the Orders share link for %s", (query) => {
+  reopenFilterLink(renderOrders, "/orders?" + query, "link");
+});
+
+it.each(["orders", "trades"])(
+  "leaves refused side unselected on %s",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderOrders("/orders?tab=" + tab + "&side=bad");
+    await confirmRefusedSegment(user, "Side", "All sides");
+  },
+);
+
+it("leaves refused order status unselected in quick filters", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?status=bad");
+  await confirmRefusedSegment(user, "Orders", "All");
+});
+
+it("leaves refused order status unselected in advanced filters", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?status=bad");
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  const dialog = within(screen.getByRole("dialog", { name: /more filters/i }));
+  expect(dialog.queryAllByRole("checkbox", { checked: true })).toHaveLength(0);
+  await user.click(dialog.getAllByRole("button", { name: "Select all" })[0]);
+  await user.click(
+    dialog.getByRole("button", { name: /apply advanced filter/i }),
+  );
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+  expect(useOrdersMock.mock.lastCall?.[1]).toBe(true);
+});
+
+it.each(["orders", "trades"])(
+  "clears a refused source on %s by choosing All sources",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderOrders("/orders?tab=" + tab + "&source=bad");
+    const poll = tab === "orders" ? useOrdersMock : useTradesMock;
+    expect(poll.mock.lastCall?.[1]).toBe(false);
+    const source = screen.getByRole("combobox", { name: "Source" });
+    expect(source.textContent).toBe("");
+    await user.click(source);
+    await user.click(screen.getByRole("option", { name: "All sources" }));
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(poll.mock.lastCall?.[1]).toBe(true);
+    expect(poll.mock.lastCall?.[0]?.source).toBeUndefined();
+  },
+);

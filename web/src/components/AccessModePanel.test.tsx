@@ -27,7 +27,7 @@ import {
 } from "@/components/AccessModePanel";
 import type { AcknowledgementState } from "@/components/Acknowledgement";
 
-const PASSWORD = "correct-horse-battery-staple";
+const PASSWORD = "correct-horse-battery-7staple";
 const WARNING_TITLE =
   "Without a token, Officer is open to everything on this computer";
 const ACKNOWLEDGEMENT =
@@ -148,7 +148,7 @@ describe("AccessModePanel", () => {
     expect(repeatField()).toHaveAttribute("autocomplete", "new-password");
     expect(
       screen.getByText(
-        "At least 8 characters. Keep it in your password manager.",
+        "At least 12 characters, including a letter and a digit. No spaces.",
       ),
     ).toBeInTheDocument();
     for (const fact of [
@@ -168,12 +168,7 @@ describe("AccessModePanel", () => {
     expect(screen.getByRole("radio", { name: "No token" })).toBeChecked();
     expect(screen.getByText(WARNING_TITLE)).toBeInTheDocument();
     for (const line of [
-      "Who can use it:",
-      "any program on this computer;",
-      "any container on Docker's default network;",
-      "any AI agent with a terminal here - it calls the REST API directly and steps around the limits you set for it in MCP.",
-      "What they can do: read everything, change and remove limits, unblock accounts, turn on agent commands, delete all data, send orders through your trading connections.",
-      "Web pages open in your browser stay locked out in both modes.",
+      "Any program on this computer, any container on Docker's default network and any AI agent with a terminal here, through the REST API and past the limits you set for it in MCP, can read everything, change and remove limits, unblock accounts, turn on agent commands, delete all data and send orders through your trading connections; only web pages in your browser stay locked out.",
       "To close it, choose Token and password and set a panel password. Officer switches at once, without a restart.",
     ]) {
       expect(screen.getByText(line)).toBeInTheDocument();
@@ -229,11 +224,11 @@ describe("AccessModePanel", () => {
 
     await user.type(passwordField(), "short");
     expect(passwordField()).toHaveAccessibleDescription(
-      "Too short: 5 of 8 characters.",
+      "At least 12 characters.",
     );
     expect(passwordField()).toHaveAttribute("aria-invalid", "true");
 
-    await user.type(passwordField(), "-but-long-now");
+    await user.type(passwordField(), "-but-long-now7");
     expect(passwordField()).not.toHaveAttribute("aria-invalid");
 
     await user.type(repeatField(), "short");
@@ -242,9 +237,9 @@ describe("AccessModePanel", () => {
     );
     expect(onPasswordChange).toHaveBeenLastCalledWith(null);
 
-    await user.type(repeatField(), "-but-long-now");
+    await user.type(repeatField(), "-but-long-now7");
     expect(repeatField()).not.toHaveAttribute("aria-invalid");
-    expect(onPasswordChange).toHaveBeenLastCalledWith("short-but-long-now");
+    expect(onPasswordChange).toHaveBeenLastCalledWith("short-but-long-now7");
 
     await user.type(passwordField(), "!");
     expect(repeatField()).toHaveAccessibleDescription(
@@ -264,7 +259,7 @@ describe("AccessModePanel", () => {
     await user.paste(long);
 
     expect(passwordField()).toHaveAccessibleDescription(
-      "Too long: 257 characters, at most 256.",
+      "At most 256 characters.",
     );
     expect(onPasswordChange).toHaveBeenLastCalledWith(null);
   });
@@ -289,23 +284,49 @@ describe("AccessModePanel", () => {
     );
 
     // The top three bits of a byte are dropped: 236 picks the 13th character.
-    randomBytes(Array.from({ length: 20 }, (_, i) => 236 + i));
+    randomBytes(Array.from({ length: 20 }, (_, i) => (i === 19 ? 8 : 236 + i)));
     await user.click(screen.getByRole("button", { name: "Generate" }));
 
-    expect(passwordField()).toHaveValue("CDEF-GHJK-MNPQ-RSTV-WXYZ");
+    expect(passwordField()).toHaveValue("CDEF-GHJK-MNPQ-RSTV-WXY8");
   });
 
-  it("generates a new random password on every click", async () => {
+  it("invalidates either refused field until corrected or generated", async () => {
+    const user = userEvent.setup();
+    const { onPasswordChange } = renderPanel();
+    const valid = "a-new-password-7";
+    await user.type(passwordField(), valid);
+    await user.type(repeatField(), valid);
+    for (const field of [passwordField(), repeatField()]) {
+      expect(onPasswordChange).toHaveBeenLastCalledWith(valid);
+      await user.click(field);
+      await user.paste(" bad");
+      expect(onPasswordChange).toHaveBeenLastCalledWith(null);
+      expect(field).toHaveValue("");
+      await user.paste(valid);
+      expect(onPasswordChange).toHaveBeenLastCalledWith(valid);
+    }
+    await user.paste(" bad");
+    randomBytes(Array.from({ length: 20 }, (_, i) => i));
+    await user.click(screen.getByRole("button", { name: "Generate" }));
+    expect(repeatField()).not.toHaveAttribute("aria-invalid");
+    expect(onPasswordChange).toHaveBeenLastCalledWith(
+      expect.stringMatching(GENERATED),
+    );
+  });
+
+  it("retries a digit-only draw and generates a new password on each click", async () => {
     const user = userEvent.setup();
     renderPanel();
-    const spy = vi.spyOn(crypto, "getRandomValues");
+    const spy = randomBytes(Array(20).fill(0));
+    randomBytes(Array.from({ length: 20 }, (_, i) => i));
+    randomBytes(Array.from({ length: 20 }, (_, i) => 19 - i));
 
     await user.click(screen.getByRole("button", { name: "Generate" }));
     const first = (passwordField() as HTMLInputElement).value;
     await user.click(screen.getByRole("button", { name: "Generate" }));
     const second = (passwordField() as HTMLInputElement).value;
 
-    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy).toHaveBeenCalledTimes(3);
     expect(first).toMatch(GENERATED);
     expect(second).toMatch(GENERATED);
     expect(second).not.toBe(first);
@@ -344,16 +365,16 @@ describe("AccessModePanel", () => {
 
   it("shows the server's refusal on the empty password until it is typed in", async () => {
     const user = userEvent.setup();
-    renderPanel({ passwordError: "password must be at least 8 characters" });
+    renderPanel({ passwordError: "password must be at least 12 characters" });
 
     expect(passwordField()).toHaveAccessibleDescription(
-      "password must be at least 8 characters",
+      "password must be at least 12 characters",
     );
 
     await user.type(passwordField(), "a");
 
     expect(passwordField()).toHaveAccessibleDescription(
-      "Too short: 1 of 8 characters.",
+      "At least 12 characters.",
     );
   });
 

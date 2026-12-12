@@ -18,14 +18,21 @@
 package integration_test
 
 import (
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
+	"go.openpit.dev/officer/internal/polltest"
 )
 
 // textContentAccount is the account the successful calls below name where
@@ -43,7 +50,10 @@ type textContentCall struct {
 // own success tests drive.
 var (
 	textContentFake = func(*testing.T) frameworkmcp.Source {
-		return &fakeSource{account: domain.Account{Code: textContentAccount}}
+		return &fakeSource{
+			account:     domain.Account{Code: textContentAccount},
+			checkResult: domain.CheckResult{Verdict: domain.VerdictAccept, Passed: true},
+		}
 	}
 	textContentLists       = func(*testing.T) frameworkmcp.Source { return listRowsFixture() }
 	textContentAccounts    = func(*testing.T) frameworkmcp.Source { return accountsFixture() }
@@ -85,6 +95,7 @@ var textContentCalls = map[string]textContentCall{
 	"get_audit":                 {textContentFake, map[string]any{}},
 	"list_orders":               {textContentLists, map[string]any{}},
 	"list_trades":               {textContentLists, map[string]any{}},
+	"list_balances":             {textContentLists, map[string]any{}},
 	"list_accounts":             {textContentLists, map[string]any{}},
 	"list_groups":               {textContentLists, map[string]any{}},
 	"check_order":               {textContentFake, textContentOrder},
@@ -100,7 +111,9 @@ var textContentCalls = map[string]textContentCall{
 	}, map[string]any{"policy": "order_size_limit", "scope": "broker", "maxQuantity": "1"}},
 	"create_account":       {textContentAccounts, accountToolInputs["create_account"]},
 	"update_account":       {textContentAccounts, accountToolInputs["update_account"]},
+	"set_account_status":   {textContentAccounts, accountToolInputs["set_account_status"]},
 	"delete_account":       {textContentAccounts, accountToolInputs["delete_account"]},
+	"arm_killswitch":       {textContentAccounts, map[string]any{"account": "desk-1", "reason": "stop"}},
 	"set_account_currency": {textContentAccounts, accountCurrencyInputs["set_account_currency"]},
 	"apply_adjustment":     {textContentAdjustments, adjustmentInputs["apply_adjustment"]},
 	"create_asset":         {textContentAssets, assetToolInputs["create_asset"]},
@@ -134,7 +147,7 @@ var textContentCalls = map[string]textContentCall{
 	"update_trading_connection":      {textContentTrading, map[string]any{"connection": "conn", "label": "Paper"}},
 	"set_trading_connection_enabled": {textContentTrading, map[string]any{"connection": "conn", "enabled": false}},
 	"check_trading_connection":       {textContentTrading, map[string]any{"connection": "conn"}},
-	"set_trading_instrument": {textContentTrading, map[string]any{
+	"set_trading_instrument": {textContentTrading, map[string]any{"missingAsset": "create",
 		"connection": "conn", "externalSymbol": "AAPL",
 		"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true,
 	}},
@@ -223,7 +236,7 @@ func TestRejectedOrderTextNamesEveryReason(t *testing.T) {
 	}
 	t.Run("check_order", func(t *testing.T) {
 		t.Parallel()
-		src := &fakeSource{checkResult: domain.CheckResult{Rejects: textContentRejects}}
+		src := &fakeSource{checkResult: domain.CheckResult{Verdict: domain.VerdictReject, Rejects: textContentRejects}}
 		res := callTool[map[string]any](t, src, "check_order", order)
 		requireRejectReasonsInText(t, res.IsError, textContent(res.Content),
 			"check "+textContentAccount+": reject", `"passed":false`)
@@ -246,5 +259,183 @@ func requireRejectReasonsInText(t *testing.T, isErr bool, text string, fragments
 		if !strings.Contains(text, fragment) {
 			t.Errorf("text %q lacks %q", text, fragment)
 		}
+	}
+}
+
+func TestStandaloneQuotesTextCarriesStructuredContent(t *testing.T) {
+	app, session, _ := standaloneSession(t, "multi")
+	ctx := testCtx(t)
+	svc := app.Service()
+	for _, code := range []string{"BASE", "CASH"} {
+		if _, err := svc.CreateAsset(ctx, domain.Asset{Code: code}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	instance, err := svc.CreateMarketDataInstance(ctx, domain.MarketDataInstance{Provider: domain.MarketDataProviderBYO, Label: "Fixture", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UpsertMarketDataInstrument(ctx, domain.MarketDataInstrument{Instance: instance.ExternalID, ExternalSymbol: "fixture", BaseAsset: "BASE", QuoteAsset: "CASH", ManualPrice: "2.5", Enabled: true}, domain.MissingAssetCreate); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RestartMarketData(ctx); err != nil {
+		t.Fatal(err)
+	}
+	polltest.Until(func() bool {
+		status, err := svc.ListMarketData(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, source := range status.Instances {
+			if source.Instance.ExternalID == instance.ExternalID {
+				return slices.ContainsFunc(source.Instruments, func(row backend.MarketDataInstrumentStatus) bool {
+					return row.Instrument.ExternalSymbol == "fixture" && row.Quote != nil
+				})
+			}
+		}
+		return false
+	})
+	result, wire := callSessionTool(t, session, "list_market_data_quotes", map[string]any{"pair": map[string]string{"baseAsset": "BASE", "quoteAsset": "CASH"}})
+	requireNotToolError(t, result.IsError)
+	requireTextCarriesStructuredContent(t, "list_market_data_quotes", textContent(result.Content), wire)
+	var quotes struct {
+		Quotes []struct {
+			Status, Mark, AsOf string
+			Manual, Derived    bool
+		}
+	}
+	if err := json.Unmarshal(wire, &quotes); err != nil {
+		t.Fatal(err)
+	}
+	if len(quotes.Quotes) != 1 {
+		t.Fatalf("quotes = %s", wire)
+	}
+	q := quotes.Quotes[0]
+	if q.Status != "fresh" || q.Mark != "2.5" || q.AsOf == "" || !q.Manual || q.Derived {
+		t.Fatalf("quote = %s", wire)
+	}
+}
+func TestStandaloneNotificationTextCarriesStructuredContent(t *testing.T) {
+	_, session, _ := standaloneSession(t, "multi")
+	for _, field := range []string{"source", "principal", "id", "type"} {
+		_, err := session.CallTool(testCtx(t), &sdkmcp.CallToolParams{Name: "notify_operator", Arguments: map[string]string{"title": "Fixture", field: "test"}})
+		var invalid *jsonrpc.Error
+		if !errors.As(err, &invalid) || invalid.Code != jsonrpc.CodeInvalidParams {
+			t.Fatalf("undeclared %s = %v", field, err)
+		}
+	}
+	result, wire := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Fixture message"})
+	requireNotToolError(t, result.IsError)
+	requireTextCarriesStructuredContent(t, "notify_operator", textContent(result.Content), wire)
+}
+
+func TestStandaloneNotificationPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name, table, status, outcome string
+	}{
+		{"normal delivery", "", "", "Notification stored."},
+		{"channel failure", "alert_delivery", "delivery_unconfirmed", "Notification stored. Delivery or its receipt is unconfirmed."},
+		{"receipt failure", "audit", "delivery_unconfirmed", "Notification stored. Delivery or its receipt is unconfirmed."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, session, path := standaloneSession(t, "multi")
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := db.Close(); err != nil {
+					t.Errorf("close %s: %v", path, err)
+				}
+			}()
+			if tc.table != "" {
+				_, err := db.ExecContext(t.Context(), "CREATE TRIGGER refuse BEFORE INSERT ON "+tc.table+
+					" BEGIN SELECT RAISE(ABORT, 'fixture private error'); END")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			result, wire := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Fixture message"})
+			var receipt struct{ ID, Status string }
+			if err := json.Unmarshal(wire, &receipt); err != nil {
+				t.Fatal(err)
+			}
+			message := textContent(result.Content)
+			if tc.table == "" && string(wire) != `{"id":"`+receipt.ID+`"}` {
+				t.Fatalf("normal receipt changed: %s", wire)
+			}
+			if result.IsError || domain.ValidateExternalID(receipt.ID) != nil || receipt.Status != tc.status ||
+				!strings.Contains(message, receipt.ID) || strings.Contains(message, "fixture private error") {
+				t.Fatalf("isError=%t, receipt=%s, text=%q", result.IsError, wire, message)
+			}
+			if !strings.Contains(message, tc.outcome) ||
+				tc.table != "" && !strings.Contains(message, "Resending risks a duplicate.") {
+				t.Fatalf("unexpected publication outcome in %q", message)
+			}
+			detail, body := callSessionTool(t, session, "get_alert", map[string]string{"id": receipt.ID})
+			if detail.IsError || !strings.Contains(string(body), "Fixture message") {
+				t.Fatalf("get_alert isError=%t, body=%s", detail.IsError, body)
+			}
+		})
+	}
+}
+
+func TestStandaloneNotificationInsertRefused(t *testing.T) {
+	const duplicate = " INTO actionable_alert(external_id,type,at,source,payload) VALUES(NEW.external_id,NEW.type,NEW.at,NEW.source,NEW.payload)"
+	for _, tc := range []struct{ name, timing, statement, message string }{
+		{"before abort", "BEFORE", "SELECT RAISE(ABORT, 'fixture private error')", "internal: internal error"},
+		{"after fail", "AFTER", "SELECT RAISE(FAIL, 'fixture private error')", "internal: internal error"},
+		{"after unique failure", "AFTER", "INSERT OR FAIL" + duplicate, "conflict: store: duplicate alert: already exists"},
+		{"after transaction ended", "AFTER", "INSERT OR ROLLBACK" + duplicate, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, session, path := standaloneSession(t, "multi")
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := db.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			_, err = db.ExecContext(t.Context(), "CREATE TRIGGER refuse "+tc.timing+" INSERT ON actionable_alert "+
+				"BEGIN "+tc.statement+"; END")
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, wire := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Fixture message"})
+			if !result.IsError {
+				t.Fatal("notification succeeded")
+			}
+			if tc.message == "" {
+				var receipt struct{ ID, Status string }
+				if err := json.Unmarshal(wire, &receipt); err != nil {
+					t.Fatal(err)
+				}
+				if domain.ValidateExternalID(receipt.ID) != nil || receipt.Status != "persistence_unknown" ||
+					textContent(result.Content) != "internal: internal error. Could not confirm storage of notification "+receipt.ID+". Resending risks a duplicate." {
+					t.Fatalf("uncertain write: receipt=%s, text=%q", wire, textContent(result.Content))
+				}
+			} else if textContent(result.Content) != tc.message || wire != nil {
+				t.Fatalf("refusal: isError=%t, receipt=%s, text=%q", result.IsError, wire, textContent(result.Content))
+			}
+			var count int
+			if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM actionable_alert WHERE type='agent_message'").Scan(&count); err != nil || count != 0 {
+				t.Fatalf("stored agent messages=%d, err=%v", count, err)
+			}
+		})
+	}
+}
+
+func TestStandaloneNotificationQuotaRefusal(t *testing.T) {
+	_, session, _ := standaloneSession(t, "multi")
+	for range 20 {
+		result, _ := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Desk update"})
+		requireNotToolError(t, result.IsError)
+	}
+	result, _ := callSessionTool(t, session, "notify_operator", map[string]string{"title": "Overflow"})
+	if !result.IsError || textContent(result.Content) != "conflict: agent alert not created: sending requires fewer than 20 open agent messages: conflict" {
+		t.Fatalf("quota refusal = %+v", result)
 	}
 }

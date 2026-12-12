@@ -36,6 +36,7 @@ import {
   Segmented,
   ShareLinkButton,
   SortableHeader,
+  TextFilter,
   TimeRangeFilter,
   TradingButton,
   VenueAccessButton,
@@ -147,11 +148,13 @@ function UrlFilterHarness() {
         }
       >
         <OnlineFilterField
+          trim={true}
           label="Account"
           value={account}
           onChange={(value) => update("account", value)}
         />
         <OnlineFilterField
+          trim={true}
           label="Group"
           value={group}
           onChange={(value) => update("group", value)}
@@ -240,12 +243,32 @@ describe("data controls", () => {
     expect(screen.queryByText("Active filters")).not.toBeInTheDocument();
   });
 
+  it("keeps the filter name independent of its clear action", async () => {
+    const user = userEvent.setup();
+    const onClear = vi.fn();
+    render(
+      <OnlineFilterField
+        trim={true}
+        label="Account"
+        value="ACC-1"
+        onClear={onClear}
+      />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "Account" });
+    await user.click(screen.getByText("Account"));
+    expect(input).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(onClear).toHaveBeenCalledOnce();
+  });
+
   it("renders account-global filter toggles with pressed and disabled states", async () => {
     const user = userEvent.setup();
     const onToggle = vi.fn();
 
     const { rerender } = render(
       <OnlineFilterField
+        trim={true}
         label="Account"
         value=""
         globalToggle={{
@@ -265,6 +288,7 @@ describe("data controls", () => {
 
     rerender(
       <AutocompleteFilterField
+        trim={true}
         ariaLabel="Account"
         value="ACC-1"
         globalToggle={{
@@ -475,17 +499,99 @@ describe("data controls", () => {
     });
   });
 
-  it("marks inverted number ranges invalid", async () => {
+  it.each([
+    { Filter: NumberRangeFilter, operator: "eq", name: /Equals/ },
+    { Filter: TimeRangeFilter, operator: "after", name: /After/ },
+    { Filter: TextFilter, operator: "contains", name: /Contains/ },
+  ] as const)(
+    "lets the user confirm a refused $operator",
+    async ({ Filter, operator, name }) => {
+      const user = userEvent.setup();
+      const onOperatorChange = vi.fn();
+      const props = { operator, refused: true, onOperatorChange };
+      if (operator === "contains") {
+        const onValueChange = vi.fn();
+        render(<Filter {...props} trim={true} onValueChange={onValueChange} />);
+        fireEvent.change(screen.getByRole("textbox"), {
+          target: { value: " desk " },
+        });
+        expect(onValueChange).toHaveBeenCalledWith("desk");
+      } else {
+        render(<Filter {...props} />);
+      }
+
+      const select = screen.getByRole("combobox");
+      expect(select.textContent).toBe("");
+      await user.click(select);
+      await user.click(screen.getByRole("option", { name }));
+      expect(onOperatorChange).toHaveBeenCalledWith(operator);
+    },
+  );
+
+  it("marks inverted number ranges invalid with one message", async () => {
+    const message =
+      "Enter a range with the lower bound at or below the upper bound.";
     render(<NumberRangeFilter min="10" max="5" />);
 
     const inputs = screen.getAllByRole("textbox") as HTMLInputElement[];
     await waitFor(() => {
-      expect(inputs[0]).toBeInvalid();
-      expect(inputs[0].validationMessage).toBe(
-        "Enter a range with the lower bound at or below the upper bound.",
-      );
       expect(inputs[1]).toBeInvalid();
+      expect(inputs[1].validationMessage).toBe(message);
     });
+    expect(inputs[1]).toHaveAccessibleDescription(message);
+    expect(inputs[0]).toBeValid();
+    expect(screen.getAllByText(message)).toHaveLength(1);
+  });
+
+  it("keeps a refused bound as typed and answers it before the range", async () => {
+    const user = userEvent.setup();
+    const onMinChange = vi.fn();
+    const onMaxChange = vi.fn();
+    function Filter() {
+      const [min, setMin] = useState("");
+      const [max, setMax] = useState("");
+      return (
+        <NumberRangeFilter
+          min={min}
+          max={max}
+          onMinChange={(value) => {
+            onMinChange(value);
+            setMin(value);
+          }}
+          onMaxChange={(value) => {
+            onMaxChange(value);
+            setMax(value);
+          }}
+        />
+      );
+    }
+    render(<Filter />);
+    const [min, max] = screen.getAllByRole("textbox");
+    const invalidNumber =
+      "Enter a number such as 1234.5: a point for decimals, no commas or spaces.";
+    const invalidRange =
+      "Enter a range with the lower bound at or below the upper bound.";
+    await user.type(max, "5");
+    await user.type(min, "1,000");
+    expect(min).toHaveValue("1,000");
+    expect(onMinChange).toHaveBeenLastCalledWith("1,000");
+    expect(min).toHaveAccessibleDescription(invalidNumber);
+    expect(max).toBeValid();
+    expect(screen.getAllByText(invalidNumber)).toHaveLength(1);
+    expect(screen.queryByText(invalidRange)).toBeNull();
+    await user.clear(min);
+    await user.type(min, "1000");
+    expect(min).toBeValid();
+    expect(max).toHaveAccessibleDescription(invalidRange);
+    await user.clear(max);
+    await user.type(max, "1e4");
+    expect(onMaxChange).toHaveBeenLastCalledWith("1e4");
+    expect(max).toHaveAccessibleDescription(invalidNumber);
+    expect(screen.queryByText(invalidRange)).toBeNull();
+    await user.clear(max);
+    await user.type(max, "10000");
+    expect(min).toBeValid();
+    expect(max).toBeValid();
   });
 
   it("keeps both integer range bounds unsigned and steps them by whole numbers", async () => {
@@ -507,7 +613,15 @@ describe("data controls", () => {
       const previous = (input as HTMLInputElement).value;
       await user.tripleClick(input);
       await user.paste("1,25");
-      expect(input).toHaveValue(previous);
+      expect(input).toHaveValue("1,25");
+      expect(input).toHaveAccessibleDescription(
+        "Enter a whole number, such as 10: digits only.",
+      );
+      await user.keyboard("{ArrowUp}");
+      expect(input).toHaveValue("1,25");
+      await user.tripleClick(input);
+      await user.paste(previous);
+      expect(input).toBeValid();
       await user.keyboard("{ArrowUp}");
     }
     expect(onMinChange).toHaveBeenLastCalledWith("2");

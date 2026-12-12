@@ -125,8 +125,7 @@ func (e setupRequiredError) Error() string {
 
 func (setupRequiredError) Unwrap() error { return domain.ErrSetupRequired }
 
-// Authorize closes API and non-setup panel routes until setup completes.
-// MCP passes here because stdio tool calls also use this authorizer.
+// Authorize closes API, MCP and non-setup panel routes until setup completes.
 func (s *Service) Authorize(ctx context.Context, caller domain.Caller, _ string) error {
 	switch mode := s.Mode(); mode {
 	case ModeOpen, ModeToken:
@@ -134,7 +133,7 @@ func (s *Service) Authorize(ctx context.Context, caller domain.Caller, _ string)
 	case ModeSetup:
 		switch caller.Source {
 		case domain.SourceMCP:
-			return nil
+			return domain.ErrSetupRequired
 		case domain.SourcePanel:
 			if httpx.DuringSetupFromContext(ctx) {
 				return nil

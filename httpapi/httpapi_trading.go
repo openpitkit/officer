@@ -251,7 +251,12 @@ func handleUpsertTradingInstrument(svc backend.ControlPlane) http.HandlerFunc {
 			httpx.WriteErr(w, err)
 			return
 		}
-		if err := svc.UpsertTradingInstrument(r.Context(), domain.TradingInstrument{Connection: connection, ExternalSymbol: req.ExternalSymbol, BaseAsset: req.BaseAsset, QuoteAsset: req.QuoteAsset, Enabled: *req.Enabled}); err != nil {
+		missingAsset, err := missingAssetQuery(r, req.BaseAsset)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		if err := svc.UpsertTradingInstrument(r.Context(), domain.TradingInstrument{Connection: connection, ExternalSymbol: req.ExternalSymbol, BaseAsset: req.BaseAsset, QuoteAsset: req.QuoteAsset, Enabled: *req.Enabled}, missingAsset); err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}

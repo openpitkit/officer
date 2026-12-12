@@ -16,22 +16,20 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 // Package domain holds the transport-agnostic value types shared across the
-// Pit Officer control plane. These types are Pit Officer's own vocabulary; they
-// are deliberately independent of the OpenPit binding's param types so that the
-// store, node, and backend layers never depend on cgo or the native runtime.
+// Pit Officer control plane. Decimal text is parsed by the native SDK.
 package domain
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
+	"go.openpit.dev/openpit/param"
 )
 
 // Realm-setting keys. Each key is a code constant owned by exactly one
@@ -49,6 +47,18 @@ const (
 	// realm-setting writer refuses it (ValidateSettingWriteKey).
 	SettingKeySpotFundsLimitMode = "spot_funds_limit_mode"
 )
+
+// ParseNoESign parses the stored eSign-off flag.
+func ParseNoESign(value string) (bool, error) {
+	switch value {
+	case "0":
+		return false, nil
+	case "1":
+		return true, nil
+	default:
+		return false, fmt.Errorf("invalid no_esign setting: %w", ErrInvalid)
+	}
+}
 
 // ValidateSettingKey returns an error wrapping ErrInvalid when key cannot name
 // a realm-wide setting: the key is required.
@@ -96,9 +106,11 @@ var (
 	// whose candidate records contain a target without a captured identity.
 	ErrAuditIdentityUnavailable = registerSentinel(errors.New("audit target identity unavailable"))
 	ErrNotFound                 = registerSentinel(errors.New("not found"))
-	ErrAlreadyExists            = registerSentinel(errors.New("already exists"))
+	// ErrMarketDataNotConfigured reports that no configured price source is enabled.
+	ErrMarketDataNotConfigured = registerSentinel(errors.New("no enabled market data source"))
+	ErrAlreadyExists           = registerSentinel(errors.New("already exists"))
 	// ErrLimitExists marks a barrier add at an occupied key (409 limit_exists).
-	ErrLimitExists = registerSentinel(errors.New("limit already exists; change it instead"))
+	ErrLimitExists = registerSentinel(errors.New("limit already exists"))
 	ErrInvalid     = registerSentinel(errors.New("invalid"))
 	// ErrForbidden marks a request whose caller is known but not authorized for
 	// the requested route or command.
@@ -211,6 +223,11 @@ var (
 			"it in the panel, because its data is disposable and the build " +
 			"may corrupt it",
 	))
+	// ErrTradingMappingPending protects the symbol used for reconciliation.
+	ErrTradingMappingPending = registerSentinel(errors.New(
+		"cannot change the instrument mapping until the venue order outcome is known",
+	))
+
 	// ErrTradingModeMismatch marks a send whose mode differs from its connection.
 	ErrTradingModeMismatch = registerSentinel(errors.New("trading mode mismatch"))
 	// ErrDestinationAmbiguous requires an explicit connection for the send.
@@ -431,6 +448,32 @@ func NewPnlBoundCurrencyMismatchError(account AccountID, accountCurrency, boundC
 // account registration makes the choice explicit.
 type MissingAccountPolicy string
 
+// MissingAssetPolicy is the registration decision for an asset named by a write.
+type MissingAssetPolicy string
+
+const (
+	// MissingAssetCreate authorizes registering the asset with an audit entry.
+	MissingAssetCreate MissingAssetPolicy = "create"
+	// MissingAssetReject requires an existing asset.
+	MissingAssetReject MissingAssetPolicy = "reject"
+)
+
+// ValidateFor requires an explicit policy whenever the operation names an asset.
+func (p MissingAssetPolicy) ValidateFor(asset string) error {
+	switch p {
+	case MissingAssetCreate, MissingAssetReject:
+		return nil
+	case "":
+		if asset == "" {
+			return nil
+		}
+		return invalidField("/missingAsset", "required", fmt.Errorf("missingAsset is required: %w", ErrInvalid))
+	default:
+		return invalidField("/missingAsset", "unsupported_value",
+			fmt.Errorf("missingAsset %q must be %q or %q: %w", p, MissingAssetCreate, MissingAssetReject, ErrInvalid))
+	}
+}
+
 const (
 	// MissingAccountCreate registers the named account with default settings (no
 	// group, no currency) before the request is applied.
@@ -556,6 +599,38 @@ type AccountRestriction struct {
 	Selection *AccountSelection `json:",omitempty"`
 }
 
+// AccountStatus describes engine membership independently of blocking.
+type AccountStatus string
+
+const (
+	AccountStatusActive   AccountStatus = "active"
+	AccountStatusArchived AccountStatus = "archived"
+)
+
+// ValidateAccountStatus checks the exact wire value.
+func ValidateAccountStatus(status AccountStatus) error {
+	if status != AccountStatusActive && status != AccountStatusArchived {
+		return fmt.Errorf("status must be active or archived: %w", ErrInvalid)
+	}
+	return nil
+}
+
+// Status reports the administrative state independently of the risk block.
+func (a Account) Status() AccountStatus {
+	if a.Archived {
+		return AccountStatusArchived
+	}
+	return AccountStatusActive
+}
+
+// RequireActive rejects runtime operations on an account outside the engine.
+func (a Account) RequireActive() error {
+	if a.Archived {
+		return fmt.Errorf("account %q is archived: %w", a.Code, ErrConflict)
+	}
+	return nil
+}
+
 // Account is the control-plane view of an engine account: a dictionary entity
 // addressed by its public Code, displayed under a mutable Title, and run on the
 // engine under EngineAccountID. The surrogate key never appears here.
@@ -606,6 +681,8 @@ type Account struct {
 	// BlockDetails is the engine's case-specific block detail. It is empty for
 	// operator-authored blocks and while the account is not blocked.
 	BlockDetails string
+	// Archived keeps this account in history and out of the running engine.
+	Archived bool
 	// EngineAccountID is the integer id the engine runs this account on: the
 	// account row's surrogate id. It is internal and never serialized on the wire
 	// (json:"-"); zero means unassigned. The engine layer consumes it on read
@@ -711,11 +788,15 @@ const (
 	AuditActionForceOrderReview   AuditAction = "force_order_review"
 
 	// Access control.
-	AuditActionSetAccessMode     AuditAction = "set_access_mode"
-	AuditActionIssueAccessToken  AuditAction = "issue_access_token"
-	AuditActionSetPanelPassword  AuditAction = "set_panel_password"
-	AuditActionIssueRecoveryCode AuditAction = "issue_recovery_code"
-	AuditActionUseRecoveryCode   AuditAction = "use_recovery_code"
+	AuditActionSetAccessMode      AuditAction = "set_access_mode"
+	AuditActionIssueAccessToken   AuditAction = "issue_access_token"
+	AuditActionSetPanelPassword   AuditAction = "set_panel_password"
+	AuditActionIssueRecoveryCode  AuditAction = "issue_recovery_code"
+	AuditActionUseRecoveryCode    AuditAction = "use_recovery_code"
+	AuditActionSaveRole           AuditAction = "save_role"
+	AuditActionSetPrincipalAccess AuditAction = "set_principal_access"
+	AuditActionSetPrincipalState  AuditAction = "set_principal_state"
+	AuditActionRemovePrincipal    AuditAction = "remove_principal"
 )
 
 // AuditCategory groups audit actions by operator relevance. Trading actions are
@@ -805,6 +886,10 @@ func AllAuditActions() []AuditAction {
 		AuditActionSetPanelPassword,
 		AuditActionIssueRecoveryCode,
 		AuditActionUseRecoveryCode,
+		AuditActionSaveRole,
+		AuditActionSetPrincipalAccess,
+		AuditActionSetPrincipalState,
+		AuditActionRemovePrincipal,
 		AuditActionSubmitOrder,
 		AuditActionSubmitDropCopy,
 		AuditActionExecutionReport,
@@ -977,6 +1062,8 @@ type OrderProbe struct {
 // time; on reject Rejects holds the structured engine rejects and WouldBlock,
 // when non-nil, is the account block the engine would record.
 type CheckResult struct {
+	// Verdict is the engine decision for this preview.
+	Verdict Verdict
 	// WouldBlock is the account block the engine would record; nil when none.
 	WouldBlock *AccountBlock
 	// Rejects are the engine pre-trade rejects; empty when the check passed.
@@ -988,6 +1075,8 @@ type CheckResult struct {
 	WouldLockPrice string
 	// Passed reports that pre-trade produced no rejects; reviews may remain.
 	Passed bool
+	// Held reports whether submission with this review verdict would hold funds.
+	Held bool
 }
 
 // ValidateAccountID returns an error wrapping ErrInvalid when id is not a
@@ -1043,101 +1132,39 @@ func ValidateAsset(asset string) error {
 	return validateAsset(asset)
 }
 
-// ValidateDecimal is a decimal-syntax pre-filter. It bounds neither magnitude
-// nor notation and does not establish that the engine will accept value. Empty
-// strings are invalid; callers with optional fields must handle their empty
-// meaning before calling.
+// ValidateDecimal checks required decimal text without changing its spelling.
 func ValidateDecimal(value string) error {
-	if _, err := decimal.NewFromString(value); err != nil {
-		return fmt.Errorf("%q is not a valid decimal: %w", value, ErrInvalid)
+	_, err := ParseEngineDecimal(value)
+	return err
+}
+
+// ValidateDecimalText bounds input and rejects exponent notation before
+// typed SDK conversion. The SDK checks all other syntax and range constraints.
+func ValidateDecimalText(value string) error {
+	const maxLength = 64
+	if length := utf8.RuneCountInString(value); length > maxLength {
+		return fmt.Errorf(
+			"%d code points, at most %d: %w", length, maxLength, ErrInvalid,
+		)
+	}
+	if strings.ContainsAny(value, "eE") {
+		return fmt.Errorf("%q is not a valid decimal: %w: %w", value, param.ErrInvalidFormat, ErrInvalid)
 	}
 	return nil
 }
 
-// The engine holds a decimal as rust_decimal's Decimal (OpenPit depends on
-// rust_decimal 1.41): a 96-bit unsigned mantissa with a scale of at most 28
-// fractional digits, so its largest magnitude is 2^96 - 1,
-// 79228162514264337593543950335.
-const (
-	// engineDecimalMaxScale is the most fractional digits an engine decimal
-	// holds.
-	engineDecimalMaxScale = 28
-	// engineDecimalMantissaBits is the width of an engine decimal's mantissa.
-	engineDecimalMantissaBits = 96
-	// engineDecimalMaxLength is the longest value, in characters, that
-	// ParseEngineDecimal accepts. Any engine decimal is written in at most 31
-	// characters in plain notation (sign, 29 digits, point); 64 leaves room
-	// for exponent notation and a few redundant zeros, so every later parse
-	// of an accepted value - the store's DECIMAL collation re-parses a list
-	// bound for each row it compares - is bounded by a constant.
-	engineDecimalMaxLength = 64
-)
-
-// ParseEngineDecimal parses value as a decimal the engine can hold and returns
-// it for the caller to compare. It fails with an error wrapping ErrInvalid when
-// value is written in more than 64 characters, when it is not a decimal (the
-// syntax ValidateDecimal accepts), when it has more than 28 fractional digits
-// once trailing fractional zeros are dropped, when its digits at that scale,
-// read as one integer, exceed 79228162514264337593543950335, or when it is a
-// zero written with an exponent outside [-(28 + 64), 28], the exponents an
-// accepted non-zero value can be written with. Its work is bounded by the
-// length of value, never by its exponent. A caller may keep an accepted value
-// as written, as the store keeps a list bound, so the value is bounded as
-// written and not only as a number, and every later parse of it is bounded by
-// a constant. The decimal it returns carries the scale above (a zero carries
-// none), so comparing two results never rescales either by more than the
-// engine's own scale range.
+// ParseEngineDecimal checks Officer's restrictions before handing the text
+// to OpenPit. Pnl is the SDK's unrestricted signed decimal, including zero.
+// Decimal copies the parsed coefficient and scale without a second text parse.
 func ParseEngineDecimal(value string) (decimal.Decimal, error) {
-	if length := utf8.RuneCountInString(value); length > engineDecimalMaxLength {
-		return decimal.Decimal{}, fmt.Errorf(
-			"%d code points, at most %d: %w", length, engineDecimalMaxLength, ErrInvalid,
-		)
+	if err := ValidateDecimalText(value); err != nil {
+		return decimal.Decimal{}, err
 	}
-	parsed, err := decimal.NewFromString(value)
+	parsed, err := param.NewPnlFromString(value)
 	if err != nil {
-		return decimal.Decimal{}, fmt.Errorf("%q is not a valid decimal: %w", value, ErrInvalid)
+		return decimal.Decimal{}, fmt.Errorf("%q is not a valid decimal: %v: %w", value, err, ErrInvalid)
 	}
-	outside := fmt.Errorf("%q is outside the engine decimal range: %w", value, ErrInvalid)
-	mantissa, exponent := parsed.Coefficient(), parsed.Exponent()
-	if mantissa.Sign() == 0 {
-		// Every zero fits the engine, but comparing a zero as written rescales
-		// by its written exponent, so a zero is held to the exponents a
-		// non-zero value that passes can be written with: none above 28, and
-		// none below -(28 + 64), as such a value reaches a scale of 28 by
-		// dropping trailing zeros, fewer than the characters it is written in.
-		const minExponent = -(engineDecimalMaxScale + engineDecimalMaxLength)
-		if exponent < minExponent || exponent > engineDecimalMaxScale {
-			return decimal.Decimal{}, fmt.Errorf(
-				"%q has written exponent %d, outside [%d, %d]: %w",
-				value, exponent, minExponent, engineDecimalMaxScale, ErrInvalid,
-			)
-		}
-		return decimal.New(0, 0), nil
-	}
-	if exponent > engineDecimalMaxScale {
-		return decimal.Decimal{}, outside
-	}
-	// The length bounds the digits, so the trailing fractional zeros drop one
-	// by one in a few steps.
-	ten := big.NewInt(10)
-	for exponent < 0 {
-		quotient, digit := new(big.Int).QuoRem(mantissa, ten, new(big.Int))
-		if digit.Sign() != 0 {
-			break
-		}
-		mantissa, exponent = quotient, exponent+1
-	}
-	if exponent < -engineDecimalMaxScale {
-		return decimal.Decimal{}, outside
-	}
-	if exponent > 0 {
-		mantissa.Mul(mantissa, new(big.Int).Exp(ten, big.NewInt(int64(exponent)), nil))
-		exponent = 0
-	}
-	if mantissa.BitLen() > engineDecimalMantissaBits {
-		return decimal.Decimal{}, outside
-	}
-	return decimal.NewFromBigInt(mantissa, exponent), nil
+	return parsed.Decimal(), nil
 }
 
 // ValidateMarketDataInstance validates the context-independent shape of a
@@ -1183,6 +1210,9 @@ func ValidateMarketDataInstrument(instrument MarketDataInstrument) error {
 			instrument.QuoteAsset, ErrInvalid)
 	}
 	if instrument.ManualPrice != strings.TrimSpace(instrument.ManualPrice) {
+		if err := ValidateDecimalText(instrument.ManualPrice); err != nil {
+			return fmt.Errorf("market-data manual price: %w", err)
+		}
 		return fmt.Errorf("market-data manual price %q is not canonical: %w",
 			instrument.ManualPrice, ErrInvalid)
 	}
@@ -1259,6 +1289,64 @@ func validateAsset(asset string) error {
 	return nil
 }
 
+func parseEngineAmount[Amount any](value string, parse func(string) (Amount, error)) (Amount, error) {
+	var zero Amount
+	if parse == nil {
+		return zero, errors.New("missing amount parser")
+	}
+	if err := ValidateDecimalText(value); err != nil {
+		return zero, err
+	}
+	return parse(value)
+}
+
+// AddEngineAmounts adds two required decimal values at SDK precision.
+// Errors are internal because both operands come from the engine.
+func AddEngineAmounts[Amount interface {
+	CheckedAdd(Amount) (Amount, error)
+}](base, delta string, parse func(string) (Amount, error)) (Amount, error) {
+	left, err := parseEngineAmount(base, parse)
+	if err != nil {
+		var zero Amount
+		return zero, Internal(fmt.Errorf("base: %w", err))
+	}
+	return addEngineDelta(left, delta, parse, "delta", "sum")
+}
+
+// ApplyReservationDelta adds the signed base leg at SDK precision. An
+// omitted leg leaves the stored non-negative quantity unchanged.
+// Errors are internal because the inputs come from storage and the engine.
+func ApplyReservationDelta(stored, delta string) (decimal.Decimal, error) {
+	quantity, err := parseEngineAmount(stored, param.NewQuantityFromString)
+	if err != nil {
+		return decimal.Decimal{}, Internal(fmt.Errorf("stored reservation: %w", err))
+	}
+	if delta == "" {
+		return quantity.Decimal(), nil
+	}
+	updated, err := addEngineDelta(quantity.ToPositionSize(), delta, param.NewPositionSizeFromString,
+		"reservation delta", "update reservation")
+	if err != nil {
+		return decimal.Decimal{}, err
+	}
+	return updated.Decimal(), nil
+}
+
+func addEngineDelta[Amount interface {
+	CheckedAdd(Amount) (Amount, error)
+}](base Amount, delta string, parse func(string) (Amount, error), deltaLabel, sumLabel string) (Amount, error) {
+	var zero Amount
+	right, err := parseEngineAmount(delta, parse)
+	if err != nil {
+		return zero, Internal(fmt.Errorf("%s: %w", deltaLabel, err))
+	}
+	sum, err := base.CheckedAdd(right)
+	if err != nil {
+		return zero, Internal(fmt.Errorf("%s: %w", sumLabel, err))
+	}
+	return sum, nil
+}
+
 // AddDecimals returns the exact decimal sum of base and delta as a string. An
 // empty operand is treated as zero. It is used for exact decimal validation and
 // normalization at API/import boundaries. Returns ErrInvalid when either
@@ -1268,15 +1356,15 @@ func AddDecimals(base, delta string) (string, error) {
 	deltaD := decimal.Zero
 	var err error
 	if base != "" {
-		baseD, err = decimal.NewFromString(base)
+		baseD, err = ParseEngineDecimal(base)
 		if err != nil {
-			return "", fmt.Errorf("base %q is not a valid decimal: %w", base, ErrInvalid)
+			return "", fmt.Errorf("base: %w", err)
 		}
 	}
 	if delta != "" {
-		deltaD, err = decimal.NewFromString(delta)
+		deltaD, err = ParseEngineDecimal(delta)
 		if err != nil {
-			return "", fmt.Errorf("delta %q is not a valid decimal: %w", delta, ErrInvalid)
+			return "", fmt.Errorf("delta: %w", err)
 		}
 	}
 	return baseD.Add(deltaD).String(), nil
@@ -1284,17 +1372,15 @@ func AddDecimals(base, delta string) (string, error) {
 
 // validatePositiveDecimal returns an error when s is not a positive decimal.
 func validatePositiveDecimal(s string) error {
-	d, err := decimal.NewFromString(s)
-	if err != nil || !d.IsPositive() {
+	d, err := ParseEngineDecimal(s)
+	if err != nil {
+		return err
+	}
+	if !d.IsPositive() {
 		return fmt.Errorf("%q is not a positive decimal: %w", s, ErrInvalid)
 	}
 	return nil
 }
 
-// Live adjustment field formats (asset, amount mode/value, bounds) are
-// validated by the engine seam: NewAsset rejects an empty asset,
-// param.NewPositionSizeFromString rejects a non-decimal amount or bound, and an
-// unrecognised amount mode is rejected there too - all as domain.ErrInvalid.
-// Backup restore additionally syntax-checks persisted adjustment amounts with
-// ValidateDecimal; that pre-filter does not reproduce the engine's bounds or
-// notation rules.
+// Live adjustments and restore reject oversized and exponent-form decimals.
+// Typed SDK constructors enforce the remaining live amount and bound rules.

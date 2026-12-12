@@ -25,7 +25,10 @@ import (
 )
 
 // Provider describes one registerable market-data connector kind.
+// Setting names must differ by more than case.
 type Provider struct {
+	// ValidateSettings checks names in settings supplied by a request.
+	ValidateSettings func(string) error
 	// Type is the stable provider discriminator.
 	Type string
 	// Title is the human-readable catalogue label.

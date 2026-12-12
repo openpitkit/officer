@@ -21,9 +21,11 @@ import type { PagedResult, Trade } from "@/api/types";
 import { usePolling, type PollingResult } from "@/api/usePolling";
 import { type TradesFilter, useOfficerApi } from "@/framework";
 
-/** Poll GET /trades with server-side total and offset paging. */
+/** Poll GET /trades with server-side total and offset paging; not requested
+ *  while `enabled` is false. */
 export function useTradesPage(
   filter: TradesFilter = {},
+  enabled = true,
 ): PollingResult<PagedResult<Trade>> {
   const api = useOfficerApi();
   const filterKey = JSON.stringify(filter);
@@ -33,7 +35,7 @@ export function useTradesPage(
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [api, filterKey],
   );
-  return usePolling(fetcher, 5000, filterKey);
+  return usePolling(fetcher, 5000, filterKey, enabled);
 }
 
 /** Poll GET /trades, optionally filtered by account and/or source. */

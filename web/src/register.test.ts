@@ -64,7 +64,7 @@ const pageEntries = {
     primary: ["policies"],
     actions: ["limit-edit", "limit-delete"],
   },
-  assets: { routes: ["assets"], primary: ["assets"] },
+  assets: { routes: ["assets"], footer: ["assets"] },
   positions: { routes: ["positions"], primary: ["positions"] },
   orders: { routes: ["orders", "trading-redirect"], primary: ["orders"] },
   "market-data": {
@@ -210,6 +210,14 @@ describe("officer default registration", () => {
     expect(indexOf(ids, "trading-connections")).toBeLessThan(
       indexOf(ids, "market-data"),
     );
+  });
+
+  it("lists assets between market data and service in the menu", () => {
+    const ids = getNav("footer").map((entry) => entry.id);
+    const assets = indexOf(ids, "assets");
+
+    expect(ids[assets - 1]).toBe("market-data");
+    expect(ids[assets + 1]).toBe("service");
   });
 
   it("places the trading connections widget above the market data widget", () => {

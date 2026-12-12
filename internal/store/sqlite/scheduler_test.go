@@ -514,17 +514,13 @@ func TestSchedulerPostEffectPersistenceFailureStaysUncertain(t *testing.T) {
 	}
 }
 
-func TestSchedulerStopJoinsCancelledCallback(t *testing.T) {
+func TestSchedulerStopPersistsAcceptedCallback(t *testing.T) {
 	t.Parallel()
 	st, _ := newTestStore(t)
-	entered, exited := make(chan struct{}), make(chan struct{})
-	cancelled, release := make(chan struct{}), make(chan struct{})
+	entered, release := make(chan struct{}), make(chan struct{})
 	runtime, _ := newScheduledTestRuntime(t, st, func(ctx context.Context, _ scheduler.Run) (json.RawMessage, error) {
 		close(entered)
-		<-ctx.Done()
-		close(cancelled)
 		<-release
-		close(exited)
 		return nil, ctx.Err()
 	})
 	spec := scheduledSpec(scheduler.Once, scheduler.Termination{})
@@ -533,41 +529,19 @@ func TestSchedulerStopJoinsCancelledCallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runtime.Start(t.Context()); err != nil {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := runtime.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = runtime.Stop() })
-	t.Cleanup(func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-	})
-	<-entered // Worker started.
-	stopped := make(chan error, 1)
-	go func() { stopped <- runtime.Stop() }()
-	select {
-	case <-cancelled:
-	case err := <-stopped:
-		t.Fatalf("Stop returned before callback cancellation: %v", err)
-	}
-	select {
-	case err := <-stopped:
-		t.Fatalf("Stop returned before joining the callback: %v", err)
-	default:
-	}
+	<-entered
+	cancel()
 	close(release)
-	if err := <-stopped; err != nil {
+	if err := runtime.Stop(); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-exited:
-	default:
-		t.Fatal("Stop returned before callback exited")
-	}
-	if scheduledJob(t, runtime, job.ID).State != scheduler.Failed {
-		t.Fatal("shutdown discarded callback outcome")
+	if got := scheduledJob(t, runtime, job.ID); got.State != scheduler.Completed || got.CompletedRuns != 1 {
+		t.Fatalf("shutdown discarded callback outcome: %+v", got)
 	}
 }
 

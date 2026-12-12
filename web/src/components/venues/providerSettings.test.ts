@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest";
 import {
   isOptionalInt64,
   isOptionalJSONInt64,
+  isPort,
   putIfFilled,
   putNumberIfFilled,
   settingString,
@@ -44,20 +45,19 @@ describe("provider settings", () => {
     expect(settingString(undefined, "host")).toBe("");
   });
 
+  it.each([undefined, "", "0", "007", "9223372036854775807"])(
+    "accepts optional int64 %s",
+    (value) => {
+      expect(isOptionalInt64(value)).toBe(true);
+    },
+  );
+
   it.each([
-    undefined,
-    "",
     "  ",
-    "0",
+    " 1",
     "+1",
     "-1",
     "-9223372036854775808",
-    "9223372036854775807",
-  ])("accepts optional int64 %s", (value) => {
-    expect(isOptionalInt64(value)).toBe(true);
-  });
-
-  it.each([
     "9223372036854775808",
     "-9223372036854775809",
     "1.5",
@@ -68,7 +68,7 @@ describe("provider settings", () => {
     expect(isOptionalInt64(value)).toBe(false);
   });
 
-  it.each([undefined, "", " ", "0", "+7", " 42 ", "9007199254740991"])(
+  it.each([undefined, "", "0", "42", "9007199254740991"])(
     "accepts optional JSON int64 %s",
     (value) => {
       expect(isOptionalJSONInt64(value)).toBe(true);
@@ -76,6 +76,9 @@ describe("provider settings", () => {
   );
 
   it.each([
+    " ",
+    "+7",
+    " 42 ",
     "-1",
     "1.2",
     "1e2",
@@ -85,6 +88,26 @@ describe("provider settings", () => {
     "abc",
   ])("rejects unsafe or negative JSON int64 %s", (value) => {
     expect(isOptionalJSONInt64(value)).toBe(false);
+  });
+
+  it.each(["1", "4002", "65535"])("accepts port %s", (value) => {
+    expect(isPort(value)).toBe(true);
+  });
+
+  it.each([
+    undefined,
+    "",
+    " ",
+    "0",
+    "65536",
+    "1e3",
+    "0x10",
+    "4002.0",
+    "+4002",
+    "-1",
+    " 4002",
+  ])("rejects port %s", (value) => {
+    expect(isPort(value)).toBe(false);
   });
 
   it("writes filled trimmed values and finite numbers, leaving existing keys for blanks", () => {

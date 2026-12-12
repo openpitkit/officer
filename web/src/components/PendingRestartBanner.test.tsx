@@ -131,3 +131,41 @@ describe("PendingRestartBanner", () => {
     expect(button).toBeEnabled();
   });
 });
+
+describe("PendingRestartBanner under split rights", () => {
+  it("keeps the notice without the restart button while the restart route is denied", async () => {
+    fetchMarketData.mockResolvedValue(status(true));
+    renderWithApi(
+      <I18nextProvider i18n={i18n}>
+        <PendingRestartBanner />
+      </I18nextProvider>,
+      {
+        api: { fetchMarketData, restartMarketData },
+        auth: { can: (id) => id !== "market-data.restart.post" },
+      },
+    );
+
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.getByText(detail)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Restart feeds" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows nothing and requests nothing while the market-data read is denied", async () => {
+    fetchMarketData.mockResolvedValue(status(true));
+    const { container } = renderWithApi(
+      <I18nextProvider i18n={i18n}>
+        <PendingRestartBanner />
+      </I18nextProvider>,
+      {
+        api: { fetchMarketData, restartMarketData },
+        auth: { can: (id) => id !== "market-data.list.get" },
+      },
+    );
+    await act(async () => {});
+
+    expect(fetchMarketData).not.toHaveBeenCalled();
+    expect(container).toBeEmptyDOMElement();
+  });
+});

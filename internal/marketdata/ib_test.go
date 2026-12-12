@@ -38,6 +38,26 @@ import (
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
 )
 
+func TestIBRejectsUnknownSettingNamesBeforeConnecting(t *testing.T) {
+	t.Parallel()
+	for key, raw := range map[string]string{
+		"prot":      `{"prot":4002}`,
+		"clientIDD": `{"clientIDD":1234567}`,
+		"conIDD":    `{"contracts":{"AAPL":{"conIDD":"1234567"}}}`,
+		"symobl":    `{"contracts":{"AAPL":{"symobl":"1234567"}}}`,
+	} {
+		err := IBProvider().ValidateSettings(raw)
+		if err == nil || !strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "1234567") {
+			t.Errorf("%s: expected only the offending field name, got %v", key, err)
+		}
+	}
+	for _, raw := range []string{`{"clientID":1234567}`, `{"contracts":{"AAPL":{"conID":"1234567"}}}`} {
+		if err := IBProvider().ValidateSettings(raw); err != nil {
+			t.Fatalf("case variant refused: %v", err)
+		}
+	}
+}
+
 func TestParseIBConfigAndContractOverrides(t *testing.T) {
 	t.Parallel()
 
@@ -1693,4 +1713,11 @@ func intFromEnv(t *testing.T, name string, fallback int) int {
 		t.Fatalf("%s=%q: %v", name, value, err)
 	}
 	return n
+}
+
+func TestIBStoredSettingsKeepJSONCompatibility(t *testing.T) {
+	cfg, err := parseIBConfig("demo", `{"clientID":7,"unknown":true}`)
+	if err != nil || cfg.ClientID != 7 {
+		t.Fatalf("stored settings: %+v %v", cfg, err)
+	}
 }

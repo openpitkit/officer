@@ -32,30 +32,46 @@ type TradingAccessObserverHost interface {
 	InstallTradingAccessObserver(func(context.Context, domain.Account, domain.Caller) error) error
 }
 
+// LiveConnectionsObserverHost attaches an observer for crossings into access
+// to two or more live connections, with the same post-commit contract as
+// TradingAccessObserverHost.
+type LiveConnectionsObserverHost interface {
+	InstallLiveConnectionsObserver(func(context.Context, domain.Account, domain.Caller) error) error
+}
+
 func (n *localNode) InstallTradingAccessObserver(observer func(context.Context, domain.Account, domain.Caller) error) error {
+	return n.installTradingAccessObserver(&n.tradingAccessObserver, observer, "trading access")
+}
+
+func (n *localNode) InstallLiveConnectionsObserver(observer func(context.Context, domain.Account, domain.Caller) error) error {
+	return n.installTradingAccessObserver(&n.liveConnectionsObserver, observer, "live connections")
+}
+
+func (n *localNode) installTradingAccessObserver(target *func(context.Context, domain.Account, domain.Caller) error, observer func(context.Context, domain.Account, domain.Caller) error, name string) error {
 	if observer == nil {
-		return fmt.Errorf("missing trading access observer")
+		return fmt.Errorf("missing %s observer", name)
 	}
 	if err := n.beginMutation(); err != nil {
 		return err
 	}
 	defer n.endMutation()
-	if n.tradingAccessObserver != nil {
-		return fmt.Errorf("trading access observer already installed")
+	if *target != nil {
+		return fmt.Errorf("%s observer already installed", name)
 	}
-	n.tradingAccessObserver = observer
+	*target = observer
 	return nil
 }
 
 type tradingAccessState struct {
-	account domain.Account
-	mixed   bool
+	account      domain.Account
+	mixed        bool
+	multipleLive bool
 }
 
 // captureTradingAccessState is called only with mutate held. Empty selectors
 // inspect the realm for restore; grants inspect only their effective subjects.
 func (n *localNode) captureTradingAccessState(ctx context.Context, account domain.AccountID, group string) (map[domain.AccountID]tradingAccessState, error) {
-	if n.tradingAccessObserver == nil {
+	if n.tradingAccessObserver == nil && n.liveConnectionsObserver == nil {
 		return nil, nil
 	}
 	accounts, err := n.realm.ListAccounts(ctx)
@@ -79,7 +95,8 @@ func (n *localNode) captureTradingAccessState(ctx context.Context, account domai
 		if err != nil {
 			return nil, fmt.Errorf("read trading access for account %s: %w", row.Code, err)
 		}
-		var paper, live bool
+		var paper bool
+		live := 0
 		for _, grant := range access {
 			mode, found := modes[grant.Connection]
 			if !found {
@@ -89,18 +106,18 @@ func (n *localNode) captureTradingAccessState(ctx context.Context, account domai
 			case domain.TradingModePaper:
 				paper = true
 			case domain.TradingModeLive:
-				live = true
+				live++
 			default:
 				return nil, fmt.Errorf("trading connection mode %q for account %s", mode, row.Code)
 			}
 		}
-		states[row.Code] = tradingAccessState{account: row, mixed: paper && live}
+		states[row.Code] = tradingAccessState{account: row, mixed: paper && live > 0, multipleLive: live >= 2}
 	}
 	return states, nil
 }
 
 func (n *localNode) publishTradingAccessTransitions(ctx context.Context, before map[domain.AccountID]tradingAccessState, account domain.AccountID, group string, caller domain.Caller) error {
-	if n.tradingAccessObserver == nil {
+	if n.tradingAccessObserver == nil && n.liveConnectionsObserver == nil {
 		return nil
 	}
 	ctx = context.WithoutCancel(ctx)
@@ -111,22 +128,28 @@ func (n *localNode) publishTradingAccessTransitions(ctx context.Context, before 
 	after, err := n.captureTradingAccessState(ctx, account, group)
 	if err != nil {
 		scope.callbacks = append(scope.callbacks, func() error {
-			return &domain.TradingAccessNotificationError{Cause: fmt.Errorf("inspect committed mixed trading access: %w", err)}
+			return &domain.TradingAccessNotificationError{Cause: fmt.Errorf("inspect committed trading access: %w", err)}
 		})
 		return nil
 	}
-	observer := n.tradingAccessObserver
 	// Reentrant operations and retained channel contexts must own a new scope,
 	// rather than append to this draining or already completed collector.
 	observerCtx := detachPostCommit(ctx)
+	queue := func(observer func(context.Context, domain.Account, domain.Caller) error, account domain.Account, warning string) {
+		scope.callbacks = append(scope.callbacks, func() error {
+			if err := observer(observerCtx, account, caller); err != nil {
+				return &domain.TradingAccessNotificationError{Cause: fmt.Errorf("publish %s warning for account %s: %w", warning, account.Code, err)}
+			}
+			return nil
+		})
+	}
 	for code, state := range after {
-		if state.mixed && !before[code].mixed {
-			scope.callbacks = append(scope.callbacks, func() error {
-				if err := observer(observerCtx, state.account, caller); err != nil {
-					return &domain.TradingAccessNotificationError{Cause: fmt.Errorf("publish mixed trading access warning for account %s: %w", code, err)}
-				}
-				return nil
-			})
+		previous := before[code]
+		if n.tradingAccessObserver != nil && state.mixed && !previous.mixed {
+			queue(n.tradingAccessObserver, state.account, "mixed trading access")
+		}
+		if n.liveConnectionsObserver != nil && state.multipleLive && !previous.multipleLive {
+			queue(n.liveConnectionsObserver, state.account, "multiple live connections")
 		}
 	}
 	return nil

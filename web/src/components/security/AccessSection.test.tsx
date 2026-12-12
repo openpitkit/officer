@@ -31,6 +31,7 @@ import {
   jsonResponse,
   renderWithApi,
   serving,
+  type RenderWithApiOptions,
   type Route,
 } from "@/test/apiClient";
 
@@ -41,12 +42,10 @@ const AGENT_TOKEN =
   "pit_officer_mcp_Q2x7bWv9R1t4YzK8pN3sJd6HfL0aEu5cXg2iTo7Vr4w";
 const API_TOKEN = "pit_api_Lm4Ts9Qa2Xc7Vn1Bk6Hd3Wy8Pe5Rz0Gu2Jf7Os4Ni9w";
 const NEW_API_TOKEN = "pit_api_Rb3Ny8Kq1Wd6Tm4Hx9Lc2Vp7Gz5Fs0Je3Ua8Ok1Mi6Q";
-const DOTS = "•".repeat(14);
-// Letters and hyphens only: a URL never percent-encodes them, so a password
-// that reached the URL would show there as written.
-const CURRENT = "the-panel-password-in-force";
-const NEW_PASSWORD = "a-new-panel-password";
-const REFUSAL = "password must be at least 8 characters";
+const DOTS = "*".repeat(16);
+const CURRENT = " the panel password in force ";
+const NEW_PASSWORD = "a-new-panel-password-8";
+const REFUSAL = "password must be at least 12 characters";
 
 function tokenRoutes(routes: Record<string, Route> = {}) {
   return {
@@ -76,7 +75,11 @@ function problem(detail: string) {
   );
 }
 
-function renderSection(mode: AccessMode, routes: Record<string, Route>) {
+function renderSection(
+  mode: AccessMode,
+  routes: Record<string, Route>,
+  auth?: RenderWithApiOptions["auth"],
+) {
   setPanelSession(mode);
   const fetchMock = serving(routes);
   const onUnauthorized = vi.fn();
@@ -87,6 +90,7 @@ function renderSection(mode: AccessMode, routes: Record<string, Route>) {
     {
       fetch: fetchMock as unknown as typeof fetch,
       config: { onUnauthorized },
+      auth,
     },
   );
   return { fetchMock, onUnauthorized };
@@ -94,6 +98,26 @@ function renderSection(mode: AccessMode, routes: Record<string, Route>) {
 
 function requests(fetchMock: ReturnType<typeof serving>) {
   return fetchMock.mock.calls.map(([url, init]) => `${init.method} ${url}`);
+}
+
+async function refuseAndCorrect(
+  user: ReturnType<typeof userEvent.setup>,
+  submit: HTMLElement,
+  fetchMock: ReturnType<typeof serving>,
+  request: string,
+) {
+  for (const label of ["New panel password", "Repeat the new password"]) {
+    const field = screen.getByLabelText(label);
+    expect(submit).toBeEnabled();
+    await user.click(field);
+    await user.paste(" bad");
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(requests(fetchMock)).not.toContain(request);
+    await user.click(field);
+    await user.paste(NEW_PASSWORD);
+    expect(submit).toBeEnabled();
+  }
 }
 
 function sentBody(fetchMock: ReturnType<typeof serving>, request: string) {
@@ -195,7 +219,12 @@ describe("AccessSection", () => {
       );
       expect(turnOn()).toBeDisabled();
       await chooseToken(user);
-      expect(turnOn()).toBeEnabled();
+      await refuseAndCorrect(
+        user,
+        turnOn(),
+        fetchMock,
+        `PUT ${API}/access/mode`,
+      );
       await user.click(turnOn());
 
       expect(sentBody(fetchMock, `PUT ${API}/access/mode`)).toEqual({
@@ -292,11 +321,9 @@ describe("AccessSection", () => {
       expect(
         within(sessions).getByRole("button", { name: "Log out everywhere" }),
       ).toBeInTheDocument();
+      expect(within(agent).getByText(DOTS)).toBeInTheDocument();
       expect(
-        within(agent).getByText(`pit_officer_mcp_Q2x7${DOTS}Vr4w`),
-      ).toBeInTheDocument();
-      expect(
-        within(row("API token · REST")).getByText(`pit_api_Lm4T${DOTS}Ni9w`),
+        within(row("API token · REST")).getByText(DOTS),
       ).toBeInTheDocument();
       expect(document.body.innerHTML).not.toContain(AGENT_TOKEN);
       expect(document.body.innerHTML).not.toContain(API_TOKEN);
@@ -362,13 +389,13 @@ describe("AccessSection", () => {
         }),
       );
 
+      expect(await within(apiRow).findByText(DOTS)).toBeInTheDocument();
       expect(
-        await within(apiRow).findByText(`pit_api_Rb3N${DOTS}Mi6Q`),
+        within(row("Agent token · MCP")).getByText(DOTS),
       ).toBeInTheDocument();
+      await user.click(within(apiRow).getByRole("button", { name: "Show" }));
       expect(
-        within(row("Agent token · MCP")).getByText(
-          `pit_officer_mcp_Q2x7${DOTS}Vr4w`,
-        ),
+        await within(apiRow).findByText(NEW_API_TOKEN),
       ).toBeInTheDocument();
       expect(requests(fetchMock)).toContain(
         `POST ${API}/access/tokens/api/regenerate`,
@@ -638,9 +665,16 @@ describe("AccessSection", () => {
         );
 
         const dialog = await fillChange(user);
-        await user.click(
-          within(dialog).getByRole("button", { name: "Change the password" }),
+        const submit = within(dialog).getByRole("button", {
+          name: "Change the password",
+        });
+        await refuseAndCorrect(
+          user,
+          submit,
+          fetchMock,
+          `PUT ${API}/access/password`,
         );
+        await user.click(submit);
 
         expect(sentBody(fetchMock, `PUT ${API}/access/password`)).toEqual({
           currentPassword: CURRENT,
@@ -770,6 +804,120 @@ describe("AccessSection", () => {
         );
         expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
       });
+    });
+  });
+
+  describe("split rights", () => {
+    const denying = (...denied: string[]) => ({
+      can: (id: string) => !denied.includes(id),
+    });
+
+    it("keeps Show and Copy without Regenerate when access.tokens.regenerate.post is denied", async () => {
+      renderSection(
+        "token",
+        tokenRoutes(),
+        denying("access.tokens.regenerate.post"),
+      );
+
+      const agent = await screen.findByRole("group", {
+        name: "Agent token · MCP",
+      });
+      expect(within(agent).getByRole("button", { name: "Show" })).toBeEnabled();
+      expect(within(agent).getByRole("button", { name: "Copy" })).toBeEnabled();
+      expect(
+        screen.queryByRole("button", { name: "Regenerate" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("sends no token read when access.tokens.get is denied and keeps the access rows", async () => {
+      const { fetchMock } = renderSection(
+        "token",
+        tokenRoutes(),
+        denying("access.tokens.get"),
+      );
+
+      expect(
+        await screen.findByText("Logged in from 2 browsers"),
+      ).toBeVisible();
+      await settle();
+
+      expect(requests(fetchMock)).toEqual([`GET ${API}/access`]);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("group", { name: "Agent token · MCP" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Change…" }),
+      ).toBeInTheDocument();
+    });
+
+    it("sends no access read, and so no token read, when access.get is denied", async () => {
+      const { fetchMock } = renderSection(
+        "token",
+        tokenRoutes(),
+        denying("access.get"),
+      );
+      await settle();
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("group", { name: "Panel password" }),
+      ).not.toBeInTheDocument();
+      // The mode row is the session's own: it stays with its switch.
+      expect(row("Access")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Switch to no token…" }),
+      ).toBeInTheDocument();
+    });
+
+    it("keeps Log out everywhere without Change when access.password.put is denied", async () => {
+      renderSection("token", tokenRoutes(), denying("access.password.put"));
+
+      expect(
+        await screen.findByRole("button", { name: "Log out everywhere" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Change…" }),
+      ).not.toBeInTheDocument();
+      expect(within(row("Panel password")).getByText(/Set /)).toBeVisible();
+    });
+
+    it("keeps Change without Log out everywhere when sessions.delete is denied", async () => {
+      renderSection("token", tokenRoutes(), denying("sessions.delete"));
+
+      expect(
+        await screen.findByRole("button", { name: "Change…" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Log out everywhere" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByText("Logged in from 2 browsers")).toBeVisible();
+    });
+
+    it("keeps the token access rows without the switch to no token when access.mode.put is denied", async () => {
+      renderSection("token", tokenRoutes(), denying("access.mode.put"));
+
+      expect(
+        await screen.findByRole("group", { name: "Panel password" }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Switch to no token…" }),
+      ).not.toBeInTheDocument();
+      expect(within(row("Access")).getByText("Token")).toBeVisible();
+    });
+
+    it("renders no Access section in open access when access.mode.put is denied", async () => {
+      const { fetchMock } = renderSection(
+        "open",
+        {},
+        denying("access.mode.put"),
+      );
+      await settle();
+
+      expect(screen.queryByText("Access")).not.toBeInTheDocument();
+      expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+      expect(fetchMock).not.toHaveBeenCalled();
     });
   });
 });

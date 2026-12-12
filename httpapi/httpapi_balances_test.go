@@ -24,17 +24,120 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"testing"
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/store"
+	httpx "go.openpit.dev/officer/framework/web/httpapi"
 	"go.openpit.dev/officer/internal/store/sqlite"
 )
 
 type sqliteBalanceListService struct {
 	*fakeService
 	realm store.RealmStore
+}
+
+type valuedBalanceListService struct {
+	*fakeService
+	page store.BalanceListPage
+}
+
+func (s *valuedBalanceListService) ListBalanceRows(context.Context, store.BalanceListFilter) (store.BalanceListPage, error) {
+	return s.page, s.balancesErr
+}
+
+func requireShortBalance(t *testing.T, row map[string]any) {
+	t.Helper()
+	if row["available"] != "-1" || row["held"] != "0" || row["incoming"] != "0" {
+		t.Fatalf("expected short balance: %v", row)
+	}
+}
+
+func TestBalanceUnrealizedWire(t *testing.T) {
+	items := []domain.ShortProceeds{{Currency: "EUR", Amount: "2.00"}, {Currency: "USD", Amount: "5"}}
+	want := []any{map[string]any{"currency": "EUR", "amount": "2.00", "costBasis": ""}, map[string]any{"currency": "USD", "amount": "5", "costBasis": ""}}
+	// One share short at 10 USD, marked at 4 USD: (4 - 10) * -1 = 6.
+	short := domain.Balance{Account: "acc-1", Asset: "AAPL", Available: "-1", Held: "0", Incoming: "0",
+		ShortProceeds: items, AverageEntryPrice: "10", AccountCurrency: "USD"}
+	halted := domain.Balance{Account: "acc-1", Asset: "MSFT", Available: "-1", Held: "0", Incoming: "0",
+		ShortProceeds: items[:1], AverageEntryPrice: "10", AccountCurrency: "USD"}
+	svc := &valuedBalanceListService{fakeService: &fakeService{balanceRealizedPnl: short}, page: store.BalanceListPage{
+		Rows: []store.BalanceListRow{
+			{Balance: short, UnrealizedPnl: "6"},
+			{Balance: halted, UnrealizedPnlHaltReason: domain.PnlHaltReasonMissingFx, UnrealizedPnlMissingQuotes: []string{"MSFT", "EUR"}},
+			{Balance: domain.Balance{Account: "acc-1", Asset: "USD", Available: "9", Held: "0", Incoming: "0"}},
+		}, Total: 3,
+	}}
+	router, err := newRouter(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/balances", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("balance GET = %d: %s", rec.Code, rec.Body)
+	}
+	var response struct {
+		Balances []map[string]any `json:"balances"`
+		Total    int              `json:"total"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Total != 3 || len(response.Balances) != 3 {
+		t.Fatalf("balance page changed: %+v", response)
+	}
+	if expected := map[string]any{
+		"accountArchived": false,
+		"account":         "acc-1", "asset": "MSFT", "available": "-1", "held": "0", "incoming": "0",
+		"averageEntryPrice": "10", "realizedPnl": "", "realizedPnlHaltReason": "",
+		"accountCurrency": "USD", "updatedAt": "0001-01-01T00:00:00Z",
+		"shortProceeds":              []any{map[string]any{"currency": "EUR", "amount": "2.00", "costBasis": ""}},
+		"unrealizedPnlHaltReason":    "missing_fx",
+		"unrealizedPnlMissingQuotes": []any{"MSFT", "EUR"},
+	}; !reflect.DeepEqual(response.Balances[1], expected) {
+		t.Fatalf("halted balance %+v, want %+v", response.Balances[1], expected)
+	}
+	if response.Balances[0]["unrealizedPnl"] != "6" || response.Balances[1]["unrealizedPnlHaltReason"] != "missing_fx" {
+		t.Fatalf("balance valuation wire = %+v", response.Balances)
+	}
+	for i, row := range response.Balances {
+		if i < 2 {
+			requireShortBalance(t, row)
+		}
+		if !reflect.DeepEqual(row["shortProceeds"], [][]any{want, want[:1], {}}[i]) {
+			t.Fatalf("row %d proceeds = %v", i, row)
+		}
+		_, value := row["unrealizedPnl"]
+		_, halt := row["unrealizedPnlHaltReason"]
+		if value != (i == 0) || halt != (i == 1) {
+			t.Fatalf("value/halt presence on row %d = %+v", i, row)
+		}
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut,
+		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create&missingAsset=create",
+		bytes.NewBufferString(`{"asset":"AAPL","realizedPnl":"1"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("realized PUT = %d: %s", rec.Code, rec.Body)
+	}
+	var put struct {
+		Balance map[string]any `json:"balance"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &put); err != nil {
+		t.Fatal(err)
+	}
+	requireShortBalance(t, put.Balance)
+	if len(put.Balance) != 12 || put.Balance["accountArchived"] != false || !reflect.DeepEqual(put.Balance["shortProceeds"], want) {
+		t.Fatalf("realized PUT shape changed: %+v", put.Balance)
+	}
+	for _, key := range []string{"unrealizedPnl", "unrealizedPnlHaltReason"} {
+		if _, present := put.Balance[key]; present {
+			t.Fatalf("realized PUT carries %s", key)
+		}
+	}
 }
 
 func (s *sqliteBalanceListService) ListBalanceRows(
@@ -351,8 +454,8 @@ func TestListBalances_RealizedPnlCurrencyScopesOnlySort(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := func(query string) struct {
-		Balances []balanceDTO `json:"balances"`
-		Total    int          `json:"total"`
+		Balances []httpx.BalanceDTO `json:"balances"`
+		Total    int                `json:"total"`
 	} {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -363,8 +466,8 @@ func TestListBalances_RealizedPnlCurrencyScopesOnlySort(t *testing.T) {
 			t.Fatalf("GET %q = %d: %s", query, rec.Code, rec.Body.String())
 		}
 		var response struct {
-			Balances []balanceDTO `json:"balances"`
-			Total    int          `json:"total"`
+			Balances []httpx.BalanceDTO `json:"balances"`
+			Total    int                `json:"total"`
 		}
 		if err := json.NewDecoder(rec.Body).Decode(&response); err != nil {
 			t.Fatalf("decode GET %q: %v", query, err)
@@ -403,7 +506,11 @@ func TestSetBalanceRealizedPnl(t *testing.T) {
 	svc := &fakeService{balanceRealizedPnl: domain.Balance{
 		Account:         "acc-1",
 		Asset:           "USD",
+		Available:       "-1",
+		Held:            "0",
+		Incoming:        "0",
 		RealizedPnl:     "-12.50",
+		ShortProceeds:   []domain.ShortProceeds{{Currency: "EUR", Amount: "8.00"}},
 		AccountCurrency: "USD",
 	}}
 	r, err := newRouter(svc)
@@ -414,7 +521,7 @@ func TestSetBalanceRealizedPnl(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(
 		http.MethodPut,
-		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create",
+		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create&missingAsset=create",
 		body,
 	))
 	if rec.Code != http.StatusOK {
@@ -431,6 +538,10 @@ func TestSetBalanceRealizedPnl(t *testing.T) {
 	bal, ok := m["balance"].(map[string]any)
 	if !ok {
 		t.Fatalf("response missing balance: %v", m)
+	}
+	requireShortBalance(t, bal)
+	if !reflect.DeepEqual(bal["shortProceeds"], []any{map[string]any{"currency": "EUR", "amount": "8.00", "costBasis": ""}}) {
+		t.Fatalf("PUT proceeds %v", bal)
 	}
 	if bal["realizedPnl"] != "-12.50" {
 		t.Fatalf("realizedPnl = %v, want -12.50", bal["realizedPnl"])
@@ -449,7 +560,7 @@ func TestSetBalanceRealizedPnl_BadJSON(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(
 		http.MethodPut,
-		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create",
+		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create&missingAsset=create",
 		body,
 	))
 	if rec.Code != http.StatusBadRequest {
@@ -474,7 +585,7 @@ func TestSetBalanceRealizedPnl_LiteralPercentAccountID(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(
 		http.MethodPut,
-		"/api/v1/accounts/acc%25ZZ/balances/realized-pnl?missingAccount=create",
+		"/api/v1/accounts/acc%25ZZ/balances/realized-pnl?missingAccount=create&missingAsset=create",
 		body,
 	))
 	if rec.Code != http.StatusOK {
@@ -498,7 +609,7 @@ func TestSetBalanceRealizedPnl_ServiceError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(
 		http.MethodPut,
-		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create",
+		"/api/v1/accounts/acc-1/balances/realized-pnl?missingAccount=create&missingAsset=create",
 		body,
 	))
 	if rec.Code != http.StatusUnprocessableEntity {

@@ -1,9 +1,16 @@
 {
-  "mixedTradingAccess": "此账户同时拥有交易平台模拟账户和实盘账户的访问权限，包括群组权限和已停用的连接。发送订单前请检查目标模式。",
+  "multipleLiveConnections": {
+    "account": "此账户可以访问多个实盘模式连接。这些连接共用 Officer 中的一份余额和一套限额。",
+    "group": "此账户组的访问授权使组内每个账户都可访问多个实盘模式连接。这些连接共用该账户在 Officer 中的余额和限额。"
+  },
+  "mixedTradingAccess": {
+    "account": "此账户同时拥有交易平台模拟账户和实盘账户的访问权限，包括群组权限和已停用的连接。发送订单前请检查目标模式。",
+    "group": "此账户组的访问授权使组内每个账户都可访问交易平台的模拟账户和实盘账户，包括通过已停用的连接访问。发送订单前请检查目标模式。"
+  },
   "inheritedVenueAccess": "包括从账户群组继承的访问权限。",
   "page": {
     "title": "账户",
-    "description": "在控制平面中持久化并应用于引擎的操作员账户。封锁账户或分组可通过熔断开关停止订单。"
+    "description": "管理账户和分组。封锁账户或分组将停止受影响账户的新订单。"
   },
   "account": {
     "title": "账户",
@@ -42,7 +49,7 @@
     "status": {
       "ariaLabel": "状态筛选",
       "all": "全部状态",
-      "active": "活跃",
+      "active": "未封锁",
       "blocked": "已封锁"
     },
     "positionCount": {
@@ -99,14 +106,14 @@
       "actions": "操作"
     },
     "columnDescriptions": {
-      "group": "此列显示账户组代码及其显示名称。",
-      "accounts": "此列显示属于该分组的账户数量。",
-      "positions": "此列显示属于该分组的持仓行数量。",
-      "venueAccess": "此列显示该分组本身是否拥有至少一个交易连接的访问权限；组内账户通过分组获得该访问权限。",
+      "group": "分组代码和显示标题。默认行包含未分组的账户。",
+      "accounts": "分组内账户数。默认分组统计未分组的账户。",
+      "positions": "此分组所有账户的持仓记录数。",
+      "venueAccess": "此分组获准使用至少一个交易连接。分组内所有账户继承该权限。",
       "currency": "组内账户默认货币。",
-      "status": "此列显示该分组处于活跃还是封锁状态。",
-      "notes": "此列显示为该分组保存的操作员备注。",
-      "actions": "此列包含用于筛选、分享链接、交易连接访问权限和删除分组的行操作。"
+      "status": "分组内账户继承该分组的封锁状态。",
+      "notes": "操作员为此分组填写的可选备注。",
+      "actions": "筛选、分享链接、交易连接访问权限和删除分组的操作。"
     },
     "status": {
       "blocked": "已封锁",
@@ -140,10 +147,12 @@
     "heading": "账户",
     "clearFilter": "（清除筛选）",
     "pnlHalt": {
-      "missingFx": "P&L 计算已停止：缺少所需的 FX 报价。",
+      "missingFx": "P&L 计算已停止：某笔成交或佣金需要兑账户货币的报价，但当时缺少该报价。",
+      "missingFxNow": "P&L 计算已停止：某笔成交或佣金需要兑账户货币的报价，但当时缺少该报价。请在“行情数据”中将该交易对添加到来源，重启数据源，并等待报价到达。请通过调整设置所有丢失的平均建仓价和卖空所得成本，然后为每个已实现 P&L 已停止的持仓设置已实现 P&L，再重置账户的已实现 P&L。如果账户因此次停止而被封锁，请最后解封。",
       "missingAccountCurrency": "P&L 计算已停止：账户货币不可用。",
       "missingInitialPnl": "P&L 计算已停止：缺少权威初始 P&L 值。",
-      "missingCostBasis": "P&L 计算已停止：缺少持仓成本基础。",
+      "missingCostBasis": "P&L 计算已停止：缺少持仓成本基础或其卖空所得成本。",
+      "missingCostBasisNow": "P&L 计算已停止：缺少持仓成本基础或其卖空所得成本。请通过调整设置未知的平均建仓价和卖空所得成本，然后设置该持仓的已实现 P&L，再重置账户的已实现 P&L。如果账户因此次停止而被封锁，请最后解封。",
       "arithmeticOverflow": "P&L 计算已停止：精确运算超出支持的数值范围。",
       "unknown": "引擎已停止 P&L 计算。"
     },
@@ -161,18 +170,19 @@
       "actions": "操作"
     },
     "columnDescriptions": {
-      "account": "此列显示账户代码及其显示名称。",
-      "group": "此列显示分配给该账户的账户组。",
+      "account": "订单和策略中使用的账户代码及其显示标题。",
+      "group": "账户所属分组的代码，仅在已分组时显示。",
       "currency": "账户货币。",
-      "pnl": "此列显示 Spot Funds 报告的账户精确盈亏。",
-      "positions": "此列显示为该账户存储的持仓行数量。",
+      "pnl": "Spot Funds 提供的精确已实现 P&L，以账户货币计。计算中止时，该列显示警告。",
+      "positions": "此账户在所有资产上的持仓记录数。",
       "venueAccess": "此账户可直接或通过所属组访问的交易连接数量，包括已停用的连接。每个连接仅计数一次。",
-      "status": "此列显示该账户处于活跃还是封锁状态。",
-      "notes": "此列显示为该账户保存的操作员备注。",
+      "status": "账户可被直接封锁，也可因所属分组被封锁。",
+      "notes": "操作员为此账户填写的可选备注。",
       "actions": "交易、策略、审计和删除操作。持仓和交易连接访问权限可从各自的列打开。"
     },
     "status": {
       "blocked": "已封锁",
+      "archived": "已归档",
       "active": "活跃"
     },
     "filters": {
@@ -242,12 +252,12 @@
     "trigger": "新建分组",
     "title": "创建分组",
     "codeLabel": "分组代码",
-    "titleLabel": "显示名称（可选）",
-    "titlePlaceholder": "美国股票交易组",
+    "titleLabel": "显示标题（可选）",
+    "titlePlaceholder": "便于识别的分组名称。",
     "currencyLabel": "货币（可选）",
     "currencyHint": "未设置货币时，除非在账户层级设置货币，否则不计算该分组内账户的已实现 P&L。",
     "notesLabel": "备注（可选）",
-    "notesPlaceholder": "归属于美国股票交易台的账户。",
+    "notesPlaceholder": "描述该分组的说明。",
     "notesHint": "参考备注 - 仅存储于控制平面，不发送至引擎。",
     "cancel": "取消",
     "submit": "创建"
@@ -265,7 +275,8 @@
       "group": "分组",
       "default": "默认"
     },
-    "blockedHint": "此账户持有非零持仓或 P&L。若变更会改变有效货币，后端将拒绝该操作。",
+    "blockedHint": "此账户持有非零持仓。若变更会改变有效货币，后端将拒绝该操作。",
+    "pnlResetHint": "更改有效货币会将此账户的已实现 P&L 重置为 0。",
     "currencyLabel": "账户货币",
     "currencyHint": "清空字段可从分组和默认层级继承。未设置账户有效货币时，不计算该账户的已实现 P&L。",
     "cancel": "取消",
@@ -275,7 +286,8 @@
     "title": "编辑分组货币",
     "description": "为 {{group}} 设置分组货币。",
     "defaultDescription": "设置保留默认分组货币。",
-    "blockedHint": "若变更会改变持有非零持仓或 P&L 的成员账户有效货币，后端将拒绝该操作。",
+    "blockedHint": "若变更会改变持有非零持仓的成员账户有效货币，后端将拒绝该操作。",
+    "pnlResetHint": "更改分组货币会将有效货币随之改变的每个账户的已实现 P&L 重置为 0。",
     "currencyLabel": "分组货币",
     "cancel": "取消",
     "submit": "保存"
@@ -287,32 +299,32 @@
   "blockAccount": {
     "applied": "已对账户 {{account}} 应用封锁。",
     "titlePrefix": "封锁账户",
-    "description": "封锁将停止该账户的新订单。必须提供原因，并将记录至审计日志。",
+    "description": "封锁将停止该账户的新订单，包括用于平仓的订单。已发送的订单仍留在交易场所，并可能成交：请在交易场所取消。必须提供原因，并将记录至审计日志。",
     "reasonLabel": "原因",
-    "reasonPlaceholder": "熔断：事件 #42 期间触发风控限制",
+    "reasonPlaceholder": "账户被封锁的原因。",
     "cancel": "取消",
     "submit": "封锁"
   },
   "unblockAccount": {
     "title": "解封账户？",
     "descriptionPrefix": "账户",
-    "descriptionSuffix": "将重新接受新订单。此操作将记录至审计日志。",
+    "descriptionSuffix": "的单独封锁将解除。分组封锁和归档状态保持不变。此操作将记录至审计日志。",
     "groupStillBlocked": "分组 {{group}} 处于封锁状态。在该分组解封之前，此账户仍将保持封锁。",
     "cancel": "取消",
     "submit": "解封"
   },
   "blockGroup": {
     "titlePrefix": "封锁分组",
-    "description": "封锁将停止该分组下所有账户的新订单。必须提供原因，并将记录至审计日志。",
+    "description": "封锁将停止该分组下所有账户的新订单，包括用于平仓的订单。已发送的订单仍留在交易场所，并可能成交：请在交易场所取消。必须提供原因，并将记录至审计日志。",
     "reasonLabel": "原因",
-    "reasonPlaceholder": "熔断：事件 #42 期间触发风控限制",
+    "reasonPlaceholder": "分组被封锁的原因。",
     "cancel": "取消",
     "submit": "封锁"
   },
   "unblockGroup": {
     "title": "解封分组？",
     "descriptionPrefix": "分组",
-    "descriptionSuffix": "下的账户将重新接受新订单。此操作将记录至审计日志。单独封锁的账户仍将保持封锁。",
+    "descriptionSuffix": "的封锁将解除。单独封锁仍然有效，已归档账户仍无法交易。此操作将记录至审计日志。",
     "cancel": "取消",
     "submit": "解封"
   },
@@ -324,9 +336,10 @@
     "sourceAccount": "封锁设置在账户本身。",
     "sourceGroup": "封锁来自分组 {{group}}，账户本身未被封锁。",
     "alsoGroupBlocked": "分组 {{group}} 同样处于封锁状态。解封账户不会解除分组的封锁。",
-    "unblockGroupBlocked": "封锁来自分组 {{group}}。请解封该分组，此账户方可交易。",
+    "unblockGroupBlocked": "封锁来自分组 {{group}}。请解封该分组以解除此封锁。",
     "reason": "原因",
     "noReason": "未记录原因。",
+    "missingQuotes": "目前没有报价的持有资产：{{pairs}}。",
     "audit": "审计",
     "auditLoading": "正在加载审计记录…",
     "noAudit": "未找到审计记录。",
@@ -413,6 +426,7 @@
     "failed": "无法检查交易连接：{{error}}"
   },
   "pnlReset": {
+    "selectedAccounts_other": "已选择 {{count}} 个账户",
     "action": "重置账户 {{account}} 的已实现 P&L",
     "confirmTitle": "重置账户 {{account}} 的已实现 P&L？",
     "confirmDescription": "仅将此账户的已实现 P&L 设为 0。持仓、成本基础和历史记录均保留。已封锁的账户将保持封锁。",
@@ -426,7 +440,6 @@
     "next": "下次执行",
     "last": "上次结果",
     "missedBoundary": "已错过每日执行时间；已跳过重置。",
-    "accountSucceeded": "重置完成",
     "enableDaily": "启用每日重置",
     "time": "每日重置时间",
     "timezone": "时区",

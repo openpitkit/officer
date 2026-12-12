@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { VideoGuideButton } from "@/components/video/VideoGuideButton";
 import type { VideoKey } from "@/components/video/videos";
-import { useApiClient } from "@/framework";
+import { useApiClient, useCan } from "@/framework";
 import { maskAccessToken } from "@/lib/accessTokenMask";
 import {
   chatgptInstructions,
@@ -174,15 +174,17 @@ export function ConnectAgent() {
   const [tab, setTab] = useState<TabId>("claude");
   const clientVideo = CLIENT_VIDEOS[tab];
   const [shown, setShown] = useState(false);
-  const withToken = panelSession().accessMode === "token";
-  const token = useAgentToken(withToken);
+  const tokenAccess = panelSession().accessMode === "token";
+  const canReadToken = useCan()("access.tokens.get");
+  const token = useAgentToken(tokenAccess && canReadToken);
   const url = mcpUrl();
 
   // In `token` access nothing that carries the token renders before it has
-  // loaded: `snippetToken` stays null until then.
+  // loaded: `snippetToken` stays null until then, and stays null when the
+  // host denies the token read.
   let snippetToken: SnippetToken | null = null;
   let access: ReactNode;
-  if (!withToken) {
+  if (!tokenAccess) {
     snippetToken = { shown: null, copied: null };
     access = (
       <p className="flex items-start gap-2 text-xs text-muted-lt">
@@ -195,6 +197,8 @@ export function ConnectAgent() {
         </span>
       </p>
     );
+  } else if (!canReadToken) {
+    access = null;
   } else if (token.state === "loading") {
     access = (
       <div className="py-3">

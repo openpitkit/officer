@@ -1,6 +1,6 @@
 {
   "title": "Audit",
-  "description": "Control-plane audit log: every account and limit change, newest first. The actor, action, source, and a short human-readable summary are recorded for each operation.",
+  "description": "Review who changed accounts or limits, what they did, and when. The latest entries appear first.",
   "actions": {
     "pageSize": {
       "ariaLabel": "Page size",
@@ -42,13 +42,13 @@
     "source": "Source",
     "detail": "Detail",
     "columnDescriptions": {
-      "externalId": "This column shows the immutable audit entry ID.",
-      "time": "This column shows when the audited event was recorded.",
-      "actor": "This column shows the operator or integration that caused the event.",
-      "action": "This column shows the audited operation type.",
-      "account": "This column shows the account affected by the event when one is present.",
-      "source": "This column shows whether the event came from the panel, REST, MCP, or another source.",
-      "detail": "This column shows a short human-readable summary of the event."
+      "externalId": "Permanent ID for finding and sharing this audit entry.",
+      "time": "Time the action was logged, in the panel's display time zone.",
+      "actor": "Operator or integration responsible for the event. A dash means no actor was recorded.",
+      "action": "Action recorded in the log, such as blocking an account or updating a barrier.",
+      "account": "Affected account. A dash means the entry has no account reference.",
+      "source": "Source of the action, such as the panel, the API, MCP, or the system.",
+      "detail": "Context for the action, such as the affected group or the reason for a block."
     }
   },
   "empty": {
@@ -68,6 +68,8 @@
     "set_account_notes": "Account {{account}} notes changed",
     "delete_account": "Account {{account}} deleted",
     "delete_account_force_refused": "Account {{account}} forced deletion refused: {{refusal}}",
+    "archive_account": "Account {{account}} archived",
+    "reactivate_account": "Account {{account}} reactivated",
     "update_account": "Account {{account}} updated",
     "rename_account_new_record": "Account {{from}} → {{to}} updated (record under the new code)",
     "rename_account_old_record": "Account {{from}} → {{to}} updated (record under the old code)",
@@ -101,6 +103,7 @@
     "delete_group_currency_refused": "Group {{group}} deletion with currency {{currency}} refused: {{refusal}}",
     "create_asset": "Asset {{asset}} created",
     "auto_create_asset": "Asset {{asset}} created automatically by {{operation}}",
+    "create_asset_on_request": "Asset {{asset}} created on request by {{operation}}",
     "update_asset": "Asset {{asset}} updated",
     "rename_asset_new_record": "Asset {{from}} → {{to}} updated (record under the new code)",
     "rename_asset_old_record": "Asset {{from}} → {{to}} updated (record under the old code)",
@@ -116,7 +119,7 @@
     "delete_limit": "Limit deleted: {{policy}} ({{scope}})",
     "create_trading_connection": "Trading connection {{connection}} created ({{provider}}, {{connectionMode}})",
     "update_trading_connection_settings": "Trading connection {{connection}} settings updated",
-    "set_test_execution_policy": "Trading connection {{connection}} test execution policy replaced: revision {{oldRevision}} → {{newRevision}}",
+    "set_test_execution_policy": "Trading connection {{connection}} execution policy replaced: revision {{oldRevision}} → {{newRevision}}",
     "enable_trading_connection": "Trading connection {{connection}} enabled",
     "disable_trading_connection": "Trading connection {{connection}} disabled",
     "upsert_trading_instrument": "Instrument {{connection}}/{{symbol}} saved",
@@ -165,6 +168,10 @@
     "set_access_mode_token": "Token and password",
     "issue_api_token": "API token",
     "issue_agent_token": "Agent token",
+    "save_role": "Role {{role}} saved; permissions: {{permissions}}",
+    "set_principal_access": "Principal {{principal}} ({{principalTitle}}) access set; roles: {{roles}}; grants: {{grants}}; denies: {{denies}}",
+    "set_principal_state": "Principal {{principal}} ({{principalTitle}}) state set to {{state}}",
+    "remove_principal": "Principal {{principal}} ({{principalTitle}}) removed",
     "generate_signing_key": "Signing key {{key}} generated",
     "import_signing_key": "Signing key {{key}} imported, format {{format}}",
     "enable_esign": "eSign enabled",
@@ -179,6 +186,7 @@
     "activity_adjustment_accepted": "Adjustment {{asset}}: accepted",
     "activity_adjustment_rejected": "Adjustment {{asset}}: rejected",
     "reset_account_pnl": "Account {{account}} realized P&L reset to 0; previous value {{previousPnl}}",
+    "reset_accounts_pnl": "Realized P&L reset on {{applied}} of {{selected}} accounts in {{durationMs}} ms. Already recorded {{recorded}}. Failed {{failed}}.",
     "reset_account_pnl_previous_halt": "Account {{account}} realized P&L reset to 0; previous value {{previousPnl}}; P&L calculation halt reason before reset: {{previousHalt}}"
   },
   "detailField": {
@@ -192,10 +200,13 @@
     "max_quantity": "max quantity",
     "max_notional": "max notional",
     "max_position": "max position",
+    "max_short": "max short position",
     "currency": "currency",
     "lower_bound": "lower bound",
     "upper_bound": "upper bound",
     "mode": "mode",
+    "reservedAmountBefore": "reserve sent before report (order units)",
+    "reservedAmountKind": "order unit",
     "reservationRemainder": "reservation remainder",
     "overfill": "overfill",
     "preReportReserveQty": "pre-report reserve",

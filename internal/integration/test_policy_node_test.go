@@ -118,7 +118,8 @@ func testPolicy(t *testing.T, mode domain.TestExecutionMode) domain.TestExecutio
 	if err != nil {
 		t.Fatal(err)
 	}
-	rule := domain.TestExecutionRule{Mask: mask, Mode: mode, PriceVariant: "best"}
+	percent := "0.1"
+	rule := domain.TestExecutionRule{Mask: mask, Mode: mode, PriceVariant: "best", CommissionPercent: &percent}
 	if mode == "split" {
 		fills := 3
 		rule.Fills = &fills
@@ -169,7 +170,7 @@ func TestNodeTestPolicyAuditUsesCommittedStates(t *testing.T) {
 	intervening := testPolicy(t, "split")
 	r.interleave = &intervening
 	replacement := testPolicy(t, "rest")
-	got, err := n.ReplaceTestExecutionPolicy(systemCtx(), id, replacement, auth.SystemCaller())
+	got, err := n.ReplaceTestExecutionPolicy(systemCtx(), node.NewMutationKey(), id, replacement, auth.SystemCaller())
 	if err != nil || got.Revision != 3 || !reflect.DeepEqual(got.Policy, replacement) {
 		t.Fatalf("replace=%+v error=%v", got, err)
 	}
@@ -191,7 +192,7 @@ func TestNodeTestPolicyConcurrentAuditChain(t *testing.T) {
 		go func(policy domain.TestExecutionPolicy) {
 			defer wg.Done()
 			<-start
-			state, err := n.ReplaceTestExecutionPolicy(systemCtx(), id, policy, auth.SystemCaller())
+			state, err := n.ReplaceTestExecutionPolicy(systemCtx(), node.NewMutationKey(), id, policy, auth.SystemCaller())
 			states <- state
 			failures <- err
 		}(policy)
@@ -227,7 +228,7 @@ func TestNodeTestPolicyStoreFailureHasNoAudit(t *testing.T) {
 	n, r, id := newTestPolicyNode(t)
 	cause := errors.New("store replace refused")
 	r.failWrite = cause
-	if _, err := n.ReplaceTestExecutionPolicy(systemCtx(), id, testPolicy(t, "execute"), auth.SystemCaller()); !errors.Is(err, cause) {
+	if _, err := n.ReplaceTestExecutionPolicy(systemCtx(), node.NewMutationKey(), id, testPolicy(t, "execute"), auth.SystemCaller()); !errors.Is(err, cause) {
 		t.Fatalf("replace error=%v", err)
 	}
 	if rows := testPolicyAudits(t, r); len(rows) != 0 {
@@ -243,7 +244,7 @@ func TestNodeTestPolicyAuditFailureKeepsCommit(t *testing.T) {
 	cause := errors.New("audit refused")
 	r.failAudit = cause
 	policy := testPolicy(t, "split")
-	if _, err := n.ReplaceTestExecutionPolicy(systemCtx(), id, policy, auth.SystemCaller()); !errors.Is(err, cause) {
+	if _, err := n.ReplaceTestExecutionPolicy(systemCtx(), node.NewMutationKey(), id, policy, auth.SystemCaller()); !errors.Is(err, cause) {
 		t.Fatalf("audit error=%v want %v", err, cause)
 	}
 	state, err := n.GetTestExecutionPolicy(systemCtx(), id)
@@ -251,7 +252,7 @@ func TestNodeTestPolicyAuditFailureKeepsCommit(t *testing.T) {
 		t.Fatalf("saved state=%+v error=%v", state, err)
 	}
 	r.failAudit = nil
-	got, err := n.ReplaceTestExecutionPolicy(systemCtx(), id, policy, auth.SystemCaller())
+	got, err := n.ReplaceTestExecutionPolicy(systemCtx(), node.NewMutationKey(), id, policy, auth.SystemCaller())
 	if err != nil || got.Revision != 3 {
 		t.Fatalf("retry state=%+v error=%v", got, err)
 	}

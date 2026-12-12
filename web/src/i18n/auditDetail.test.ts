@@ -21,6 +21,7 @@ import type { AuditDetail } from "@/api/types";
 import i18n from "@/i18n";
 import { auditDetailText } from "@/i18n/auditDetail";
 import { LOCALE_CODES } from "@/i18n/locales";
+import { setAccountScope } from "@/lib/accountScope";
 
 function detail(
   code: string,
@@ -60,8 +61,48 @@ describe("auditDetailText", () => {
       expect(halted).not.toContain("{{");
       expect(halted.length).toBeGreaterThan(plain.length);
       if (language === "en")
-        expect(halted).toContain("halt reason before reset:");
+        expect(halted).toMatch(/halt reason before reset:.*was missing\.$/);
     }
+  });
+  it.each(["reset_account_pnl", "reset_account_pnl_previous_halt"])(
+    "drops the closing zeros of the previous P&L of %s in single-account mode",
+    (code) => {
+      const line = detail(code, {
+        account: "main",
+        previousPnl: "-12.5099",
+        previousHalt: "missing_fx",
+      });
+      const two = { places: 2, hideZeros: false };
+      expect(auditDetailText(line)).toMatch(/previous value -12\.5099(;|$)/);
+      expect(auditDetailText(line, two)).toMatch(/previous value -12\.50(;|$)/);
+      setAccountScope({
+        accounts: false,
+        account: "main",
+        accountPnlReset: false,
+      });
+      expect(auditDetailText(line)).toMatch(/previous value -12\.5099(;|$)/);
+      expect(auditDetailText(line, two)).toMatch(/previous value -12\.5(;|$)/);
+    },
+  );
+  it("cuts and pads the decimals of a limit and leaves its other values", () => {
+    const line = detail("set_limit", {}, "", [
+      { name: "asset", value: "1.98765" },
+      { name: "max_orders", value: "10" },
+      ...[
+        "max_quantity",
+        "max_notional",
+        "max_position",
+        "max_short",
+        "lower_bound",
+        "upper_bound",
+        "reservedAmountBefore",
+        "reservationRemainder",
+      ].map((name) => ({ name, value: "1.98765" })),
+    ]);
+    const values = auditDetailText(line, { places: 2, hideZeros: false })
+      .match(/=\S+/g)
+      ?.map((value) => value.slice(1));
+    expect(values).toEqual(["1.98765", "10", ...Array(8).fill("1.98")]);
   });
   afterEach(async () => {
     vi.restoreAllMocks();
@@ -125,6 +166,8 @@ describe("auditDetailText", () => {
       },
       "",
       [
+        { name: "reservedAmountBefore", value: "120.50" },
+        { name: "reservedAmountKind", value: "volume" },
         { name: "overfill", value: "true" },
         { name: "preReportReserveQty", value: "1" },
       ],
@@ -133,7 +176,56 @@ describe("auditDetailText", () => {
     expect(auditDetailText(report)).toBe(
       "Informe de ejecución de la orden ord-1, cuenta desk-alpha, BTC/USD: " +
         "cant. 2, pendiente 0, Ejecutada, bloqueos: 0 " +
+        "reserva enviada antes del informe (unidades de la orden)=120.50 " +
+        "unidad de la orden=Volumen (cotización) " +
         "sobreejecución=sí reserva previa al informe=1",
+    );
+
+    await i18n.changeLanguage("ru");
+    expect(auditDetailText(report)).toContain(
+      "резерв, переданный до отчёта (в единицах ордера)=120.50 " +
+        "единица ордера=Объём (котируемый) " +
+        "переисполнение=да резерв до отчёта=1",
+    );
+  });
+
+  it("preserves stored remainders and omits absent workflow fields", async () => {
+    const workflow = detail("execution_report", {
+      order: "ord-1",
+      account: "desk",
+      base: "AAPL",
+      quote: "USD",
+      qty: "",
+      leavesQty: "2",
+      status: "accepted",
+      blocks: "0",
+    });
+    const expected = {
+      en: "Execution report for order ord-1, account desk, AAPL/USD: qty , remaining 2, Accepted, blocks: 0",
+      es: "Informe de ejecución de la orden ord-1, cuenta desk, AAPL/USD: cant. , pendiente 2, Aceptada, bloqueos: 0",
+      "pt-BR":
+        "Relatório de execução da ordem ord-1, conta desk, AAPL/USD: qtd. , restante 2, Aceita, bloqueios: 0",
+      ru: "Отчёт об исполнении ордера ord-1, счёт desk, AAPL/USD: кол-во , осталось 2, Принят, блокировок: 0",
+      "zh-CN":
+        "订单 ord-1 的执行报告，账户 desk，AAPL/USD：数量 ，剩余 2，已接受，封锁数：0",
+    };
+    for (const [locale, text] of Object.entries(expected)) {
+      await i18n.changeLanguage(locale);
+      expect(auditDetailText(workflow)).toBe(text);
+    }
+
+    await i18n.changeLanguage("es");
+    const text = expected.es;
+    workflow.fields = [{ name: "reservationRemainder", value: "1" }];
+    expect(auditDetailText(workflow)).toBe(text + " reserva restante=1");
+    workflow.fields = [
+      { name: "reservedAmountBefore", value: "2" },
+      { name: "reservedAmountKind", value: "quantity" },
+    ];
+    expect(auditDetailText(workflow)).toBe(
+      text +
+        " reserva enviada antes del informe (unidades de la orden)=2 " +
+        "unidad de la orden=Cantidad (base)",
     );
   });
 

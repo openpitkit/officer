@@ -16,9 +16,7 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import { X } from "lucide-react";
-import type { ComponentPropsWithoutRef } from "react";
-
-import { Input } from "@/components/ui/input";
+import { Input, type TextInputProps } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 /**
@@ -48,9 +46,7 @@ export function ClearInlineButton({
   );
 }
 
-export interface ClearableInputProps extends ComponentPropsWithoutRef<
-  typeof Input
-> {
+export interface ClearableInputProps extends TextInputProps {
   /** Clears the field; the inline reset glyph shows only while non-empty. */
   onClear?: () => void;
   /** Accessible name + tooltip for the inline reset glyph. */

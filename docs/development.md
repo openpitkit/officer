@@ -39,8 +39,11 @@ is a command or under `internal/`, and cannot be imported:
 - `web` - the embedded dashboard build (`Dist`).
 - `httpapi` - the REST routes (`RouteConfig`) and the service lifecycle routes.
 - `mcptools` - the MCP tool set (`RegisterTools`).
-- `engine` - the OpenPit engine adapter (`NewOpenPitEngineBuildFunc`).
+- `engine` - the OpenPit engine adapter (`NewOpenPitEngineBuildFunc`) and the
+  check that a restored balance can be seeded (`CheckBalanceSeed`).
 - `signing` - the Ed25519 approval signer.
+- `accountmode` - a realm's account mode, the single-account strategy over a
+  composition's own scope (`NewStrategy`), and the `/account-mode` routes.
 - `framework/app` - the `Builder` of a composition and the `App` it builds.
 - `framework/auth` - the request caller in the context, and `CallerResolver`.
 - `framework/backend` - the control-plane service behind REST and MCP.
@@ -71,6 +74,45 @@ when the paths `go list ./...` reports without an `internal` path element drift
 from the list. The module's `go.mod` ignore directive keeps npm's
 `web/node_modules` tree out of `go list ./...`.
 
+When calling a mutating `node.Node` method, pass a `node.MutationKey` after
+the context. Use an opaque nonempty string from the caller or create one with
+`node.NewMutationKey()` when starting the operation. If delivery fails and
+the outcome is unknown, transmit the same key and arguments on every retry.
+A remote implementation must return the original result for a repeat and
+refuse a key reused for a different operation. The built-in in-process node
+accepts the key and executes the command directly.
+
+### Signing and journal contracts
+
+Implement `RotateSigningKey` on the realm store. In one transaction retire
+the old private material, retain the public keys for verification and insert
+the new identity. A failed insert must leave the previous key usable. Treat
+a duplicate key ID as `domain.ErrAlreadyExists` and reject an invalid
+Ed25519 identity with `domain.ErrInvalid` before retiring the active key.
+The realm store no longer exposes separate key replacement and retirement.
+
+A custom `framework/signing.Service` implements `Prepare`. Return a
+`PreparedSigner` for one order operation. Bind its algorithm, key ID and
+signing function to the same decision. The node prepares it before changing
+the order. The callback runs inside the journal transaction and may sign
+several events, including an immediate order and its fill. It must use the
+prepared identity without querying the store. A later rotation affects the
+next operation. An unsigned operation requires explicit eSign-off, algorithm
+`none` and an empty key ID.
+
+Implement `store.TradingJournal.GetOrderState` as a bounded read of the
+persisted order row. Omit derived commission subtotals and avoid loading
+events or trades. Implement `GetOrderWithSubmitMode` to read that row and
+the first submit attestation's mode in journal order in one snapshot.
+Return an empty mode only when there is no submit attestation. Reports on
+ordinary orders require a recorded mode. Drop-copy reports stay unattested.
+For execution reports, an `OrderAttestorFactory` receives `ReportOrder` and
+`Mode`. Shortcuts and review decisions receive the full `Recorded` history.
+
+The local control plane reads the row directly for scope checks. A remote
+node or a host wrapper owns its access checks and serves these reads via
+its existing `Node.GetOrder` protocol. Both paths propagate read failures.
+
 ### Composing your own Officer
 
 `Register` fills a builder with the default composition: the SQLite store, one
@@ -81,7 +123,11 @@ that follows the access mode, and the browser guards - the host check over
 loopback and `Config.AllowedHosts`, the cross-origin check, and the JSON-body
 check. A `Set` call after it replaces that part, `SetBrowserGuards` the guards;
 `AddToolRegistrar`, `RegisterMarketDataProvider`, and `RegisterTradingProvider`
-add to it. `Build` then opens and migrates the store and builds the node:
+add to it. A host realm store that restores archived alerts receives the validator
+through `BindAlertValidator`. A wrapper around SQLite must forward this call;
+otherwise a restore with alerts is refused.
+
+`Build` then opens and migrates the store and builds the node:
 
 ```go
 builder := app.NewBuilder() // go.openpit.dev/officer/framework/app
@@ -111,14 +157,14 @@ The authorizer wrapper above is the one in `examples/customhost`: it refuses
 its chosen REST route ID and MCP tool name and delegates every other decision
 to `builder.Authorizer()`, the authorizer `Register` installed. `Register`'s
 caller resolver refuses REST, MCP over HTTP and non-`DuringSetup` panel routes
-in `setup` before any authorizer runs; it alone closes MCP over HTTP. Replacing
-the authorizer keeps this resolver guard. The installed authorizer repeats the
-refusal for REST and panel routes, including with a host resolver, and passes
-MCP for stdio. A host that calls
-`SetCallerResolver` must refuse REST and MCP over HTTP in `setup` itself and
-keep `builder.Authorizer()` in its authorizer chain; the refusals
-`builder.Authorizer()` returns in `setup` carry `domain.ErrSetupRequired`'s
-message, which names the panel instead of an address.
+in `setup` before any authorizer runs. Replacing the authorizer keeps this
+resolver guard. The installed authorizer independently refuses REST, MCP tool
+calls and non-`DuringSetup` panel routes during setup, including with a host
+resolver. A host that calls `SetCallerResolver` must refuse REST and MCP over
+HTTP in `setup` itself and keep `builder.Authorizer()` in its authorizer chain;
+the refusals `builder.Authorizer()` returns in `setup` carry
+`domain.ErrSetupRequired`'s message, which names the panel instead of an
+address.
 
 For a surface caller (the panel, the REST API, MCP), the authorizer set with
 `SetAuthorizer` is also asked before a forced deletion of an account, group,
@@ -135,9 +181,10 @@ operation is allowed.
 `onFatal` receives an unrecoverable persistence error; `cmd/pit-officer` logs it
 and exits. It is required: `Build` rejects a nil hook.
 
-`officerApp.RunMCPStdio` serves MCP over stdio as a given caller, and
 `officerApp.BuildServeHandler` returns the HTTP handler for the dashboard, REST,
-and MCP over HTTP; `cmd/pit-officer` runs both. `BuildServeHandler` fails
+and MCP over HTTP. Register its `OnShutdown` hook with
+`http.Server.RegisterOnShutdown` to close MCP GET streams while in-flight
+POST calls drain. `cmd/pit-officer` serves MCP over HTTP only. `BuildServeHandler` fails
 without all three guards, so a builder that skips `Register` sets them with
 `SetBrowserGuards`; `framework/web/httpapi` builds the default ones with
 `AllowedHosts`, `SameOrigin`, and `JSONBody`.
@@ -152,6 +199,51 @@ factory, including one filled by `Register`. The factory owns its parts until
 it returns successfully and releases them itself on error; after success,
 `BuildOver` releases them if composition fails, joining any release error with
 the composition error, or transfers them to the App for `Close`.
+
+Order commands return the signed journal event in their outcome. The local
+host may pass `node.WithOrderAttestor(backend.NewOrderAttestor(signer))` to
+`node.NewLocalNode`. A local `NodeBuilder` forwards its options to
+`node.NewLocalNode` before wrapping the node. These options bind the default
+composition's signer. The node records the event and its signed envelope in one store
+transaction. A remote host installs its own signer and sends the resulting
+event in the command response. A host with account-scoped permissions can
+install `node.WithOrderAuthorizer` to verify its request-scoped authority
+against the stable account ID and the order assigned by the store.
+
+A host that restores backups must install a balance seed check. A
+`NodeBuilder` that calls `node.NewLocalNode` itself passes
+`node.WithBalanceSeedCheck(engine.CheckBalanceSeed)`; the default composition
+does so already, and `backuprestore.FirstPartyOptions` sets the check for an
+offline restore. The check receives the balances the restore wrote and the
+stored balances of every account it reactivated, and for a direct online
+restore that rebuilds the engine because of its balances also every active
+balance of the resulting state. That is a restore that changes active
+short-sale proceeds, or clears the average entry price or P&L halt of an open
+position and leaves neither. The check is not called for an empty set. Without the
+option, a restore is refused when it writes balances or changes an account
+status, and a direct online restore also when it rebuilds the engine because of
+its balances, even by only deleting them, while any active balance remains.
+
+Short-sale proceeds store the engine-published amount and signed cost together.
+An absent published cost overwrites the stored cost with NULL; no movement
+leaves the currency untouched. Never reconstruct a cost from a mark. Seeds
+return stored costs and verify both presence and numeric equality, except
+account-currency proceeds whose cost the running engine supplies itself.
+Halted open positions replay their average after the halt in the same batch.
+Flat rows do not require an average back. The unreleased archive format 7 uses
+`costBasis` on `domain.ShortProceeds`; format 6 still has no proceeds.
+A cost-only restore has the same rebuild and tighten-only rules as an amount
+change. Read-time P&L alone evaluates foreign proceeds, returning missing
+quote assets with `missing_fx` and choosing the engine's halt priority.
+The positions CSV ends with `short_proceeds`, the REST JSON array or an empty
+cell when there are none.
+
+A tighten-only online restore that needs this rebuild is refused if any rate
+limit was stored before it, as the rebuild resets every rate-limit window. A
+restore does not reconstruct the proceeds of a short opened by a version that
+did not record them, and changes no balance for it. The operator reconciles such
+shorts with adjustments, as
+[Backups](api.md#backups) describes.
 
 The dashboard is optional: leave `SetSPAFactory` unset, or pass nil to remove
 the one `Register` installed. Unmatched paths then answer the typed JSON 404.
@@ -228,7 +320,6 @@ path as the recipe argument to override it.
 just build-dev                 # build against ../pit
 just build-dev /path/to/pit    # build against an explicit checkout
 just run-serve-dev             # build against ../pit, then serve
-just run-mcp-dev               # build against ../pit, then stdio MCP
 just check-dev                 # the full gate against ../pit
 just dylib-dev                 # only build the native runtime
 ```
@@ -271,7 +362,7 @@ The release tag also gives the version MCP clients see as
 `serverInfo.version`: the tag without its leading `v`, so `v0.2.1` reports
 `0.2.1`. A non-release build reports `dev`. A non-empty `releaseTag` that is
 not `v<major>.<minor>.<patch>`, optionally with a pre-release or build suffix,
-stops `serve` and `mcp` at startup. The start log names the version in its
+stops `serve` at startup. The start log names the version in its
 `mcp server version` record, with `release_build` saying whether the build is a
 release.
 
@@ -280,7 +371,7 @@ cd web && npm ci && npm run build && cd ..
 CGO_ENABLED=1 go build -ldflags "-X go.openpit.dev/officer/framework/backend.buildCommit=$(git rev-parse HEAD)" -o pit-officer ./cmd/pit-officer
 ```
 
-This is a non-release build. Its `serve` and `mcp` subcommands refuse to start
+This is a non-release build. Its `serve` subcommand refuses to start
 without a valid `buildCommit`: 40 or 64 lowercase hexadecimal characters.
 Plain `go build` without the link-time assignment produces a non-release
 binary that reports `missing or invalid build commit`, with instructions to
@@ -294,6 +385,12 @@ binary built over the placeholder has no `index.html` to serve, and `serve`
 fails when it builds the SPA handler at startup.
 
 ## Frontend
+
+Call `submitOrder` with an explicit mode and missing-account policy. It
+returns the order ID with the approval or, for drop-copy, the status.
+Load the recorded order separately with `fetchOrderDetail`. A failed
+detail request does not undo submission. The client preserves the ID so
+the operator can retry the read without resubmitting.
 
 `just ensure-node` installs the Node.js version `CI_NODE` pins in
 `.github/ci-versions.env` into `.tmp/node`. Every recipe that runs node, npm or

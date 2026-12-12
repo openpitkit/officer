@@ -15,10 +15,9 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-// Command pit-officer is the Pit Officer control-plane binary. It has four
+// Command pit-officer is the Pit Officer control-plane binary. It has three
 // subcommands:
 //
-//	pit-officer mcp           local stdio MCP server (no listener)
 //	pit-officer serve         always-on dashboard + MCP-over-HTTP
 //	pit-officer dashboard     discover a serve URL and open the browser
 //	pit-officer healthcheck   probe a serve instance's /healthz
@@ -26,7 +25,7 @@
 // Release builds open the configured store, run migrations, then build the
 // single local node and its engine seeded from that store. Non-release builds
 // use a separate store per commit: serve asks for a database choice before
-// creating it, and mcp requires that choice to have been made already.
+// creating it.
 // An explicit serve -sqlite-path opens that exact file instead.
 // serve binds a loopback
 // OS-assigned free port by default and publishes
@@ -56,6 +55,7 @@ import (
 	frameworkapp "go.openpit.dev/officer/framework/app"
 	fwbackend "go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
+	httpx "go.openpit.dev/officer/framework/web/httpapi"
 	officerhttp "go.openpit.dev/officer/httpapi"
 	"go.openpit.dev/officer/internal/config"
 	"go.openpit.dev/officer/internal/logtail"
@@ -72,6 +72,10 @@ const mcpPath = "/mcp"
 // shutdownTimeout bounds the graceful HTTP shutdown before connections are
 // forced closed.
 const shutdownTimeout = 10 * time.Second
+
+// forcedCloseTimeout bounds the wait for handlers whose connections were forced
+// closed.
+const forcedCloseTimeout = 5 * time.Second
 
 type lifecycleAction string
 
@@ -101,14 +105,12 @@ func main() {
 // other modes ignore it.
 func run(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("missing subcommand: want one of mcp, serve, " +
+		return fmt.Errorf("missing subcommand: want one of serve, " +
 			"dashboard, healthcheck")
 	}
 
 	command, rest := args[0], args[1:]
 	switch command {
-	case "mcp":
-		return runMCP(rest, logger)
 	case "serve":
 		return runServe(rest, logger, buf)
 	case "dashboard":
@@ -116,7 +118,7 @@ func run(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
 	case "healthcheck":
 		return runHealthcheck(rest)
 	default:
-		return fmt.Errorf("unknown subcommand %q: want one of mcp, serve, "+
+		return fmt.Errorf("unknown subcommand %q: want one of serve, "+
 			"dashboard, healthcheck", command)
 	}
 }
@@ -135,20 +137,6 @@ func (f *fatalShutdown) handle(err error) {
 		f.logger.Error("fatal post-engine persistence error; exiting", "err", err)
 		os.Exit(1)
 	})
-}
-
-// setup performs the shared startup through the framework app builder.
-func setup(
-	ctx context.Context,
-	cfg config.Config,
-	logger *slog.Logger,
-	fatalHook func(error),
-) (*frameworkapp.App, error) {
-	appConfig, err := resolveAppConfig(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return buildApp(ctx, appConfig, web.Dist, logger, fatalHook)
 }
 
 func resolveAppConfig(cfg config.Config) (officer.Config, error) {
@@ -214,52 +202,6 @@ func checkRuntimeLibraryPath(configured, loaded string) error {
 	)
 }
 
-// runMCP loads the mcp-mode configuration, assembles the app, and serves the
-// MCP surface over stdio until the process is signalled. No HTTP listener is
-// opened in this mode.
-func runMCP(args []string, logger *slog.Logger) error {
-	release, commit, err := buildIdentity()
-	if err != nil {
-		return err
-	}
-	cfg, err := config.Load(append([]string{"-mode", string(config.RunModeMCP)},
-		args...), os.LookupEnv)
-	if err != nil {
-		return fmt.Errorf("load config: %w", err)
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(),
-		syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	fatal := newFatalShutdown(logger)
-	app, err := setupMCP(ctx, cfg, release, commit, logger, fatal.handle)
-	if err != nil {
-		return err
-	}
-	closeApp := func() error {
-		if app == nil {
-			return nil
-		}
-		defer func() { app = nil }()
-		return app.Close()
-	}
-	defer func() {
-		if err := closeApp(); err != nil {
-			logger.Error("shutdown error", "err", err)
-		}
-	}()
-
-	logger.Info("serving mcp over stdio")
-	if err := app.RunMCPStdio(ctx, domain.Caller{
-		Principal: domain.PrincipalOperator,
-	}); err != nil {
-		return fmt.Errorf("run mcp stdio: %w", err)
-	}
-	logger.Info("mcp server stopped")
-	return nil
-}
-
 // runServe loads the serve-mode configuration, assembles the app, and runs the
 // HTTP dashboard/API/MCP listener until the process is signalled.
 func runServe(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
@@ -267,8 +209,7 @@ func runServe(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(append([]string{"-mode", string(config.RunModeServe)},
-		args...), os.LookupEnv)
+	cfg, err := config.Load(args, os.LookupEnv)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
@@ -298,19 +239,15 @@ func runServe(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		WriteTimeout:      30 * time.Second,
 	}
+	srv.RegisterOnShutdown(handler.OnShutdown)
+	connections := countConnections(srv)
 	httpStopped := false
 	shutdownHTTP := func() error {
 		if httpStopped {
 			return nil
 		}
 		httpStopped = true
-		shutdownCtx, cancel := context.WithTimeout(context.Background(),
-			shutdownTimeout)
-		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			return errors.Join(err, srv.Close())
-		}
-		return nil
+		return drainHTTP(srv, connections, shutdownTimeout, forcedCloseTimeout, logger)
 	}
 	// Drain HTTP before closing the gate and its asynchronously built app,
 	// including when startup or Serve fails.
@@ -415,6 +352,53 @@ func runServe(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
 	return nil
 }
 
+// countConnections counts the connections srv serves until their handlers
+// return, which srv.Close does not wait for. Call it before serving.
+func countConnections(srv *http.Server) *sync.WaitGroup {
+	var connections sync.WaitGroup
+	srv.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			connections.Add(1)
+		case http.StateClosed, http.StateHijacked:
+			connections.Done()
+		}
+	}
+	return &connections
+}
+
+// drainHTTP waits up to timeout for running requests, then forces the rest
+// closed and gives their handlers up to forced to return, so that they are off
+// the engine and the store before those close. An MCP tool runs apart from its
+// request and is not waited for. A request that outlives both is logged and is
+// not an error: it must not keep an accepted stop or restart from finishing.
+func drainHTTP(
+	srv *http.Server, connections *sync.WaitGroup, timeout, forced time.Duration, logger *slog.Logger,
+) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		logger.Warn("http drain timed out, closing the remaining connections", "timeout", timeout)
+		err := srv.Close()
+		returned := make(chan struct{})
+		go func() {
+			connections.Wait()
+			close(returned)
+		}()
+		select {
+		case <-returned:
+		case <-time.After(forced):
+			logger.Warn("http requests are still running after their connections closed", "timeout", forced)
+		}
+		return err
+	}
+	return errors.Join(err, srv.Close())
+}
+
 func buildIdentity() (release bool, commit string, err error) {
 	release = fwbackend.ReleaseBuild()
 	if !release {
@@ -455,26 +439,11 @@ func databaseForBuild(
 	return path, ownExists, releaseExists, nil
 }
 
-func setupMCP(
-	ctx context.Context, cfg config.Config, release bool, commit string,
-	logger *slog.Logger, fatalHook func(error),
-) (*frameworkapp.App, error) {
-	path, ownExists, _, err := databaseForBuild(cfg.SQLitePath, release, commit)
-	if err != nil {
-		return nil, err
-	}
-	if !release && !ownExists {
-		return nil, fmt.Errorf("non-release database %q is missing: choose the database on the first screen of pit-officer serve", path)
-	}
-	cfg.SQLitePath = path
-	return setup(ctx, cfg, logger, fatalHook)
-}
-
 func setupServe(
 	ctx context.Context, cfg config.Config, release bool, commit string,
 	spa frameworkapp.SPAFactory, logger *slog.Logger, fatalHook func(error), buf *logtail.Buffer,
 	lifecycleRequests chan<- lifecycleAction,
-) (http.Handler, func() error, error) {
+) (*httpx.ServeHandler, func() error, error) {
 	releasePath := cfg.SQLitePath
 	isolated := !release && !cfg.SQLitePathExplicit
 	if isolated {
@@ -508,7 +477,7 @@ func setupServe(
 		defer func() { app = nil }()
 		return app.Close()
 	}
-	build := func(ctx context.Context) (http.Handler, error) {
+	build := func(ctx context.Context) (*httpx.ServeHandler, error) {
 		built, err := buildApp(ctx, appConfig, spa, logger, fatalHook)
 		if err != nil {
 			return nil, err
@@ -532,11 +501,23 @@ func setupServe(
 		}
 		return handler, closeApp, nil
 	}
-	gate, err = officer.NewNonReleaseGate(ctx, appConfig, releasePath, mcpPath, releaseExists, spa, build)
+	// The database choice can finish building the handler during shutdown.
+	// A hook added to an already canceled context still runs.
+	draining, beginDrain := context.WithCancel(context.Background())
+	gate, err = officer.NewNonReleaseGate(ctx, appConfig, releasePath, mcpPath, releaseExists, spa,
+		func(ctx context.Context) (http.Handler, error) {
+			handler, err := build(ctx)
+			if err != nil {
+				return nil, err
+			}
+			context.AfterFunc(draining, handler.OnShutdown)
+			return handler, nil
+		})
 	if err != nil {
+		beginDrain()
 		return nil, nil, err
 	}
-	return gate, closeApp, nil
+	return &httpx.ServeHandler{Handler: gate, OnShutdown: beginDrain}, closeApp, nil
 }
 
 func restartProcessArgs(args []string, httpAddr string) []string {
@@ -580,7 +561,7 @@ func buildServeHandler(
 	app *frameworkapp.App,
 	buf *logtail.Buffer,
 	lifecycleRequests chan<- lifecycleAction,
-) (http.Handler, error) {
+) (*httpx.ServeHandler, error) {
 	recordLifecycle := func(ctx context.Context, action lifecycleAction) error {
 		auditAction, detail, err := lifecycleAudit(action)
 		if err != nil {
@@ -655,8 +636,7 @@ func lifecycleAudit(action lifecycleAction) (domain.AuditAction, domain.AuditDet
 // falling back to the configured address with wildcard hosts normalized to
 // loopback.
 func runHealthcheck(args []string) (resultErr error) {
-	cfg, err := config.Load(append([]string{"-mode", string(config.RunModeServe)},
-		args...), os.LookupEnv)
+	cfg, err := config.Load(args, os.LookupEnv)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
@@ -705,8 +685,7 @@ func joinURL(base, path string) string {
 func runDashboard(args []string, logger *slog.Logger) error {
 	noOpen, rest := extractNoOpen(args)
 
-	cfg, err := config.Load(append([]string{"-mode", string(config.RunModeServe)},
-		rest...), os.LookupEnv)
+	cfg, err := config.Load(rest, os.LookupEnv)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}

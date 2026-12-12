@@ -19,8 +19,6 @@ package trading
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -51,7 +49,7 @@ type okxConnector struct {
 	client             *okx.Client
 	httpClient         *http.Client
 	restURL, streamURL string
-	redact             *strings.Replacer
+	redact             *secret.Redactor
 	lifecycle          streamLifecycle
 	pingInterval       time.Duration
 	pongTimeout        time.Duration
@@ -87,7 +85,7 @@ func newOKXConnector(
 	if err != nil {
 		return nil, domain.WithValidationPointer("/credentials"+domain.ValidationPointer(err), err)
 	}
-	_, redact, err := secret.CredentialRedactor(connection.Credentials)
+	_, redact, err := fwtrading.ConnectionRedactor(connection)
 	if err != nil {
 		return nil, fmt.Errorf("okx: %w", err)
 	}
@@ -113,28 +111,6 @@ func newOKXConnector(
 		redact: redact, symbols: make(map[string]okx.Instrument),
 		pingInterval: okxDefaultPingInterval, pongTimeout: okxDefaultPongTimeout,
 	}, nil
-}
-
-func okxClientID(coid string) (string, error) {
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(coid)
-	if err != nil || len(raw) != domain.ExternalIDByteLen ||
-		len(coid) != domain.ExternalIDStringLen {
-		return "", fmt.Errorf("%w: OKX client order id must encode exactly 16 bytes",
-			fwtrading.ErrRejected)
-	}
-	return hex.EncodeToString(raw), nil
-}
-
-func okxOfficerID(clOrdID string) (string, bool) {
-	if len(clOrdID) != 32 || clOrdID != strings.ToLower(clOrdID) {
-		return "", false
-	}
-	raw, err := hex.DecodeString(clOrdID)
-	if err != nil {
-		return "", false
-	}
-	id, err := domain.GeneratedExternalIDFromBytes(raw)
-	return string(id), err == nil
 }
 
 func parseOKXRoute(raw string, limit bool) (string, error) {
@@ -267,7 +243,7 @@ func (c *okxConnector) Send(ctx context.Context, order fwtrading.Order) (fwtradi
 	if order.Side != domain.OrderSide("buy") && order.Side != domain.OrderSide("sell") {
 		return fwtrading.Ack{}, fmt.Errorf("%w: unsupported order side", fwtrading.ErrRejected)
 	}
-	clientID, err := okxClientID(order.ClientOrderID)
+	clientID, err := spotClientID(order.ClientOrderID)
 	if err != nil {
 		return fwtrading.Ack{}, err
 	}
@@ -357,7 +333,7 @@ func (c *okxConnector) Lookup(
 		params.Set("ordId", ref.VenueOrderID)
 	}
 	if ref.ClientOrderID != "" {
-		id, err := okxClientID(ref.ClientOrderID)
+		id, err := spotClientID(ref.ClientOrderID)
 		if err != nil {
 			return fwtrading.Snapshot{}, false, err
 		}
@@ -378,7 +354,7 @@ func (c *okxConnector) Lookup(
 			"okx: ambiguous order lookup: %w", domain.ErrUpstream)
 	}
 	order := rows[0]
-	clientID, own := okxOfficerID(order.ClientID)
+	clientID, own := spotOfficerID(order.ClientID)
 	if !own || !isDecimalID(order.OrderID) || order.Symbol != ref.Symbol ||
 		(ref.ClientOrderID != "" && clientID != ref.ClientOrderID) ||
 		(ref.VenueOrderID != "" && order.OrderID != ref.VenueOrderID) {
@@ -466,17 +442,18 @@ func (c *okxConnector) trades(
 	for _, trade := range known {
 		trades = append(trades, trade)
 	}
-	// Check times before sorting, so malformed input never chooses an order.
+	times := make(map[string]time.Time, len(trades))
 	for _, trade := range trades {
-		if _, err := okxFillTime(trade.At); err != nil {
+		at, err := okxFillTime(trade.At)
+		if err != nil {
 			return nil, err
 		}
+		times[trade.At] = at
 	}
 	sort.Slice(trades, func(i, j int) bool {
-		a, _ := strconv.ParseInt(trades[i].At, 10, 64)
-		b, _ := strconv.ParseInt(trades[j].At, 10, 64)
-		if a != b {
-			return a < b
+		a, b := times[trades[i].At], times[trades[j].At]
+		if !a.Equal(b) {
+			return a.Before(b)
 		}
 		return len(trades[i].TradeID) < len(trades[j].TradeID) ||
 			(len(trades[i].TradeID) == len(trades[j].TradeID) &&

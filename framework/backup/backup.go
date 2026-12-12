@@ -37,6 +37,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/scheduler"
@@ -145,8 +146,32 @@ type Scope struct {
 	All bool `json:"all"`
 }
 
+// BalanceSeedCheck validates final balances against the referenced account
+// and asset identities, including proceeds currencies. Each dictionary
+// contains one entry per code and engine id. Return an error wrapping
+// domain.ErrInvalid only for a seed refusal.
+// A direct online restore that changes active short-sale proceeds, or clears
+// the average price or P&L halt of an open position and leaves neither, also
+// requires the check for every remaining active balance, even untouched
+// ones. Status changes require the check even for an empty set.
+type BalanceSeedCheck func([]domain.Balance, []domain.Account, []domain.Asset) error
+
 // RestoreOptions configures a restore operation.
 type RestoreOptions struct {
+	// CheckBalanceSeed is required for balance writes and account status
+	// changes. SDK refusal is validation failure. A missing check or failure
+	// to run it is internal. It runs synchronously on nonempty input inside
+	// the open transaction, with SQLite's single connection held. Use only
+	// the supplied values. Never re-enter the store or touch a live engine.
+	// A direct online restore that changes active short-sale proceeds, or clears
+	// the average price or P&L halt of an open position and leaves neither, also
+	// requires the check for every remaining active balance, even untouched
+	// ones. Status changes require the check even for an empty set.
+	CheckBalanceSeed BalanceSeedCheck `json:"-"`
+	// OnlineCaller identifies a live restore. Offline imports are system actions.
+	OnlineCaller *domain.Caller `json:"-"`
+	// CurrentDefault remains in use until the next start.
+	CurrentDefault domain.AccountID `json:"-"`
 	// Scope selects the sections and entities of the archive to restore.
 	Scope Scope `json:"scope"`
 	// Mode is how incoming rows interact with existing rows.
@@ -171,6 +196,12 @@ type RestoreOptions struct {
 // RestoreSummary reports the restore outcome per section. RestartRequired is
 // true only when the node actually replaced the engine because the restored
 // delta crossed a lifecycle boundary the live adapter cannot publish online.
+// A change to active short-sale proceeds, or an open position losing its
+// average price or P&L halt and keeping neither, causes replacement unless
+// refused under tighten-only rights with pre-existing rate limits. It resets
+// all windows, seeds stored averages including halted open positions, can
+// relatch a cleared P&L breach and resume halted P&L on another account's
+// closed position.
 // Restarting the market-data manager is a separate control-plane concern and
 // does not set this field.
 type RestoreSummary struct {
@@ -261,6 +292,8 @@ type Manifest struct {
 // target connector assigns a fresh, collision-free engine id on restore while
 // this code is preserved.
 type Account struct {
+	// Archived excludes the account from hydration independently of Blocked.
+	Archived bool `json:"archived,omitempty"`
 	// Code is the immutable, operator-chosen account code.
 	Code string `json:"code"`
 	// Title is the mutable display name; may be empty.
@@ -328,6 +361,9 @@ func ValidateAccountBlock(account Account) error {
 // restore starts its transaction.
 func ValidateAccountBlocks(accounts []Account) error {
 	for _, account := range accounts {
+		if account.Pnl != "" && account.PnlHaltReason != "" {
+			return fmt.Errorf("account %q has both P&L and a halt reason: %w", account.Code, domain.ErrInvalid)
+		}
 		if err := ValidateAccountBlock(account); err != nil {
 			return err
 		}
@@ -369,6 +405,8 @@ type Asset struct {
 // target derives AccountCurrency from its own account-group currency cascade on
 // read, so the archive carries only persisted balance state.
 type Balance struct {
+	// ShortProceeds carries the amounts and optional costs by currency code.
+	ShortProceeds []domain.ShortProceeds `json:"shortProceeds,omitempty"`
 	// UpdatedAt is the wall-clock time this snapshot was last written.
 	UpdatedAt time.Time `json:"updatedAt"`
 	// Available is the portion freely available for new orders.
@@ -475,7 +513,7 @@ type TradingAccess struct {
 	VenueAccount string `json:"venueAccount,omitempty"`
 }
 
-// TestExecutionPolicy is the complete stored policy of a test connection.
+// TestExecutionPolicy is the complete stored policy of an Execution connection.
 type TestExecutionPolicy struct {
 	Connection domain.ExternalID `json:"connection"`
 	Revision   uint64            `json:"revision"`
@@ -599,6 +637,7 @@ type Data struct {
 	// OrderSizeLimits are order-size barriers, linked by scope+codes.
 	OrderSizeLimits []domain.LimitOrderSize `json:"orderSizeLimits,omitempty"`
 	// PositionLimits are position barriers, linked by account and asset codes.
+	// An unset ceiling is omitted; an absent, null or empty one reads as unset.
 	PositionLimits []domain.LimitPosition `json:"positionLimits,omitempty"`
 	// SpotFundsPnlBoundsLimits are currency-valued SpotFunds realized
 	// P&L-bounds barriers, linked by scope+codes. Each P&L axis has a list of
@@ -633,7 +672,7 @@ type Data struct {
 	TradingInstruments []TradingInstrument `json:"tradingInstruments,omitempty"`
 	// TradingAccess is the set of account and group grants of connections.
 	TradingAccess []TradingAccess `json:"tradingAccess,omitempty"`
-	// TestExecutionPolicies are per-connection revisioned test rule sets.
+	// TestExecutionPolicies are per-connection revisioned execution rule sets.
 	TestExecutionPolicies []TestExecutionPolicy `json:"testExecutionPolicies,omitempty"`
 	// VenueOrders link Officer orders to the venue orders sent for them.
 	VenueOrders []VenueOrder `json:"venueOrders,omitempty"`
@@ -708,10 +747,55 @@ type Archive struct {
 // previous released shape: barriers of policies identified by
 // domain.LimitPolicyHasMode always reject and have no mode.
 func (a *Archive) Upgrade() error {
+	// Each list supplies the axis. Check it before an upgrade can overwrite
+	// a conflicting or unrecognized value supplied in the archive itself.
+	for _, list := range []struct {
+		axis   domain.SpotFundsPnlAxis
+		limits []domain.LimitSpotFundsPnlBounds
+	}{
+		{domain.SpotFundsPnlAxisRealized, a.Data.SpotFundsPnlBoundsLimits},
+		{domain.SpotFundsPnlAxisUnrealized, a.Data.SpotFundsUnrealizedPnlBoundsLimits},
+		{domain.SpotFundsPnlAxisTotal, a.Data.SpotFundsTotalPnlBoundsLimits},
+	} {
+		for i, limit := range list.limits {
+			if limit.Axis != "" && limit.Axis != list.axis {
+				return fmt.Errorf("backup %s bound %d has conflicting axis %q: %w",
+					list.axis.Policy(), i, limit.Axis, domain.ErrInvalid)
+			}
+		}
+	}
 	switch a.Manifest.FormatVersion {
 	case FormatVersion:
+		// Version 7 also covers 0.4's simulator connections.
+		a.Data.TradingConnections = slices.Clone(a.Data.TradingConnections)
+		for i := range a.Data.TradingConnections {
+			connection := &a.Data.TradingConnections[i]
+			if connection.Provider != "test" || connection.Mode != domain.TradingModePaper ||
+				!strings.HasPrefix(connection.VenueIdentity, "test:") ||
+				utf8.RuneCountInString(connection.VenueIdentity) != len("test:")+domain.ExternalIDStringLen {
+				continue
+			}
+			for _, policy := range a.Data.TestExecutionPolicies {
+				if policy.Connection == connection.ExternalID {
+					connection.Provider = "execution"
+					break
+				}
+			}
+		}
 		return nil
 	case 6:
+		for _, rec := range a.Data.Adjustments {
+			if rec.HasProceedsFields() {
+				return fmt.Errorf("backup format version 6 adjustment %q carries short_proceeds: %w",
+					rec.ExternalID, domain.ErrInvalid)
+			}
+		}
+		for _, balance := range a.Data.Balances {
+			if balance.ShortProceeds != nil {
+				return fmt.Errorf("backup format version 6 balance %q/%q carries shortProceeds: %w",
+					balance.Account, balance.Asset, domain.ErrInvalid)
+			}
+		}
 		pnlBounds := a.Data.SpotFundsPnlBounds()
 		for _, limit := range pnlBounds {
 			if limit.Mode != "" {
@@ -727,6 +811,14 @@ func (a *Archive) Upgrade() error {
 		for _, limit := range a.Data.PositionLimits {
 			if limit.Mode != "" {
 				return fmt.Errorf("backup format version 6 position_limit carries mode %q: %w", limit.Mode, domain.ErrInvalid)
+			}
+			if limit.MaxShort != "" {
+				return fmt.Errorf("backup format version 6 position_limit %q/%q carries MaxShort %q: %w",
+					limit.Account, limit.Asset, limit.MaxShort, domain.ErrInvalid)
+			}
+			if limit.MaxPosition == "" {
+				return fmt.Errorf("backup format version 6 position_limit %q/%q has no MaxPosition: %w",
+					limit.Account, limit.Asset, domain.ErrInvalid)
 			}
 		}
 		for _, limit := range a.Data.OrderSizeLimits {
@@ -1238,6 +1330,7 @@ func filterBalances(
 	out := make([]Balance, 0, len(balances))
 	for _, balance := range balances {
 		if selectorMatchesAccount(selector, balance.Account, groupByAccount) {
+			balance.ShortProceeds = slices.Clone(balance.ShortProceeds)
 			out = append(out, balance)
 		}
 	}

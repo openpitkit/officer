@@ -49,6 +49,18 @@ func missingAccountQuery(
 	return domain.ParseMissingAccountPolicy(r.URL.Query().Get("missingAccount"))
 }
 
+func missingAssetQuery(r *http.Request, code string) (domain.MissingAssetPolicy, error) {
+	values := r.URL.Query()["missingAsset"]
+	if len(values) > 1 {
+		return "", fmt.Errorf("missingAsset must be specified once: %w", domain.ErrInvalid)
+	}
+	var policy domain.MissingAssetPolicy
+	if len(values) == 1 {
+		policy = domain.MissingAssetPolicy(values[0])
+	}
+	return policy, policy.ValidateFor(code)
+}
+
 func externalIDFromQuery(q url.Values) (domain.ExternalID, error) {
 	value := q.Get("id")
 	if value == "" {
@@ -261,7 +273,7 @@ func decimalRangeFromQuery(
 		if err != nil {
 			return store.DecimalRangeFilter{}, err
 		}
-		if decimalGreater(minDec, maxDec) {
+		if minDec.GreaterThan(maxDec) {
 			return store.DecimalRangeFilter{}, domain.NewValidationError(
 				"/"+modeKey, "range", fmt.Sprintf("invalid %s range", modeKey),
 			)
@@ -287,38 +299,13 @@ func decimalBoundFromQuery(
 			"/"+key, "required", fmt.Sprintf("missing %s", key),
 		)
 	}
-	value, err := decimal.NewFromString(raw)
+	value, err := domain.ParseEngineDecimal(raw)
 	if err != nil {
 		return "", decimal.Decimal{}, domain.NewValidationError(
-			"/"+key, "decimal", fmt.Sprintf("invalid %s", key),
+			"/"+key, "decimal", fmt.Sprintf("%s: %v", key, err),
 		)
 	}
 	return raw, value, nil
-}
-
-// decimalGreater reports whether a is greater than b. decimal.Decimal.Cmp
-// rescales one operand by ten to the gap between their exponents, which a
-// bound such as 1e2147483647 makes enormous, so the signs and the places of
-// the leading digits decide first and Cmp only closes a gap no wider than the
-// operands' own digits.
-func decimalGreater(a, b decimal.Decimal) bool {
-	if a.Sign() != b.Sign() {
-		return a.Sign() > b.Sign()
-	}
-	if a.Sign() == 0 {
-		return false
-	}
-	if aPlace, bPlace := leadingDigitPlace(a), leadingDigitPlace(b); aPlace != bPlace {
-		return (aPlace > bPlace) == (a.Sign() > 0)
-	}
-	return a.GreaterThan(b)
-}
-
-// leadingDigitPlace returns the exponent of the least power of ten above the
-// magnitude of the non-zero d: its digit count plus its exponent.
-func leadingDigitPlace(d decimal.Decimal) int64 {
-	coefficient := d.Coefficient()
-	return int64(len(coefficient.Abs(coefficient).String())) + int64(d.Exponent())
 }
 
 func timeRangeFromQuery(
@@ -382,52 +369,6 @@ func timeFromQuery(q url.Values, key string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("invalid %s", key)
 	}
 	return value.UTC(), nil
-}
-
-var assetSortKeys = map[string]struct{}{
-	"assetClass": {},
-	"code":       {},
-	"title":      {},
-}
-
-var assetClassSortKeys = map[string]struct{}{
-	"assetCount": {},
-	"code":       {},
-	"title":      {},
-}
-
-var policySortKeys = map[string]struct{}{
-	"account":      {},
-	"accountGroup": {},
-	"asset":        {},
-	"lowerBound":   {},
-	"maxNotional":  {},
-	"maxOrders":    {},
-	"maxPosition":  {},
-	"maxQuantity":  {},
-	"policy":       {},
-	"scope":        {},
-	"upperBound":   {},
-}
-
-var balanceSortKeys = map[string]struct{}{
-	"account":     {},
-	"asset":       {},
-	"available":   {},
-	"held":        {},
-	"incoming":    {},
-	"realizedPnl": {},
-	"updatedAt":   {},
-}
-
-var adjustmentSortKeys = map[string]struct{}{
-	"account":   {},
-	"asset":     {},
-	"at":        {},
-	"principal": {},
-	"source":    {},
-	"status":    {},
-	"type":      {},
 }
 
 func accountListFilterFromQuery(q url.Values) (store.AccountListFilter, error) {
@@ -501,6 +442,10 @@ func orderListFilterFromQuery(q url.Values) (store.OrderListFilter, error) {
 	if err != nil {
 		return store.OrderListFilter{}, err
 	}
+	source, err := sourceFromQuery(q)
+	if err != nil {
+		return store.OrderListFilter{}, err
+	}
 	baseAsset := store.ExactTextMatcher(q.Get("baseAsset"))
 	quoteAsset := store.ExactTextMatcher(q.Get("quoteAsset"))
 	side, err := orderSideFromQuery(q)
@@ -534,7 +479,7 @@ func orderListFilterFromQuery(q url.Values) (store.OrderListFilter, error) {
 	filter := store.OrderListFilter{
 		Venue:      venue,
 		Account:    domain.AccountID(q.Get("account")),
-		Source:     domain.Source(q.Get("source")),
+		Source:     source,
 		Side:       side,
 		Status:     status,
 		BaseAsset:  baseAsset,
@@ -584,7 +529,7 @@ func balanceListFilterFromQuery(q url.Values) (store.BalanceListFilter, error) {
 	if err != nil {
 		return store.BalanceListFilter{}, err
 	}
-	sortSpec, err := sortSpecFromQuery(q, balanceSortKeys)
+	sortSpec, err := sortSpecFromQuery(q, store.BalanceSortKeys())
 	if err != nil {
 		return store.BalanceListFilter{}, err
 	}
@@ -613,9 +558,12 @@ func balanceListFilterFromQuery(q url.Values) (store.BalanceListFilter, error) {
 		filter.GroupCode = &groupCode
 	}
 	if err := filter.Validate(); err != nil {
-		return store.BalanceListFilter{}, domain.NewValidationError(
-			"/realizedPnlCurrency", "required", err.Error(),
-		)
+		if errors.Is(err, store.ErrCurrencyRequired) {
+			return store.BalanceListFilter{}, domain.NewValidationError(
+				"/realizedPnlCurrency", "required", err.Error(),
+			)
+		}
+		return store.BalanceListFilter{}, err
 	}
 	return filter, nil
 }
@@ -681,7 +629,11 @@ func sourceFromQuery(q url.Values) (domain.Source, error) {
 	case "", "all":
 		return "", nil
 	default:
-		return domain.Source(raw), nil
+		source := domain.Source(raw)
+		if err := domain.ValidateSource(source); err != nil {
+			return "", err
+		}
+		return source, nil
 	}
 }
 
@@ -798,7 +750,7 @@ func assetClassListFilterFromQuery(q url.Values) (store.AssetClassListFilter, er
 	if err != nil {
 		return store.AssetClassListFilter{}, err
 	}
-	sortSpec, err := sortSpecFromQuery(q, assetClassSortKeys)
+	sortSpec, err := sortSpecFromQuery(q, store.AssetClassSortKeys())
 	if err != nil {
 		return store.AssetClassListFilter{}, err
 	}
@@ -823,7 +775,7 @@ func assetListFilterFromQuery(q url.Values) (store.AssetListFilter, error) {
 	if err != nil {
 		return store.AssetListFilter{}, err
 	}
-	sortSpec, err := sortSpecFromQuery(q, assetSortKeys)
+	sortSpec, err := sortSpecFromQuery(q, store.AssetSortKeys())
 	if err != nil {
 		return store.AssetListFilter{}, err
 	}
@@ -909,7 +861,7 @@ func policyListFilterFromQuery(q url.Values) (store.PolicyListFilter, error) {
 			return store.PolicyListFilter{}, err
 		}
 	}
-	sortSpec, err := sortSpecFromQuery(q, policySortKeys)
+	sortSpec, err := sortSpecFromQuery(q, store.PolicySortKeys())
 	if err != nil {
 		return store.PolicyListFilter{}, err
 	}
@@ -952,7 +904,7 @@ func adjustmentListFilterFromQuery(q url.Values) (store.AdjustmentListFilter, er
 	if err != nil {
 		return store.AdjustmentListFilter{}, err
 	}
-	sortSpec, err := sortSpecFromQuery(q, adjustmentSortKeys)
+	sortSpec, err := sortSpecFromQuery(q, store.AdjustmentSortKeys())
 	if err != nil {
 		return store.AdjustmentListFilter{}, err
 	}

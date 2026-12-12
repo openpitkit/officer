@@ -38,7 +38,6 @@
     },
     "currency": {
       "label": "CCY",
-      "placeholder": "USD",
       "ariaLabel": "Currency for the {{field}} threshold",
       "required": "Select the currency the threshold is given in. This value is kept in each account's own currency, so it cannot be compared without one."
     }
@@ -46,6 +45,7 @@
   "balances": {
     "sectionLabel": "Balances",
     "columns": {
+      "shortProceeds": "Short proceeds",
       "account": "Account",
       "asset": "Asset",
       "available": "Available",
@@ -57,28 +57,36 @@
       "adjust": "Adjustment"
     },
     "columnDescriptions": {
-      "account": "This column shows the account that owns the balance row.",
-      "asset": "This column shows the asset held by the account.",
-      "available": "This column shows the immediately available balance.",
-      "held": "This column shows the balance currently reserved by pending activity.",
-      "incoming": "This column shows incoming balance that has not settled into availability yet.",
-      "avgEntryPrice": "This column shows the average entry price stored for the balance, in the account currency.",
-      "realizedPnl": "This column shows realized profit and loss recorded for the balance, in the account currency.",
-      "updated": "This column shows when the balance row was last updated.",
-      "adjust": "This column contains the row action for opening a position adjustment."
+      "shortProceeds": "Short-sale proceeds received in each currency, kept apart from free money. Their cost is in the account currency.",
+      "account": "Account these available, held, and incoming balances belong to.",
+      "asset": "All three balance amounts are in units of this asset.",
+      "available": "Amount of the asset available to use now.",
+      "held": "Amount of the asset held in reserve, whether reserved for open orders or set by a balance adjustment.",
+      "incoming": "Incoming amount of the asset pending receipt, including amounts set by a balance adjustment.",
+      "avgEntryPrice": "Average entry price per unit of the asset, in the account currency.",
+      "realizedPnl": "Realized P&L for this asset, in the account currency.",
+      "unrealizedPnl": "Unrealized P&L of the position at the current quote, in the account currency. Calculated when the list is loaded and not stored.",
+      "updated": "Time the balance was last changed.",
+      "adjust": "Action for opening a position adjustment."
     },
+    "proceedsCost": "Cost",
     "noAccountCurrencyHint": "The account sets no currency, so this value has no unit.",
     "pnlHalt": {
-      "missingFx": "P&L calculation stopped: a required FX quote is unavailable.",
+      "missingFx": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing.",
+      "missingFxNow": "P&L calculation stopped: a trade or a commission needed a quote to the account currency that was missing. Add the pair to a source under Market data, restart the feeds, wait for its quote, then set the realized P&L of the position and, if they are unknown, its average entry price and short proceeds cost.",
+      "missingQuote_one": "No quote for {{assets}} in {{currency}}, so the unrealized P&L is not calculated. Add the pair {{pairs}} to a source under Market data and restart the feeds.",
+      "missingQuote_other": "No quotes for {{assets}} in {{currency}}, so the unrealized P&L is not calculated. Add the pairs {{pairs}} to a source under Market data and restart the feeds.",
+      "missingCost": "The average entry price or the short proceeds cost is unknown, so the unrealized P&L is not calculated. Set it with an adjustment.",
       "missingAccountCurrency": "P&L calculation stopped: the account currency is unavailable.",
       "missingInitialPnl": "P&L calculation stopped: an authoritative initial P&L value is unavailable.",
-      "missingCostBasis": "P&L calculation stopped: the position cost basis is unavailable.",
+      "missingCostBasis": "P&L calculation stopped: the position cost basis or the cost of its short proceeds is unavailable.",
+      "missingCostBasisNow": "P&L calculation stopped: the position cost basis or the cost of its short proceeds is unavailable. With adjustments, set the average entry price and the short proceeds cost if they are unknown, then the realized P&L of the position. Then, if the realized P&L of the account has stopped too, reset it. The cost alone does not restart the calculation.",
       "arithmeticOverflow": "P&L calculation stopped: exact arithmetic exceeded the supported numeric range.",
       "unknown": "P&L calculation stopped by the engine."
     },
     "empty": {
       "title": "No balances",
-      "hint": "Use Adjust to seed spot-funds balances for an account and asset.",
+      "hint": "Use Adjustment to set opening balances for an account and asset.",
       "noMatching": "No matching balances",
       "noMatchingHint": "No balance matches the current filters."
     },
@@ -99,6 +107,16 @@
     "assetAriaLabel": "New adjustment asset"
   },
   "panel": {
+    "proceedsCurrency": "Short proceeds currency",
+    "currencyRequired": "Enter the short proceeds currency.",
+    "proceedsCost": "Short proceeds cost",
+    "proceedsCostHint": "For the whole resulting amount, in the account currency. To state only the cost, choose delta and enter 0.",
+    "proceedsAmountRequired": "Enter the short proceeds amount too.",
+    "proceedsCostWithoutAmount": "An absolute amount of 0 has no cost. Clear the cost, or choose delta to keep the amount.",
+    "proceedsCostNotApplied": "not applied: no short proceeds in {{currency}} remain",
+    "unknown": "Unknown",
+    "mismatch": "The returned adjustment does not match the request",
+    "uncertain": "Outcome unknown for {{account}} / {{asset}} at {{time}} ({{message}}). Check history before submitting again.",
     "open": "Adjustment",
     "openAriaLabel": "Open adjustment panel for {{account}} {{asset}}",
     "openAriaLabelUnnamed": "Open adjustment panel for {{asset}}",
@@ -111,7 +129,8 @@
     "boundsOptional": "Optional bounds for the submitted adjustment.",
     "keepCurrent": "Keep current",
     "noChange": "No change",
-    "invalidDecimal": "Invalid decimal",
+    "invalidDecimal": "Enter a number such as 0.5: a digit before and after the point, no commas or spaces.",
+    "invalidDecimalShort": "Invalid decimal",
     "noChangesError": "Enter at least one amount, average price, or bound.",
     "positionAmountRequired": "Enter a non-zero Available, Held, or Incoming value to create a position.",
     "resetAll": "Reset all",
@@ -145,15 +164,15 @@
       "externalId": "ID"
     },
     "columnDescriptions": {
-      "time": "This column shows when the adjustment request was recorded.",
-      "account": "This column shows the account targeted by the adjustment.",
-      "asset": "This column shows the asset targeted by the adjustment.",
-      "source": "This column shows whether the adjustment came from the panel, REST, MCP, or another source.",
-      "type": "This column shows what the adjustment books: a venue fee, a deposit, a withdrawal, or a manual correction.",
-      "request": "This column shows the requested balance, held, incoming, average-price, or realized-P&L change.",
-      "status": "This column shows whether the adjustment was accepted or rejected.",
-      "outcome": "This column shows the stored result or rejection summary.",
-      "externalId": "This column shows the immutable adjustment ID."
+      "time": "Time the request was logged, including rejected requests.",
+      "account": "Account whose balance the request would change.",
+      "asset": "Asset whose balance or P&L the request would change.",
+      "source": "Source of the request, such as the panel, the API, or MCP.",
+      "type": "Reason for the balance change, such as a venue fee, deposit, withdrawal, or manual correction.",
+      "request": "Requested changes or replacement values for balances, average entry price, or realized P&L.",
+      "status": "Recorded decision on the adjustment. An accepted adjustment can still trigger a P&L halt.",
+      "outcome": "Recorded result for an accepted adjustment or the reason for rejection.",
+      "externalId": "Permanent ID for finding this adjustment in the history."
     },
     "empty": {
       "title": "No adjustments",

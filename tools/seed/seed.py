@@ -1065,7 +1065,7 @@ def seed(base: str) -> None:
                 body["held"] = adj["held"]
             adj_resp = _post(
                 base,
-                f"/accounts/{url_id}/adjustments{_REJECT_MISSING_ACCOUNT}",
+                f"/accounts/{url_id}/adjustments{_REJECT_MISSING_ACCOUNT}&missingAsset=create",
                 body,
                 conflict_ok=False,
             )
@@ -1101,6 +1101,8 @@ def seed(base: str) -> None:
         resp_key = _LIMIT_RESP_KEYS[limit["kind"]]
         # Only an account-scoped limit names an account.
         query = _REJECT_MISSING_ACCOUNT if limit["account"] else ""
+        if limit["asset"]:
+            query += ("&" if query else "?") + "missingAsset=create"
         try:
             resp = _put(
                 base,

@@ -529,7 +529,7 @@ func TestEtoroInteger(t *testing.T) {
 		positive  bool
 	}{
 		{"9007199254740993", "9007199254740993", true},
-		{"1.0", "1", true}, {"1e3", "1000", true}, {"0", "0", false},
+		{"1.0", "1", true}, {"1e3", "", true}, {"0", "0", false},
 		{"1.5", "", true}, {"0", "", true}, {"-1", "", false}, {"", "", true},
 	} {
 		t.Run(fmt.Sprintf("%s/positive=%t", tc.raw, tc.positive), func(t *testing.T) {

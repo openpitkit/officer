@@ -15,11 +15,12 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AccountPnlResetSchedule,
+  AccountRealizedPnl,
   ResetAccountPnlConfirm,
 } from "@/components/AccountPnlReset";
 import {
@@ -29,7 +30,9 @@ import {
   resetRealizedAccountPnl,
 } from "@/api/accountPnlReset";
 import { accountRow, renderWithApi } from "@/test/apiClient";
+import releasedResult from "@/test/releasedAccountPnlReset.json";
 import i18n from "@/i18n";
+import { setAccountScope } from "@/lib/accountScope";
 vi.mock("@/api/accountPnlReset", () => ({
   fetchResetSchedule: vi.fn(),
   recoverResetSchedule: vi.fn(),
@@ -44,8 +47,33 @@ beforeEach(async () => {
     runtimeError: "",
   });
 });
+describe("AccountRealizedPnl", () => {
+  it.each([
+    ["12.50", "+12.50", "+12.5", "pos"],
+    ["0.00", "0.00", "0", "flat"],
+    ["100", "+100", "+100", "pos"],
+    ["-0.10", "-0.10", "-0.1", "neg"],
+  ])(
+    "shows %s as %s, and as %s in single-account mode, in one colour",
+    (pnl, shown, single, tone) => {
+      const account = accountRow("main", { pnl });
+      const view = renderWithApi(<AccountRealizedPnl account={account} />);
+      expect(screen.getByText(shown)).toHaveClass(`text-[var(--pnl-${tone})]`);
+      view.unmount();
+
+      setAccountScope({
+        accounts: false,
+        account: "main",
+        accountPnlReset: false,
+      });
+      renderWithApi(<AccountRealizedPnl account={account} />);
+      expect(screen.getByText(single)).toHaveClass(`text-[var(--pnl-${tone})]`);
+    },
+  );
+});
+
 describe("account P&L force reset", () => {
-  it("rejects recurrence edits and keeps positive safe-count submit checks", async () => {
+  it("keeps a refused run count as typed and saves only a positive safe one", async () => {
     vi.mocked(fetchResetSchedule).mockResolvedValue({
       runtimeError: "",
       job: {
@@ -64,16 +92,48 @@ describe("account P&L force reset", () => {
     const input = await screen.findByLabelText(
       "Total successful runs, including the first",
     );
-    for (const value of ["-1", "1.5", "1,5", "1e2"]) {
-      fireEvent.change(input, { target: { value } });
-      expect(input).toHaveValue("2");
-    }
     const user = userEvent.setup();
-    for (const value of ["0", "9007199254740992", ""]) {
+    const wholeNumber = "Enter a whole number, such as 10: digits only.";
+    const positive = "Enter a positive whole number of successful runs.";
+    for (const [value, message] of [
+      ["-1", wholeNumber],
+      ["1.5", wholeNumber],
+      ["1,5", wholeNumber],
+      ["1e2", wholeNumber],
+      [" 3", wholeNumber],
+      ["01", positive],
+    ]) {
       fireEvent.change(input, { target: { value } });
+      expect(input).toHaveValue(value);
+      expect(input).toHaveAccessibleDescription(message);
+      expect(
+        within(input.parentElement!.parentElement!).getAllByText(message),
+      ).toHaveLength(1);
       await user.click(screen.getByRole("button", { name: "Save" }));
       expect(saveResetSchedule).not.toHaveBeenCalled();
     }
+    for (const value of ["0", "9007199254740992", ""]) {
+      fireEvent.change(input, { target: { value } });
+      expect(input).toBeValid();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText(positive)).toBeVisible();
+      expect(saveResetSchedule).not.toHaveBeenCalled();
+    }
+    vi.mocked(saveResetSchedule).mockResolvedValue({
+      job: null,
+      runtimeError: "",
+    });
+    fireEvent.change(input, { target: { value: "0" } });
+    await user.click(input);
+    await user.keyboard("{ArrowUp}");
+    expect(input).toHaveValue("1");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(saveResetSchedule).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ termination: { mode: "count", maxRuns: 1 } }),
+      ),
+    );
   });
   it("disables paused fields and edits the end datetime explicitly in UTC", async () => {
     const user = userEvent.setup();
@@ -256,7 +316,11 @@ describe("account P&L force reset", () => {
           error: "effects uncertain",
           result: {
             skippedReason: "",
-            accounts: [{ account: "desk", error: "account unavailable" }],
+            selected: 10000,
+            applied: 8860,
+            alreadyRecorded: 140,
+            failed: 1000,
+            durationMs: 600,
           },
         },
       },
@@ -269,7 +333,11 @@ describe("account P&L force reset", () => {
     expect(
       (await screen.findAllByText("Interrupted", { exact: false }))[0],
     ).toBeVisible();
-    expect(screen.getByText("desk: account unavailable")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Realized P&L reset on 8860 of 10000 accounts in 600 ms. Already recorded 140. Failed 1000.",
+      ),
+    ).toBeVisible();
     expect(recoverResetSchedule).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Retry occurrence" }));
     await waitFor(() =>
@@ -280,4 +348,63 @@ describe("account P&L force reset", () => {
       ),
     );
   });
+});
+
+describe("account P&L reset schedule split rights", () => {
+  it("neither requests nor renders the schedule when its read is denied", async () => {
+    renderWithApi(<AccountPnlResetSchedule />, {
+      auth: { can: (id) => id !== "account-pnl-reset-schedule.get" },
+    });
+
+    expect(screen.queryByText("Daily P&L reset")).toBeNull();
+    expect(fetchResetSchedule).not.toHaveBeenCalled();
+  });
+
+  it("shows the schedule status without Save when its save is denied", async () => {
+    renderWithApi(<AccountPnlResetSchedule />, {
+      auth: { can: (id) => id !== "account-pnl-reset-schedule.put" },
+    });
+
+    expect(await screen.findByText(/^Status:/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(
+      screen.getByRole("link", {
+        name: "Video guide on YouTube: counting losses per day",
+      }).previousElementSibling,
+    ).toBe(screen.getByRole("heading", { name: "Daily P&L reset" }));
+  });
+});
+
+it("keeps the editor readable with the released result", async () => {
+  const { decodeResetSchedule } = await vi.importActual<
+    typeof import("@/api/accountPnlReset")
+  >("@/api/accountPnlReset");
+  vi.mocked(fetchResetSchedule).mockResolvedValue(
+    decodeResetSchedule({
+      runtimeError: "",
+      job: {
+        id: "daily",
+        state: "ready",
+        revision: 1,
+        completedRuns: 0,
+        spec: {
+          schedule: { time: "09:00", timezone: "UTC" },
+          termination: { mode: "forever" },
+        },
+        next: { at: "2030-01-01T09:00:00Z" },
+        last: {
+          finishedAt: "2029-12-31T09:00:00Z",
+          outcome: "failed",
+          result: releasedResult,
+        },
+      },
+    }),
+  );
+  renderWithApi(<AccountPnlResetSchedule />);
+  expect(
+    await screen.findByText("2 accounts selected · Failed: 1"),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Already recorded/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/in \d+ ms/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
 });

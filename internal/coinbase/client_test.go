@@ -45,12 +45,13 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/secret"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 type testIdentity struct {
 	credentials Credentials
 	pem         string
-	redact      *strings.Replacer
+	redact      *secret.Redactor
 }
 
 func newIdentity(t *testing.T) testIdentity {
@@ -574,8 +575,8 @@ func TestResponseLimit(t *testing.T) {
 					}
 				} else {
 					var apiErr *APIError
-					if !errors.As(err, &apiErr) || *apiErr != (APIError{Status: status}) {
-						t.Error("oversize non-2xx response must return only APIError status")
+					if !errors.As(err, &apiErr) || *apiErr != (APIError{Status: status, Message: vendorhttp.ErrTruncated.Error()}) || body.read > vendorhttp.ErrorBodyLimit+1 {
+						t.Error("oversize non-2xx response must be bounded and marked truncated")
 					}
 				}
 				if body.read > maxResponseBytes+1 {

@@ -36,6 +36,7 @@ import {
   jsonResponse,
   renderWithApi,
   serving,
+  type RenderWithApiOptions,
   type Route,
 } from "@/test/apiClient";
 
@@ -47,7 +48,7 @@ const AGENT_TOKEN =
 const API_TOKEN = "pit_api_Lm4Ts9Qa2Xc7Vn1Bk6Hd3Wy8Pe5Rz0Gu2Jf7Os4Ni9w";
 const NEW_AGENT_TOKEN =
   "pit_officer_mcp_Hx4Wq7Lc2Tn9Pb1Kd6Rs3Vy8Fm5Gz0Ju2Ne7Oa4Ui9Q";
-const DOTS = "•".repeat(14);
+const DOTS = "*".repeat(16);
 const EXPOSED_TITLE =
   "Secrets stored before the master key was set must be considered exposed";
 const GUIDE_LEAD = "Do this in a terminal on this computer";
@@ -72,12 +73,14 @@ const signingOn: SigningKeysStatus = {
   keys: [
     {
       keyId: "old-key",
+      alg: "ed25519",
       fingerprint: "0000000000000000",
       createdAt: "2026-10-01T10:00:00Z",
       active: false,
     },
     {
       keyId: "active-key",
+      alg: "ed25519",
       fingerprint: FINGERPRINT,
       createdAt: "2026-10-15T14:10:00Z",
       active: true,
@@ -103,12 +106,14 @@ function renderStorage({
   signing = signingOn,
   access,
   routes = {},
+  auth,
 }: {
   storage?: CredentialStorage;
   signing?: SigningKeysStatus;
   /** Renders the Access section beside it under this access mode. */
   access?: AccessMode;
   routes?: Record<string, Route>;
+  auth?: RenderWithApiOptions["auth"];
 } = {}) {
   if (access !== undefined) {
     setPanelSession(access);
@@ -117,6 +122,7 @@ function renderStorage({
     [`GET ${API}/credential-storage`]: () => jsonResponse(storage),
     ...routes,
   });
+  const fetchSigningKeys = vi.fn().mockResolvedValue(signing);
   renderWithApi(
     <MemoryRouter>
       <AccessTokensProvider>
@@ -125,13 +131,12 @@ function renderStorage({
       </AccessTokensProvider>
     </MemoryRouter>,
     {
-      api: {
-        fetchSigningKeys: vi.fn().mockResolvedValue(signing),
-      },
+      api: { fetchSigningKeys },
       fetch: fetchMock as unknown as typeof fetch,
+      auth,
     },
   );
-  return { fetchMock };
+  return { fetchMock, fetchSigningKeys };
 }
 
 function row(name: string) {
@@ -216,7 +221,7 @@ describe("StorageSection", () => {
       const signingRow = row("Decision signing");
       expect(await within(signingRow).findByText(value)).toBeInTheDocument();
       expect(
-        within(signingRow).getByRole("link", { name: "Signing Keys" }),
+        within(signingRow).getByRole("link", { name: "Signing keys" }),
       ).toHaveAttribute("href", "/signing-keys");
     },
   );
@@ -303,7 +308,7 @@ describe("StorageSection", () => {
     expect(
       screen.getByRole("link", { name: "Trading connections" }),
     ).toHaveAttribute("href", "/trading-connections");
-    expect(screen.getByRole("link", { name: "Market Data" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Market data" })).toHaveAttribute(
       "href",
       "/market-data",
     );
@@ -314,7 +319,7 @@ describe("StorageSection", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      within(notice()).getByRole("link", { name: "Signing Keys" }),
+      within(notice()).getByRole("link", { name: "Signing keys" }),
     ).toHaveAttribute("href", "/signing-keys");
     // Open access holds no tokens to regenerate.
     expect(
@@ -389,11 +394,10 @@ describe("StorageSection", () => {
       within(dialog).getByRole("button", { name: "Regenerate" }),
     );
 
-    expect(
-      await within(row("Agent token · MCP")).findByText(
-        `pit_officer_mcp_Hx4W${DOTS}Ui9Q`,
-      ),
-    ).toBeInTheDocument();
+    const agent = within(row("Agent token · MCP"));
+    expect(await agent.findByText(DOTS)).toBeInTheDocument();
+    await user.click(agent.getByRole("button", { name: "Show" }));
+    expect(await agent.findByText(NEW_AGENT_TOKEN)).toBeInTheDocument();
     expect(
       fetchMock.mock.calls.filter(
         ([url, init]) =>
@@ -401,5 +405,71 @@ describe("StorageSection", () => {
           `POST ${API}/access/tokens/agent/regenerate`,
       ),
     ).toHaveLength(1);
+  });
+});
+
+describe("StorageSection split rights", () => {
+  const denying = (...denied: string[]) => ({
+    can: (id: string) => !denied.includes(id),
+  });
+
+  it("sends no storage read and shows no encryption row when credential-storage.get is denied", async () => {
+    const { fetchMock } = renderStorage({
+      auth: denying("credential-storage.get"),
+    });
+
+    expect(await screen.findByText("Decision signing")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: "Encryption" })).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it.each(["signing.keys.list.get", "signing.config.get"])(
+    "sends no signing read and shows no signing row when %s is denied",
+    async (denied) => {
+      const { fetchSigningKeys } = renderStorage({ auth: denying(denied) });
+
+      expect(
+        await within(row("Encryption")).findByText(/^On · sealed/),
+      ).toBeInTheDocument();
+      expect(fetchSigningKeys).not.toHaveBeenCalled();
+      expect(
+        screen.queryByRole("group", { name: "Decision signing" }),
+      ).toBeNull();
+      expect(row("Account mode")).toBeInTheDocument();
+    },
+  );
+
+  it("drops the token sentence and its buttons from the notice when access.tokens.regenerate.post is denied", async () => {
+    renderStorage({
+      storage: { ...sealed, resealedSecrets: 2 },
+      access: "token",
+      routes: tokenAccessRoutes(),
+      auth: denying("access.tokens.regenerate.post"),
+    });
+
+    expect(await screen.findByText(EXPOSED_TITLE)).toBeInTheDocument();
+    expect(await screen.findByText("Agent token · MCP")).toBeInTheDocument();
+    expect(within(notice()).queryByText(TOKENS_SENTENCE)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Regenerate" })).toBeNull();
+    // The rest of the notice stays.
+    expect(
+      within(notice()).getByRole("link", { name: "Signing keys" }),
+    ).toBeInTheDocument();
+  });
+
+  it("drops the token sentence from the notice and sends no token read when access.tokens.get is denied", async () => {
+    const { fetchMock } = renderStorage({
+      storage: { ...sealed, resealedSecrets: 2 },
+      access: "token",
+      routes: tokenAccessRoutes(),
+      auth: denying("access.tokens.get"),
+    });
+
+    expect(await screen.findByText(EXPOSED_TITLE)).toBeInTheDocument();
+    expect(within(notice()).queryByText(TOKENS_SENTENCE)).toBeNull();
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url.includes("/access/tokens/")),
+    ).toHaveLength(0);
   });
 });

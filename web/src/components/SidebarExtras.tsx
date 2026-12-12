@@ -48,7 +48,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { useApiClient } from "@/framework";
+import { useApiClient, useCan } from "@/framework";
 import { checkSession } from "@/lib/panelSession";
 import { cn } from "@/lib/utils";
 
@@ -63,8 +63,10 @@ export function RestartRequiredNavEntry() {
 function RestartRequiredNavIndicator() {
   const { t } = useTranslation();
   const { close, collapsed } = useSidebar();
-  const { load } = useMarketData();
-  const restartRequired = load.state === "ready" && load.data.restartRequired;
+  const canList = useCan()("market-data.list.get");
+  const { load } = useMarketData(canList);
+  const restartRequired =
+    canList && load.state === "ready" && load.data.restartRequired;
   if (!restartRequired) {
     return null;
   }
@@ -180,8 +182,9 @@ export function SensitiveDataNavEntry() {
 
 function SensitiveDataNavPlaque() {
   const { t } = useTranslation();
-  const { load } = useCredentialStorage();
-  if (!storesPlaintextKeys(load)) {
+  const canRead = useCan()("credential-storage.get");
+  const { load } = useCredentialStorage(canRead);
+  if (!canRead || !storesPlaintextKeys(load)) {
     return null;
   }
   return (
@@ -297,9 +300,19 @@ export function AboutNavEntry() {
             <div className="text-[0.6875rem] font-bold uppercase tracking-[0.07em] text-muted">
               {t("about.copyrightLabel")}
             </div>
-            <div className="mt-1 text-text">{t("about.copyright")}</div>
+            <div className="mt-1 text-text">
+              {t("about.copyright")}{" "}
+              <a
+                href="https://github.com/openpitkit/officer/blob/main/OWNERS"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-block text-accent underline underline-offset-4"
+              >
+                {t("about.ownersLink")}
+              </a>
+            </div>
           </div>
-          <ProductLinks />
+          <ProductLinks variant="about" />
           <Button asChild variant="outline" className="w-full">
             <Link to="/setup">
               <Info />

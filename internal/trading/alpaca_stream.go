@@ -120,7 +120,7 @@ func (c *alpacaConnector) stream(ctx context.Context, out chan<- fwtrading.Event
 	}
 	defer func() {
 		if err := conn.CloseNow(); err != nil {
-			slog.Debug("alpaca: close stream connection", "connection", c.externalID, "error", err)
+			slog.Debug("alpaca: close stream connection", "connection", c.externalID, "error", c.redact.Replace(err.Error()))
 		}
 	}()
 	if err := alpaca.WriteStreamAuth(handshakeCtx, conn, c.credentials); err != nil {

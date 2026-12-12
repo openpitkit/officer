@@ -18,6 +18,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"go.openpit.dev/officer/framework/backend"
@@ -105,7 +106,12 @@ func handlePutRateLimit(svc backend.ControlPlane, write domain.LimitWrite, statu
 			httpx.WriteErr(w, err)
 			return
 		}
-		persisted, err := svc.PutRateLimit(r.Context(), limit, write, missing)
+		missingAsset, err := missingAssetQuery(r, limit.Asset)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		persisted, err := svc.PutRateLimit(r.Context(), limit, write, missing, missingAsset)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return
@@ -133,7 +139,12 @@ func handlePutOrderSizeLimit(svc backend.ControlPlane, write domain.LimitWrite, 
 			httpx.WriteErr(w, err)
 			return
 		}
-		persisted, err := svc.PutOrderSizeLimit(r.Context(), limit, write, missing)
+		missingAsset, err := missingAssetQuery(r, limit.Asset)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		persisted, err := svc.PutOrderSizeLimit(r.Context(), limit, write, missing, missingAsset)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return
@@ -160,7 +171,12 @@ func handlePutPositionLimit(svc backend.ControlPlane, write domain.LimitWrite, s
 			httpx.WriteErr(w, err)
 			return
 		}
-		persisted, err := svc.PutPositionLimit(r.Context(), limit, write, missing)
+		missingAsset, err := missingAssetQuery(r, limit.Asset)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		persisted, err := svc.PutPositionLimit(r.Context(), limit, write, missing, missingAsset)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return
@@ -238,3 +254,84 @@ func handleDeleteLimit(svc backend.ControlPlane) http.HandlerFunc {
 // GET /api/v1/audit[?account=&asset=&source=&actions=&category=&limit=100].
 // account, asset, and source narrow the trail. An explicit ?actions=a,b include
 // list wins; otherwise ?category selects control, trading, or all actions.
+
+// handleGetDuplicateOrders returns the realm-wide duplicate order limit.
+func handleGetDuplicateOrders(svc backend.ControlPlane) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		raw, exists, err := svc.Setting(r.Context(), domain.SettingKeyDuplicateOrders)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		limit, err := domain.StoredDuplicateOrderLimit(raw, exists)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, limit)
+	}
+}
+
+// handlePutDuplicateOrders replaces the limit or explicitly disables it.
+func handlePutDuplicateOrders(svc backend.ControlPlane) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Enabled   *bool  `json:"enabled"`
+			Threshold *int   `json:"threshold"`
+			WindowMS  *int64 `json:"windowMs"`
+		}
+		body := httpx.DecodeBodyWithRaw(w, r, &req)
+		if body == nil {
+			return
+		}
+		if req.Enabled == nil {
+			httpx.WriteErr(w, domain.NewValidationError("/enabled", "required", "enabled is required"))
+			return
+		}
+		limit := domain.DuplicateOrderLimit{Enabled: *req.Enabled}
+		if limit.Enabled {
+			if req.Threshold == nil {
+				httpx.WriteErr(w, domain.NewValidationError("/threshold", "required", "threshold is required when enabled"))
+				return
+			}
+			if req.WindowMS == nil {
+				httpx.WriteErr(w, domain.NewValidationError("/windowMs", "required", "windowMs is required when enabled"))
+				return
+			}
+			limit.Threshold = *req.Threshold
+			limit.WindowMS = *req.WindowMS
+		} else {
+			// Even an explicit null conflicts with disabling the guard.
+			var present struct {
+				Threshold json.RawMessage `json:"threshold"`
+				WindowMS  json.RawMessage `json:"windowMs"`
+			}
+			if err := json.Unmarshal(body, &present); err != nil {
+				httpx.WriteErr(w, err)
+				return
+			}
+			if present.Threshold != nil {
+				httpx.WriteErr(w, domain.NewValidationError("/threshold", "conflict", "omit threshold when disabled"))
+				return
+			}
+			if present.WindowMS != nil {
+				httpx.WriteErr(w, domain.NewValidationError("/windowMs", "conflict", "omit windowMs when disabled"))
+				return
+			}
+		}
+		if err := limit.Validate(); err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		raw, err := json.Marshal(limit)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		if err := svc.SetSetting(r.Context(), domain.SettingKeyDuplicateOrders, string(raw)); err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, limit)
+	}
+}

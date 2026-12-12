@@ -47,6 +47,13 @@ import (
 // answered with 201 Created and an unblocked entity. Leniency stays acceptable
 // for reads; for a mutation the acknowledged effect must be the requested one.
 func DecodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return decodeBody(w, r, dst, false) != nil
+}
+
+// DecodeBodyWithRaw applies DecodeBody's checks and returns the original JSON
+// for presence checks that must distinguish omitted members from null.
+// A nil result means the response has already been written.
+func DecodeBodyWithRaw(w http.ResponseWriter, r *http.Request, dst any) json.RawMessage {
 	return decodeBody(w, r, dst, false)
 }
 
@@ -58,7 +65,7 @@ func DecodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 func DecodeBodyAllowUnknownFields(
 	w http.ResponseWriter, r *http.Request, dst any,
 ) bool {
-	return decodeBody(w, r, dst, true)
+	return decodeBody(w, r, dst, true) != nil
 }
 
 // ValidJSONUnicode reports whether raw uses valid UTF-8 and every JSON \u
@@ -137,24 +144,24 @@ func jsonUTF16CodeUnit(raw []byte) (uint16, bool) {
 
 func decodeBody(
 	w http.ResponseWriter, r *http.Request, dst any, allowUnknownFields bool,
-) bool {
+) json.RawMessage {
 	decoder := json.NewDecoder(r.Body)
 	var raw json.RawMessage
 	if err := decoder.Decode(&raw); err != nil {
 		WriteBadRequestProblem(w, decodeBodyMessage(err), "malformed_json")
-		return false
+		return nil
 	}
 	if !ValidJSONUnicode(raw) {
 		WriteBadRequestProblem(w, "invalid JSON", "malformed_json")
-		return false
+		return nil
 	}
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		WriteValidationProblem(w, "request body must not be null", "", "non_null")
-		return false
+		return nil
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		WriteBadRequestProblem(w, "invalid JSON", "malformed_json")
-		return false
+		return nil
 	}
 	valueDecoder := json.NewDecoder(bytes.NewReader(raw))
 	if !allowUnknownFields {
@@ -163,9 +170,9 @@ func decodeBody(
 	if err := valueDecoder.Decode(dst); err != nil {
 		detail, pointer, constraint := decodeBodyValidation(err, raw, dst)
 		WriteValidationProblem(w, detail, pointer, constraint)
-		return false
+		return nil
 	}
-	return true
+	return raw
 }
 
 // Bounds of a JSON Pointer built from a request body: the most segments and the
@@ -220,6 +227,7 @@ func unknownJSONPointer(raw []byte, dst any, field string) string {
 // jsonPointerFrame is one open object or array while typeErrorPointer walks
 // the tokens of a request body; current names the child being read.
 type jsonPointerFrame struct {
+	keys      []string
 	object    bool
 	expectKey bool
 	index     int
@@ -243,6 +251,22 @@ func (f *jsonPointerFrame) current() string {
 // for a value that is not found at the offset, and for a pointer beyond the
 // bounds of unknownJSONPointer.
 func typeErrorPointer(raw []byte, offset int64) string {
+	pointer, err := walkBody(raw, offset)
+	if err != nil {
+		return ""
+	}
+	return pointer
+}
+
+// CheckUniqueMembers rejects repeated object keys before the decoded
+// values can be used. The decoder merges objects even across case variants.
+func CheckUniqueMembers(raw json.RawMessage) error {
+	_, err := walkBody(raw, 0)
+	return err
+}
+
+// A positive offset locates a type error. Zero checks the entire body.
+func walkBody(raw []byte, offset int64) (string, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var stack []jsonPointerFrame
@@ -259,15 +283,26 @@ func typeErrorPointer(raw []byte, offset int64) string {
 	}
 	for {
 		token, err := decoder.Token()
+		if err == io.EOF {
+			return "", nil
+		}
 		if err != nil {
-			return ""
+			return "", err
 		}
 		delim, isDelim := token.(json.Delim)
 		if len(stack) > 0 && !isDelim {
 			if top := &stack[len(stack)-1]; top.object && top.expectKey {
 				key, ok := token.(string)
 				if !ok {
-					return ""
+					return "", nil
+				}
+				if offset == 0 {
+					for _, prior := range top.keys {
+						if strings.EqualFold(prior, key) {
+							return "", domain.NewValidationError("", "duplicate_member", "repeated JSON member: "+key)
+						}
+					}
+					top.keys = append(top.keys, key)
 				}
 				top.key, top.expectKey = key, false
 				continue
@@ -275,7 +310,7 @@ func typeErrorPointer(raw []byte, offset int64) string {
 		}
 		if isDelim && (delim == ']' || delim == '}') {
 			if len(stack) == 0 {
-				return ""
+				return "", nil
 			}
 			stack = stack[:len(stack)-1]
 			valueEnded()
@@ -283,7 +318,7 @@ func typeErrorPointer(raw []byte, offset int64) string {
 		}
 		if decoder.InputOffset() == offset {
 			if len(stack) == 0 || len(stack) > maxJSONPointerDepth {
-				return ""
+				return "", nil
 			}
 			segments := make([]string, len(stack))
 			for index := range stack {
@@ -291,9 +326,9 @@ func typeErrorPointer(raw []byte, offset int64) string {
 			}
 			pointer := jsonPointerSegments(segments)
 			if len(pointer) > maxJSONPointerBytes {
-				return ""
+				return "", nil
 			}
-			return pointer
+			return pointer, nil
 		}
 		if isDelim {
 			stack = append(stack, jsonPointerFrame{object: delim == '{', expectKey: delim == '{'})
@@ -522,6 +557,9 @@ type PublicError struct {
 // other error maps to internal with "internal error" and its cause is logged
 // as an error. Callers do not log err again.
 func DescribeErr(err error) PublicError {
+	var missing domain.AccountMissingError
+	var ambiguous *backend.DestinationAmbiguousError
+	var dependents domain.HasDependentsError
 	var currencyBlocked domain.CurrencyChangeBlockedError
 	var pnlCurrencyMismatch domain.PnlBoundCurrencyMismatchError
 	switch {
@@ -545,6 +583,8 @@ func DescribeErr(err error) PublicError {
 		return PublicError{http.StatusUnprocessableEntity, "non_release_archive", domain.ErrNonReleaseArchive.Error()}
 	case errors.Is(err, domain.ErrNonReleaseConfirmation):
 		return PublicError{http.StatusForbidden, "non_release_confirmation_required", domain.ErrNonReleaseConfirmation.Error()}
+	case errors.Is(err, domain.ErrTradingMappingPending):
+		return PublicError{http.StatusConflict, "trading_mapping_pending", domain.ErrTradingMappingPending.Error()}
 	case errors.Is(err, domain.ErrTradingModeMismatch):
 		return PublicError{http.StatusConflict, "trading_mode_mismatch", domain.ErrTradingModeMismatch.Error()}
 	case errors.Is(err, domain.ErrTradingProviderUnavailable):
@@ -560,6 +600,9 @@ func DescribeErr(err error) PublicError {
 	case errors.Is(err, domain.ErrNoDestination):
 		return PublicError{http.StatusConflict, "no_destination", domain.ErrNoDestination.Error()}
 	case errors.Is(err, domain.ErrDestinationAmbiguous):
+		if !errors.As(err, &ambiguous) || ambiguous == nil || len(ambiguous.Candidates) == 0 {
+			break
+		}
 		return PublicError{http.StatusConflict, "destination_ambiguous", domain.ErrDestinationAmbiguous.Error()}
 	// The access refusals are matched before the generic forbidden and conflict
 	// cases, the narrower first, so a refusal that also wraps a broader one
@@ -591,9 +634,14 @@ func DescribeErr(err error) PublicError {
 	// A rejected missing account is matched before the generic not-found case so
 	// it keeps its own code and its structured account field.
 	case errors.Is(err, domain.ErrAccountMissing):
+		if !errors.As(err, &missing) || missing.Account == "" {
+			break
+		}
 		return PublicError{http.StatusNotFound, "account_missing", err.Error()}
 	case errors.As(err, new(domain.AssetMissingError)):
 		return PublicError{http.StatusNotFound, "asset_missing", err.Error()}
+	case errors.Is(err, domain.ErrMarketDataNotConfigured):
+		return PublicError{http.StatusConflict, "market_data_not_configured", err.Error()}
 	case errors.Is(err, domain.ErrNotFound):
 		return PublicError{http.StatusNotFound, "not_found", err.Error()}
 	case errors.Is(err, domain.ErrLimitExists):
@@ -601,6 +649,9 @@ func DescribeErr(err error) PublicError {
 	case errors.Is(err, domain.ErrAlreadyExists):
 		return PublicError{http.StatusConflict, "conflict", err.Error()}
 	case errors.Is(err, domain.ErrHasDependents):
+		if !errors.As(err, &dependents) || len(dependents.Dependents) == 0 {
+			break
+		}
 		return PublicError{http.StatusConflict, "has_dependents", domain.ErrHasDependents.Error()}
 	case errors.Is(err, domain.ErrTerminalOrder):
 		return PublicError{http.StatusConflict, "terminal_order", domain.ErrTerminalOrder.Error()}
@@ -609,13 +660,13 @@ func DescribeErr(err error) PublicError {
 	case errors.Is(err, domain.ErrApprovalRequired):
 		return PublicError{http.StatusConflict, "approval_required", err.Error()}
 	case errors.As(err, &currencyBlocked):
-		// Only these scopes have a structured target on the wire; any other
-		// scope reports a plain conflict.
+		if currencyBlocked.TargetID == "" {
+			break
+		}
 		switch currencyBlocked.Scope {
 		case domain.ScopeAccount, domain.ScopeAccountGroup:
 			return PublicError{http.StatusConflict, "currency_change_blocked", err.Error()}
 		}
-		return PublicError{http.StatusConflict, "conflict", err.Error()}
 	case errors.Is(err, domain.ErrAuditIdentityUnavailable):
 		return PublicError{http.StatusConflict, "audit_identity_unavailable", "audit target identity unavailable"}
 	case errors.Is(err, domain.ErrConflict):
@@ -626,13 +677,10 @@ func DescribeErr(err error) PublicError {
 		return PublicError{http.StatusNotImplemented, "not_implemented", err.Error()}
 	case errors.Is(err, domain.ErrUpstream):
 		slog.Warn("upstream provider request failed", "error", err)
-		return PublicError{http.StatusBadGateway, "upstream",
-			"The provider couldn't complete the request. " +
-				"Check your provider access and the request, then try again."}
-	default:
-		slog.Error("unhandled internal error serving request", "error", err)
-		return PublicError{http.StatusInternalServerError, "internal", "internal error"}
+		return PublicError{http.StatusBadGateway, "upstream", "The provider couldn't complete the request."}
 	}
+	slog.Error("unhandled internal error serving request", "error", err)
+	return PublicError{http.StatusInternalServerError, "internal", "internal error"}
 }
 
 // WriteErr writes the response that DescribeErr maps err to, with every header
@@ -721,6 +769,7 @@ func setCarriedHeaders(header http.Header, err error) {
 // TradingDestinationDTO is the wire representation shared by destination lists
 // and destination-ambiguous errors.
 type TradingDestinationDTO struct {
+	VolumeOrders bool               `json:"volumeOrders"`
 	Connection   string             `json:"connection"`
 	Label        string             `json:"label"`
 	Provider     string             `json:"provider"`
@@ -737,7 +786,8 @@ func ToTradingDestinationDTOs(in []backend.TradingDestinationStatus) []TradingDe
 	out := make([]TradingDestinationDTO, 0, len(in))
 	for _, d := range in {
 		out = append(out, TradingDestinationDTO{
-			Connection: d.Connection.String(), Label: d.Label, Provider: d.Provider,
+			VolumeOrders: d.VolumeOrders,
+			Connection:   d.Connection.String(), Label: d.Label, Provider: d.Provider,
 			Mode: d.Mode, Enabled: d.Enabled, VenueAccount: d.VenueAccount,
 			State: d.State, Error: d.Error,
 		})
@@ -754,6 +804,7 @@ type TradingDTO struct {
 
 // TradingProviderDTO is one trading provider and the capabilities it offers.
 type TradingProviderDTO struct {
+	VolumeOrders    bool   `json:"volumeOrders"`
 	ExecutionPolicy bool   `json:"executionPolicy"`
 	Type            string `json:"type"`
 	Title           string `json:"title"`
@@ -811,8 +862,8 @@ func ToTradingDTO(status backend.TradingStatus) TradingDTO {
 	}
 	for _, p := range status.Providers {
 		out.Providers = append(out.Providers, TradingProviderDTO{
-			ExecutionPolicy: p.ExecutionPolicy,
-			Type:            p.Type, Title: p.Title, VenueAccounts: p.VenueAccounts,
+			ExecutionPolicy: p.ExecutionPolicy, VolumeOrders: p.VolumeOrders,
+			Type: p.Type, Title: p.Title, VenueAccounts: p.VenueAccounts,
 			VerifiesSymbols: p.VerifiesSymbols, SearchesSymbols: p.SearchesSymbols,
 			UnlinkedFees: p.UnlinkedFees, LiveOnly: p.LiveOnly,
 		})
@@ -923,15 +974,12 @@ func ToCredentialStorageDTO(storage backend.CredentialStorage) CredentialStorage
 }
 
 func describeDestinationAmbiguousErr(public PublicError, err error) any {
-	var destinations []backend.TradingDestinationStatus
 	var typed *backend.DestinationAmbiguousError
-	if errors.As(err, &typed) {
-		destinations = typed.Candidates
-	}
+	errors.As(err, &typed)
 	return map[string]any{
 		"error": map[string]any{
 			"code": public.Code, "message": public.Message,
-			"candidates": ToTradingDestinationDTOs(destinations),
+			"candidates": ToTradingDestinationDTOs(typed.Candidates),
 		},
 	}
 }
@@ -999,9 +1047,7 @@ func writeErrorBody(w http.ResponseWriter, status int, body any) {
 
 func describeHasDependentsErr(public PublicError, err error) any {
 	var typed domain.HasDependentsError
-	if !errors.As(err, &typed) {
-		typed = domain.HasDependentsError{}
-	}
+	errors.As(err, &typed)
 	dependents := make([]map[string]any, 0, len(typed.Dependents))
 	for _, dep := range typed.Dependents {
 		dependents = append(dependents, map[string]any{
@@ -1023,9 +1069,7 @@ func describeHasDependentsErr(public PublicError, err error) any {
 // client matches on structure rather than on the human-readable message.
 func describeAccountMissingErr(public PublicError, err error) any {
 	var typed domain.AccountMissingError
-	if !errors.As(err, &typed) {
-		typed = domain.AccountMissingError{}
-	}
+	errors.As(err, &typed)
 	return map[string]any{
 		"error": map[string]any{
 			"code":    public.Code,

@@ -289,6 +289,15 @@ func TestStreamOANDANonOKClosesBody(t *testing.T) {
 	if !body.closed {
 		t.Fatal("non-OK response body was not closed")
 	}
+
+	body = &trackingReadCloser{readErr: io.ErrUnexpectedEOF}
+	_, err = streamOANDA(context.Background(), "https://example.test/stream", "token")
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "401") {
+		t.Errorf("read error = %v, want HTTP 401 wrapping unexpected EOF", err)
+	}
+	if !body.closed {
+		t.Fatal("unreadable response body was not closed")
+	}
 }
 
 func TestOANDAConnector_ReconnectsWithBackoff(t *testing.T) {
@@ -372,6 +381,8 @@ func TestOANDAConnector_ReconnectsWithBackoff(t *testing.T) {
 
 func TestOANDAConnector_RetriesStreamOpenError(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeOANDASubscriptions(t, []fwmarketdata.Subscription{
 		{External: "EUR_USD", Base: testMarketDataAssetID("EUR"), Quote: testMarketDataAssetID("USD")},
@@ -385,7 +396,8 @@ func TestOANDAConnector_RetriesStreamOpenError(t *testing.T) {
 			if attempts == 1 {
 				return nil, wantErr
 			}
-			return nil, context.Canceled
+			cancel()
+			return nil, ctx.Err()
 		},
 		sleep:        func(context.Context, time.Duration) error { return nil },
 		reconnectMin: time.Millisecond,
@@ -398,7 +410,7 @@ func TestOANDAConnector_RetriesStreamOpenError(t *testing.T) {
 	}
 
 	ch := make(chan fwmarketdata.QuoteUpdate)
-	connector.run(context.Background(), subs, ch)
+	connector.run(ctx, subs, ch)
 	if attempts != 2 {
 		t.Fatalf("attempts = %d, want 2", attempts)
 	}
@@ -449,6 +461,8 @@ func TestOANDAConnector_IdleTimeoutClosesStream(t *testing.T) {
 
 func TestOANDAConnector_ResetsBackoffAfterRead(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeOANDASubscriptions(t, []fwmarketdata.Subscription{
 		{External: "EUR_USD", Base: testMarketDataAssetID("EUR"), Quote: testMarketDataAssetID("USD")},
@@ -476,7 +490,8 @@ func TestOANDAConnector_ResetsBackoffAfterRead(t *testing.T) {
 			case 2:
 				return second, nil
 			default:
-				return nil, context.Canceled
+				cancel()
+				return nil, ctx.Err()
 			}
 		},
 		sleep: func(_ context.Context, delay time.Duration) error {
@@ -496,7 +511,7 @@ func TestOANDAConnector_ResetsBackoffAfterRead(t *testing.T) {
 
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	go func() {
-		connector.run(context.Background(), subs, ch)
+		connector.run(ctx, subs, ch)
 		close(ch)
 	}()
 
@@ -537,12 +552,16 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 type trackingReadCloser struct {
-	data   []byte
-	offset int
-	closed bool
+	readErr error
+	data    []byte
+	offset  int
+	closed  bool
 }
 
 func (b *trackingReadCloser) Read(p []byte) (int, error) {
+	if b.readErr != nil {
+		return 0, b.readErr
+	}
 	if b.offset >= len(b.data) {
 		return 0, io.EOF
 	}
@@ -582,4 +601,23 @@ func (b *blockingOANDABody) Read(p []byte) (int, error) {
 func (b *blockingOANDABody) Close() error {
 	b.closeOnce.Do(func() { close(b.closed) })
 	return nil
+}
+
+func TestStreamOANDABoundsWithoutTokenPrefix(t *testing.T) {
+	old := oandaHTTPClient
+	defer func() { oandaHTTPClient = old }()
+	token := "abcdef0123"
+	for _, prefix := range []int{oandaErrorBodyLimit - 5, oandaErrorBodyLimit - 20} {
+		body := &trackingReadCloser{data: []byte(strings.Repeat("x", prefix) + token + strings.Repeat("x", 40))}
+		oandaHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 401, Body: body, Header: make(http.Header), Request: r}, nil
+		})}
+		_, err := streamOANDA(context.Background(), "https://example.test/stream", token)
+		if err == nil || strings.Contains(err.Error(), "abcde") {
+			t.Fatalf("unsafe error: %v", err)
+		}
+		if !body.closed {
+			t.Fatal("body not closed")
+		}
+	}
 }

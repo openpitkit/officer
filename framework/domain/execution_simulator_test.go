@@ -142,6 +142,36 @@ func TestValidateTestExecutionPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	rule := domain.TestExecutionRule{Mask: mask, Mode: "execute", PriceVariant: "normal"}
+	for _, tc := range []struct{ value, constraint string }{
+		{"0", ""}, {"0.1", ""}, {"100", ""}, {"100.00", ""},
+		{"+1", ""}, {".5", ""}, {"5.", ""},
+		{".+5", "format"}, {"-0", "format"}, {"1_0", "format"},
+		{"0.0000000000000000000000000000000", "format"},
+		{"0.00000000000000000000000001", ""},
+		{"", "format"}, {"no", "format"}, {"1e-1", "format"},
+		{"-0.1", "range"}, {"100.0001", "range"},
+		{"9999999999999999999999999999999999999999999", "format"},
+		{" 1", "format"}, {"NaN", "format"},
+		{"0.000000000000000000000000001", "format"},
+		{"0.00000000000000000000000000001", "format"},
+	} {
+		t.Run("commission/"+tc.value, func(t *testing.T) {
+			candidate := rule
+			candidate.CommissionPercent = &tc.value
+			err := domain.ValidateTestExecutionPolicy(domain.TestExecutionPolicy{Rules: []domain.TestExecutionRule{candidate}})
+			if tc.constraint == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if !errors.Is(err, domain.ErrInvalid) || domain.ValidationPointer(err) != "/rules/0/commissionPercent" || domain.ValidationConstraint(err) != tc.constraint {
+				t.Fatalf("commission error = %v", err)
+			}
+			candidate.Mode, candidate.PriceVariant, candidate.Wait = "rest", "", infinite
+			if err := domain.ValidateTestExecutionPolicy(domain.TestExecutionPolicy{Rules: []domain.TestExecutionRule{candidate}}); domain.ValidationPointer(err) != "/rules/0/commissionPercent" || domain.ValidationConstraint(err) != "forbidden" {
+				t.Fatalf("infinite commission error = %v", err)
+			}
+		})
+	}
 	if err := domain.ValidateTestExecutionPolicy(domain.TestExecutionPolicy{Rules: []domain.TestExecutionRule{rule, rule}}); err != nil {
 		t.Fatalf("duplicates: %v", err)
 	}

@@ -21,13 +21,22 @@ export const DEFAULT_SEARCH_DEBOUNCE_MS = 300;
 
 export function useDebouncedValue<T>(value: T, delayMs: number): T {
   const [debounced, setDebounced] = useState(value);
+  if (delayMs === 0 && !Object.is(debounced, value)) {
+    setDebounced(value);
+  }
 
   useEffect(() => {
+    if (delayMs === 0) return;
     const timer = window.setTimeout(() => {
       setDebounced(value);
     }, delayMs);
     return () => window.clearTimeout(timer);
   }, [delayMs, value]);
 
-  return debounced;
+  return delayMs === 0 ? value : debounced;
+}
+
+/** Clearing a filter must take effect before a blocked poll can resume. */
+export function useDebouncedFilter(value: string): string {
+  return useDebouncedValue(value, value === "" ? 0 : DEFAULT_SEARCH_DEBOUNCE_MS);
 }

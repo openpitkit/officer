@@ -44,7 +44,8 @@ import (
 
 type partialResetHost struct {
 	node.PnlResetHost
-	fail bool
+	beforeReset func() error
+	fail        bool
 }
 
 // Cancellation happens after the real SQLite creation commit and before any
@@ -167,7 +168,7 @@ func TestScheduleRecoveryCompletesReadbackAfterCommittedCancellation(t *testing.
 		t.Run(action, func(t *testing.T) {
 			r, n, _, host, jobs := resetTaskFixture(t)
 			ctx := context.Background()
-			if _, err := n.CreateAccount(ctx, domain.Account{Code: "b", Currency: "USD"}, auth.SystemCaller()); err != nil {
+			if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "b", Currency: "USD"}, auth.SystemCaller(), domain.MissingAssetCreate); err != nil {
 				t.Fatal(err)
 			}
 			at := time.Date(2030, 1, 1, 9, 0, 0, 0, time.UTC)
@@ -222,7 +223,7 @@ func TestRestoreRejectsInvalidResultingResetDefinitionsBeforeCommit(t *testing.T
 						t.Fatal(err)
 					}
 				}
-				if _, err := n.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD"}, auth.SystemCaller()); err != nil {
+				if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, auth.SystemCaller(), domain.MissingAssetCreate); err != nil {
 					t.Fatal(err)
 				}
 				full := backup.Scope{All: true}
@@ -246,7 +247,7 @@ func TestRestoreRejectsInvalidResultingResetDefinitionsBeforeCommit(t *testing.T
 					incoming.Spec.Kind = "foreign_task"
 				}
 				archive := backup.NewArchive(time.Now(), "test", before.Manifest.Realm, full, backup.Data{ScheduledJobs: []scheduler.Job{incoming}}, backup.CredentialFormPlaintext)
-				_, _, err = n.RestoreBackup(ctx, archive, backup.RestoreOptions{Mode: mode, Scope: full}, auth.SystemCaller())
+				_, _, err = n.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{Mode: mode, Scope: full}, auth.SystemCaller())
 				if !errors.Is(err, domain.ErrInvalid) && !errors.Is(err, domain.ErrConflict) {
 					t.Errorf("invalid concrete restore accepted: %v", err)
 				}
@@ -273,12 +274,23 @@ func TestRestoreRejectsInvalidResultingResetDefinitionsBeforeCommit(t *testing.T
 	}
 }
 
-func (h *partialResetHost) ResetAccountPnl(ctx context.Context, code domain.AccountID, run string, caller domain.Caller) (domain.Account, error) {
-	if h.fail && code == "b" {
-		return domain.Account{}, errors.New("account b unavailable")
+func (h *partialResetHost) ResetAccountsPnl(ctx context.Context, accounts []domain.Account, run string, caller domain.Caller) (node.AccountBatchResult, error) {
+	if h.beforeReset != nil {
+		if err := h.beforeReset(); err != nil {
+			return node.AccountBatchResult{}, err
+		}
 	}
-	return h.PnlResetHost.ResetAccountPnl(ctx, code, run, caller)
+	if h.fail {
+		accounts = append([]domain.Account(nil), accounts...)
+		for i := range accounts {
+			if accounts[i].Code == "b" {
+				accounts[i].EngineAccountID = 0
+			}
+		}
+	}
+	return h.PnlResetHost.ResetAccountsPnl(ctx, accounts, run, caller)
 }
+
 func resetTaskFixture(t *testing.T) (*Runtime, node.Node, store.RealmStore, *partialResetHost, scheduler.Store) {
 	t.Helper()
 	ctx := context.Background()
@@ -292,7 +304,7 @@ func resetTaskFixture(t *testing.T) (*Runtime, node.Node, store.RealmStore, *par
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	n, _, err := node.NewLocalNode(ctx, domain.DefaultRealm, db, engine.NewOpenPitEngineBuildFunc(), func(err error) { t.Errorf("unexpected fatal: %v", err) })
+	n, _, err := node.NewLocalNode(ctx, domain.DefaultRealm, db, engine.NewOpenPitEngineBuildFunc(), func(err error) { t.Errorf("unexpected fatal: %v", err) }, node.WithBalanceSeedCheck(engine.CheckBalanceSeed))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,23 +326,68 @@ func resetTaskFixture(t *testing.T) (*Runtime, node.Node, store.RealmStore, *par
 }
 func taskFill(t *testing.T, n node.Node, code domain.AccountID, price string) {
 	t.Helper()
-	_, result, err := n.SubmitImmediate(context.Background(), domain.Order{Account: code, BaseAsset: "BTC", QuoteAsset: "USD", Side: domain.OrderSideSell, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: price, DropCopy: true}, domain.MissingAccountReject, auth.SystemCaller())
+	_, result, err := n.SubmitImmediate(context.Background(), node.NewMutationKey(), domain.Order{Account: code, BaseAsset: "BTC", QuoteAsset: "USD", Side: domain.OrderSideSell, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: price, DropCopy: true}, domain.MissingAccountReject, auth.SystemCaller(), nil)
 	if err != nil || result.Verdict != domain.VerdictAccept {
 		t.Fatalf("fill %+v %v", result, err)
 	}
 }
+func TestDailyResetArchiveDuringRun(t *testing.T) {
+	r, n, _, host, _ := resetTaskFixture(t)
+	ctx := context.Background()
+	caller := auth.SystemCaller()
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "before", Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "during", Currency: "USD"}, caller, domain.MissingAssetReject); err != nil {
+		t.Fatal(err)
+	}
+	archive := func(code domain.AccountID) error {
+		_, err := n.SetAccountArchived(ctx, node.NewMutationKey(), code, node.AccountStatusChange{Archived: true}, caller)
+		return err
+	}
+	if err := archive("before"); err != nil {
+		t.Fatal(err)
+	}
+	host.beforeReset = func() error { return archive("during") }
+	at := time.Date(2030, 1, 1, 9, 0, 0, 0, time.UTC)
+	job, err := r.worker.Add(ctx, scheduler.JobSpec{Kind: PnlResetKind, Config: []byte("{}"), Schedule: scheduler.Schedule{Kind: scheduler.Daily, StartAt: at, Time: "09:00", Timezone: "UTC"}, Termination: scheduler.Termination{Mode: scheduler.Count, MaxRuns: 1}}, scheduler.Ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.worker.Tick(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	done, err := r.worker.Get(ctx, job.ID)
+	if err != nil || done.Last == nil || done.State != scheduler.Completed {
+		t.Fatalf("archive during reset: %+v %v", done.Last, err)
+	}
+	var result PnlResetResult
+	if err := json.Unmarshal(done.Last.Result, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Applied != result.Selected || result.Failed != 0 {
+		t.Fatalf("archived outcomes: %+v", result)
+	}
+	for _, code := range []domain.AccountID{"before", "during"} {
+		row, _, err := n.GetAccountState(ctx, code)
+		if err != nil || !row.Archived || row.Pnl != "0" {
+			t.Fatalf("archived boundary: %+v %v", row, err)
+		}
+	}
+}
+
 func TestDailyResetPartialRetryRetainsSuccessfulAccountAfterRename(t *testing.T) {
 	r, n, st, host, _ := resetTaskFixture(t)
 	ctx := context.Background()
 	caller := auth.SystemCaller()
-	if _, err := n.CreateAsset(ctx, domain.Asset{Code: "BTC"}, caller); err != nil {
+	if _, err := n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "BTC"}, caller); err != nil {
 		t.Fatal(err)
 	}
 	for _, code := range []domain.AccountID{"a", "b"} {
-		if _, err := n.CreateAccount(ctx, domain.Account{Code: code, Currency: "USD"}, caller); err != nil {
+		if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: code, Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := n.ApplyAdjustment(ctx, code, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "2"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller); err != nil {
+		if _, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), code, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "2"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 		taskFill(t, n, code, "88")
@@ -357,26 +414,26 @@ func TestDailyResetPartialRetryRetainsSuccessfulAccountAfterRename(t *testing.T)
 		t.Fatalf("independent accounts a=%+v b=%+v", a, b)
 	}
 	taskFill(t, n, "a", "102")
-	if _, err := n.UpdateAccount(ctx, "a", domain.Account{Code: "renamed"}, caller); err != nil {
+	if _, err := n.UpdateAccount(ctx, node.NewMutationKey(), "a", domain.Account{Code: "renamed"}, caller); err != nil {
 		t.Fatal(err)
 	}
 	host.fail = false
 	// A full restore preserves both failed job progress and account-owned
 	// receipts, including the current code after rename.
 	scope := backup.Scope{Sections: backup.AllSections}
-	archive, err := n.ExportBackup(ctx, scope, caller)
+	archive, err := n.ExportBackup(ctx, node.NewMutationKey(), scope, caller)
 	if err != nil {
 		t.Fatal(err)
 	}
 	settings := backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}}
-	if _, err := n.ExportBackup(ctx, settings, caller); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "accounts_groups") {
+	if _, err := n.ExportBackup(ctx, node.NewMutationKey(), settings, caller); !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "accounts_groups") {
 		t.Fatalf("settings-only reset progress=%v", err)
 	}
-	if _, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{Mode: backup.RestoreModeReplaceAll, Scope: settings}, caller); !errors.Is(err, domain.ErrInvalid) {
+	if _, _, err := n.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{Mode: backup.RestoreModeReplaceAll, Scope: settings}, caller); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("settings-only restore=%v", err)
 	}
 	restored, target, targetStore, _, _ := resetTaskFixture(t)
-	if _, _, err := target.RestoreBackup(ctx, archive, backup.RestoreOptions{Mode: backup.RestoreModeReplaceAll, Scope: scope}, caller); err != nil {
+	if _, _, err := target.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{Mode: backup.RestoreModeReplaceAll, Scope: scope}, caller); err != nil {
 		t.Fatal(err)
 	}
 	r, n, st = restored, target, targetStore
@@ -411,14 +468,24 @@ func TestDailyResetPartialRetryRetainsSuccessfulAccountAfterRename(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	summaries := 0
 	resets := 0
 	for _, entry := range audit {
-		if entry.Action == domain.AuditActionResetAccountPnl {
+		if entry.Detail.Code == domain.AuditDetailResetAccountsPnl {
+			params := entry.Detail.Params
+			if entry.Source != domain.SourceSystem || params["selected"] != "2" || params["applied"] != "1" || params["durationMs"] == "" || (summaries == 0 && (params["failed"] != "0" || params["recorded"] != "1")) || (summaries == 1 && (params["failed"] != "1" || params["recorded"] != "0")) {
+				t.Fatalf("summary=%+v", entry)
+			}
+			summaries++
+		} else if entry.Action == domain.AuditActionResetAccountPnl {
 			resets++
 			if entry.Source != domain.SourceSystem {
 				t.Fatal("scheduled audit lost system source")
 			}
 		}
+	}
+	if summaries != 2 {
+		t.Fatalf("summaries=%d", summaries)
 	}
 	if resets != 2 {
 		t.Fatalf("successful reset audit rows=%d", resets)
@@ -445,18 +512,18 @@ func TestResetRuntimeReloadsAcrossRestoreAndDatabaseReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	scope := backup.Scope{Sections: backup.AllSections}
-	archive, err := n.ExportBackup(ctx, scope, caller)
+	archive, err := n.ExportBackup(ctx, node.NewMutationKey(), scope, caller)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{Mode: backup.RestoreModeReplaceAll, Scope: scope}, caller); err != nil {
+	if _, _, err := n.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{Mode: backup.RestoreModeReplaceAll, Scope: scope}, caller); err != nil {
 		t.Fatal(err)
 	}
 	state, err := r.Read(ctx)
 	if err != nil || state.RuntimeError != "" || state.Job == nil || state.Job.ID != initial.Job.ID {
 		t.Fatalf("restored runtime=%+v %v", state, err)
 	}
-	if _, err := n.ResetDatabase(ctx, caller); err != nil {
+	if _, err := n.ResetDatabase(ctx, node.NewMutationKey(), caller); err != nil {
 		t.Fatal(err)
 	}
 	state, err = r.Read(ctx)
@@ -469,7 +536,7 @@ func TestDailyResetSkipsMissedBoundaryWithoutSuccess(t *testing.T) {
 	r, n, st, _, _ := resetTaskFixture(t)
 	ctx := context.Background()
 	caller := auth.SystemCaller()
-	if _, err := n.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD"}, caller); err != nil {
+	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Minute)
@@ -515,7 +582,7 @@ func TestDailyResetSamplesCurrentTimeAfterBlockedPreparation(t *testing.T) {
 		t.Run(map[bool]string{false: "first_attempt", true: "explicit_retry"}[retry], func(t *testing.T) {
 			_, n, st, host, jobs := resetTaskFixture(t)
 			ctx := context.Background()
-			if _, err := n.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD"}, auth.SystemCaller()); err != nil {
+			if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, auth.SystemCaller(), domain.MissingAssetCreate); err != nil {
 				t.Fatal(err)
 			}
 			blocked := &blockedResetHistory{Store: jobs, entered: make(chan struct{}), release: make(chan struct{})}
@@ -577,7 +644,7 @@ func TestInsertMissingValidatesResultingResetDefinition(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive.Data.ScheduledJobs = []scheduler.Job{incoming}
-	if _, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{Mode: backup.RestoreModeInsertMissing, Scope: settings}, auth.SystemCaller()); err != nil {
+	if _, _, err := n.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{Mode: backup.RestoreModeInsertMissing, Scope: settings}, auth.SystemCaller()); err != nil {
 		t.Fatalf("skipped incoming definition incorrectly validated instead of retained receiver: %v", err)
 	}
 	got, err := r.Read(ctx)
@@ -589,14 +656,14 @@ func TestInsertMissingValidatesResultingResetDefinition(t *testing.T) {
 func TestDailyResetOverwriteRestoresEarlierFailureAndAccountEvidence(t *testing.T) {
 	r, n, st, host, _ := resetTaskFixture(t)
 	ctx, caller := context.Background(), auth.SystemCaller()
-	if _, err := n.CreateAsset(ctx, domain.Asset{Code: "BTC"}, caller); err != nil {
+	if _, err := n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "BTC"}, caller); err != nil {
 		t.Fatal(err)
 	}
 	for _, code := range []domain.AccountID{"a", "b"} {
-		if _, err := n.CreateAccount(ctx, domain.Account{Code: code, Currency: "USD"}, caller); err != nil {
+		if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: code, Currency: "USD"}, caller, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := n.ApplyAdjustment(ctx, code, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "3"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller); err != nil {
+		if _, err := n.ApplyAdjustment(ctx, node.NewMutationKey(), code, "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "BTC", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "3"}, AverageEntryPrice: "100"}, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 		taskFill(t, n, code, "88")
@@ -610,7 +677,7 @@ func TestDailyResetOverwriteRestoresEarlierFailureAndAccountEvidence(t *testing.
 	if _, _, err := r.worker.Tick(ctx, at); err != nil {
 		t.Fatal(err)
 	}
-	archive, err := n.ExportBackup(ctx, backup.Scope{All: true}, caller)
+	archive, err := n.ExportBackup(ctx, node.NewMutationKey(), backup.Scope{All: true}, caller)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -630,7 +697,7 @@ func TestDailyResetOverwriteRestoresEarlierFailureAndAccountEvidence(t *testing.
 	host.fail = false
 	retry()
 	taskFill(t, n, "b", "103")
-	if _, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{Mode: backup.RestoreModeOverwrite, Scope: backup.Scope{All: true}}, caller); err != nil {
+	if _, _, err := n.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{Mode: backup.RestoreModeOverwrite, Scope: backup.Scope{All: true}}, caller); err != nil {
 		t.Fatal(err)
 	}
 	b, _, err := st.GetAccount(ctx, "b")
@@ -659,7 +726,7 @@ func TestProgressFreeSettingsRestoreWithLiveResetReceipts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			account, err := n.CreateAccount(ctx, domain.Account{Code: "desk", Currency: "USD"}, caller)
+			account, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetCreate)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -667,15 +734,15 @@ func TestProgressFreeSettingsRestoreWithLiveResetReceipts(t *testing.T) {
 			if _, err := host.ResetAccountPnl(ctx, account.Code, runID, caller); err != nil {
 				t.Fatal(err)
 			}
-			full, err := n.ExportBackup(ctx, backup.Scope{All: true}, caller)
+			full, err := n.ExportBackup(ctx, node.NewMutationKey(), backup.Scope{All: true}, caller)
 			if err != nil {
 				t.Fatal(err)
 			}
 			settings := backup.Scope{Sections: []backup.Section{backup.SectionGeneralSettings}}
-			if _, err := n.ExportBackup(ctx, settings, caller); !errors.Is(err, domain.ErrInvalid) {
+			if _, err := n.ExportBackup(ctx, node.NewMutationKey(), settings, caller); !errors.Is(err, domain.ErrInvalid) {
 				t.Fatalf("operator export accepted omitted receipts: %v", err)
 			}
-			if _, _, err := n.RestoreBackup(ctx, full, backup.RestoreOptions{Mode: backup.RestoreModeOverwrite, Scope: settings}, caller); !errors.Is(err, domain.ErrInvalid) {
+			if _, _, err := n.RestoreBackup(ctx, node.NewMutationKey(), full, backup.RestoreOptions{Mode: backup.RestoreModeOverwrite, Scope: settings}, caller); !errors.Is(err, domain.ErrInvalid) {
 				t.Fatalf("incoming progress accepted omitted receipts: %v", err)
 			}
 			_, _, source, _, _ := resetTaskFixture(t)
@@ -683,7 +750,7 @@ func TestProgressFreeSettingsRestoreWithLiveResetReceipts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := n.RestoreBackup(ctx, archive, backup.RestoreOptions{Mode: backup.RestoreModeOverwrite, Scope: settings}, caller); err != nil {
+			if _, _, err := n.RestoreBackup(ctx, node.NewMutationKey(), archive, backup.RestoreOptions{Mode: backup.RestoreModeOverwrite, Scope: settings}, caller); err != nil {
 				t.Fatalf("progress-free settings restore refused due to live receipts: %v", err)
 			}
 			recorded, err := st.(store.AccountPnlResetStore).AccountPnlResetRecorded(ctx, account.EngineAccountID, runID)

@@ -18,22 +18,29 @@
 import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { cn } from "@/lib/utils";
+
 /** A link to an outside page as a small card; it opens in a new tab. */
 export function ExternalLinkCard({
   href,
   label,
   icon,
+  className,
 }: {
   href: string;
   label: string;
   icon?: ReactNode;
+  className?: string;
 }) {
   return (
     <a
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex items-center justify-between gap-3 rounded-card border border-border bg-surface-2 px-3 py-2 text-xs text-muted-lt transition-colors hover:border-border-hover hover:bg-card-hover-bg hover:text-accent"
+      className={cn(
+        "inline-flex items-center justify-between gap-3 rounded-card border border-border bg-surface-2 px-3 py-2 text-xs text-muted-lt transition-colors hover:border-border-hover hover:bg-card-hover-bg hover:text-accent",
+        className,
+      )}
     >
       <span>
         {icon}

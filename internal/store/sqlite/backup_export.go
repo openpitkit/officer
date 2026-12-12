@@ -26,10 +26,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // exportAssets lists every asset as a portable archive asset (engine id
@@ -58,6 +60,7 @@ func (r *realmStore) exportBalances(ctx context.Context) ([]backup.Balance, erro
 	out := make([]backup.Balance, 0, len(balances))
 	for _, balance := range balances {
 		out = append(out, backup.Balance{
+			ShortProceeds:         slices.Clone(balance.ShortProceeds),
 			UpdatedAt:             balance.UpdatedAt,
 			Available:             balance.Available,
 			Held:                  balance.Held,
@@ -113,6 +116,7 @@ func (r *realmStore) exportAccounts(ctx context.Context) ([]backup.Account, erro
 			BlockPolicy:   a.BlockPolicy,
 			BlockCode:     a.BlockCode,
 			BlockDetails:  a.BlockDetails,
+			Archived:      a.Archived,
 			Blocked:       a.Blocked,
 		})
 	}
@@ -528,7 +532,7 @@ func (r *realmStore) exportTestExecutionPolicies(ctx context.Context) (result []
 		if err != nil {
 			return nil, fmt.Errorf("store: decode test policy connection for export: %w", domain.Internal(err))
 		}
-		if _, err := decodeStoredTestExecutionPolicy(revision, rules); err != nil {
+		if _, err := relational.DecodeStoredTestExecutionPolicy(revision, rules); err != nil {
 			return nil, fmt.Errorf("store: export test policy for connection %s: %w", connection, domain.Internal(err))
 		}
 		result = append(result, backup.TestExecutionPolicy{

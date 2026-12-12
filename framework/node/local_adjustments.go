@@ -20,15 +20,18 @@ package node
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
-	"github.com/shopspring/decimal"
 	"go.openpit.dev/openpit/accountadjustment"
 	"go.openpit.dev/openpit/asyncengine"
 	"go.openpit.dev/openpit/model"
+	"go.openpit.dev/openpit/param"
 
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/pnl"
 )
 
 type adjustmentChainState struct {
@@ -54,8 +57,38 @@ func (n *localNode) auditEntry(
 	return entry
 }
 
-func (n *localNode) ensureAdjustmentExternalIDUnused(
+// claimAdjustmentID keeps other adjustments off externalID until release is
+// called. An adjustment whose id is claimed waits, so that its check of the id
+// sees what the holder recorded: account lanes do not order an id sent for two
+// accounts, and a duplicate found only on writing comes after the engine applied
+// it. A zero id is minted by the store and needs no claim.
+func (n *localNode) claimAdjustmentID(
 	ctx context.Context, externalID domain.ExternalID,
+) (release func(), err error) {
+	if externalID.IsZero() {
+		return func() {}, nil
+	}
+	done := make(chan struct{})
+	for {
+		holder, claimed := n.adjustmentIDs.LoadOrStore(externalID, done)
+		if !claimed {
+			return func() {
+				n.adjustmentIDs.Delete(externalID)
+				close(done)
+			}, nil
+		}
+		select {
+		case <-holder.(chan struct{}):
+		case <-ctx.Done():
+			return nil, fmt.Errorf("wait for adjustment %q: %w", externalID, ctx.Err())
+		}
+	}
+}
+
+// ensureAdjustmentExternalIDUnused refuses a used id. The message tells a repeat
+// of the recorded adjustment from another adjustment under its id.
+func (n *localNode) ensureAdjustmentExternalIDUnused(
+	ctx context.Context, externalID domain.ExternalID, account domain.AccountID, req domain.AdjustmentRequest,
 ) error {
 	if externalID.IsZero() {
 		return nil
@@ -67,10 +100,81 @@ func (n *localNode) ensureAdjustmentExternalIDUnused(
 	if err != nil {
 		return fmt.Errorf("check adjustment external id: %w", err)
 	}
-	if len(page.Rows) > 0 {
-		return fmt.Errorf("adjustment %q: %w", externalID, domain.ErrAlreadyExists)
+	if len(page.Rows) == 0 {
+		return nil
 	}
-	return nil
+	recorded := page.Rows[0]
+	if recorded.Account != account {
+		return fmt.Errorf("adjustment %q is recorded for another account: %w", externalID, domain.ErrAlreadyExists)
+	}
+	// The record's own asset code follows a rename; the request keeps the one it
+	// was sent with.
+	if req.Asset == recorded.Asset {
+		recorded.Request.Asset = recorded.Asset
+	}
+	var changes []string
+	sent := adjustmentFields(req)
+	for i, was := range adjustmentFields(recorded.Request) {
+		if was.text != sent[i].text || store.CompareDecimalStrings(was.decimal, sent[i].decimal) != 0 {
+			changes = append(changes, fmt.Sprintf("%s %s, not %s", was.name, was, sent[i]))
+		}
+	}
+	if len(changes) > 0 {
+		return fmt.Errorf("adjustment %q is recorded with %s: %w",
+			externalID, strings.Join(changes, "; "), domain.ErrAlreadyExists)
+	}
+	return fmt.Errorf("adjustment %q: %w", externalID, domain.ErrAlreadyExists)
+}
+
+// adjustmentField is one stated value of an adjustment under its REST name.
+type adjustmentField struct{ name, text, decimal string }
+
+func (f adjustmentField) String() string {
+	if f.text == "" && f.decimal == "" {
+		return "none"
+	}
+	return strings.TrimSpace(f.text + " " + f.decimal)
+}
+
+// adjustmentFields lists every field a caller can state, unset ones included,
+// always in the same order.
+func adjustmentFields(req domain.AdjustmentRequest) []adjustmentField {
+	fields := []adjustmentField{
+		{name: "type", text: string(req.Type)},
+		{name: "asset", text: req.Asset},
+		{name: "averageEntryPrice", decimal: req.AverageEntryPrice},
+		{name: "realizedPnl", decimal: req.RealizedPnl},
+		{name: "realizedPnlHaltReason", text: string(req.RealizedPnlHaltReason)},
+	}
+	add := func(name, currency string, amount *domain.AdjustmentAmount) {
+		field := adjustmentField{name: name}
+		if amount != nil {
+			field.text, field.decimal = strings.TrimSpace(currency+" "+string(amount.Mode)), amount.Value
+		}
+		fields = append(fields, field)
+	}
+	bounds := func(name string, b *domain.AdjustmentBounds) {
+		if b == nil {
+			b = &domain.AdjustmentBounds{}
+		}
+		fields = append(fields,
+			adjustmentField{name: name + ".lower", decimal: b.Lower},
+			adjustmentField{name: name + ".upper", decimal: b.Upper})
+	}
+	add("balance", "", req.Balance)
+	bounds("balanceBounds", req.BalanceBounds)
+	add("held", "", req.Held)
+	bounds("heldBounds", req.HeldBounds)
+	add("incoming", "", req.Incoming)
+	bounds("incomingBounds", req.IncomingBounds)
+	cost := adjustmentField{name: "shortProceeds.costBasis"}
+	if req.ShortProceeds == nil {
+		add("shortProceeds", "", nil)
+	} else {
+		add("shortProceeds", req.ShortProceeds.Currency, &req.ShortProceeds.Amount)
+		cost.decimal = req.ShortProceeds.CostBasis
+	}
+	return append(fields, cost)
 }
 
 func snapshotAdjustmentRequest(snapshot domain.Balance) domain.AdjustmentRequest {
@@ -106,26 +210,85 @@ func snapshotAdjustmentRequest(snapshot domain.Balance) domain.AdjustmentRequest
 	return req
 }
 
+func (n *localNode) registerAdjustmentIdentities(
+	ctx context.Context, account domain.AccountID, asset string, missing domain.MissingAccountPolicy,
+	missingAsset domain.MissingAssetPolicy, caller domain.Caller,
+) error {
+	if caller.TightenOnly() {
+		return n.ensureAccountAndAssetsRegisteredExclusive(ctx, account, missing, "adjustment", caller)
+	}
+	current, found, err := n.realm.GetAccount(ctx, account)
+	if err != nil {
+		return fmt.Errorf("read account for adjustment: %w", err)
+	}
+	if found {
+		if err := current.RequireActive(); err != nil {
+			return err
+		}
+	}
+	assets, err := n.requestedAssets(ctx, missingAsset, asset)
+	if err != nil {
+		return err
+	}
+	if len(assets) == 0 {
+		if found {
+			return nil
+		}
+		if missing == domain.MissingAccountReject {
+			return domain.NewAccountMissingError(account)
+		}
+	}
+	if err := n.beginLiveIdentityPublication(); err != nil {
+		return err
+	}
+	defer n.endLiveIdentityPublication()
+	// The account can be archived or the asset removed while we wait.
+	if err := n.rejectArchivedAccount(ctx, account); err != nil {
+		return err
+	}
+	assets, err = n.requestedAssets(ctx, missingAsset, asset)
+	if err != nil {
+		return err
+	}
+	if err := n.ensureAccount(ctx, account, missing, "adjustment", caller); err != nil {
+		return err
+	}
+	return n.registerRequestedAssets(ctx, assets, "adjustment", caller)
+}
+
 // ApplyAdjustment applies one spot-funds adjustment through the engine, which
 // is the authority for the resulting holdings. missing decides whether an
-// adjustment naming an unknown account registers it or is rejected; an asset
-// that does not exist yet is auto-created, so an operator can fund a fresh
-// asset in one call. On accept it writes the recomputed balance snapshot
-// and the accepted record; on reject it records the rejected adjustment and
-// leaves balances unchanged. The engine outcome is authoritative: when the
-// engine reports neither an accepted nor a rejected outcome the call returns
-// ErrNoChange and records no adjustment, balance, or audit, even when the
-// request carried a realized P&L. A tighten-only caller is refused, with
+// adjustment naming an unknown account registers it or is rejected; missingAsset
+// controls registration of the asset. The store applies an accepted outcome
+// in the adjustment transaction. A request requiring an existing balance
+// returns ErrNoChange if absent, even on acceptance. A rejection records the
+// refusal without changing balances.
+//
+// The engine answers with either a batch rejection or one result per request.
+// On a successful batch any other result count is a post-engine failure that
+// goes to the fatal-shutdown hook, except zero results when no request carries
+// a value field (domain.AdjustmentRequest.HasValue), which is no change. A
+// per-request result with neither an accepted nor a rejected outcome returns
+// ErrNoChange: no adjustment, balance or adjustment audit is recorded. The
+// account blocks a result carries are mirrored before that check, once per
+// account (the first block named for an account wins); an account the store
+// already shows as blocked is skipped - no block write, no audit - and keeps
+// its stored block.
+//
+// A tighten-only caller is refused, with
 // domain.ErrLoosening and no change, an id in the trading runtime's namespace
 // (domain.AdjustmentIDOutsideTradingRuntime), an adjustment of any asset but
 // the account's own currency, one that raises a balance field it names, changes
 // the average entry price or the realized P&L, or restarts a halted position
 // P&L (domain.AdjustmentRequest.NoLooserThan), and the registration of an
 // account or an asset that does not exist yet.
+// ShortProceeds requires a registered currency distinct from the asset.
+// Tighten-only callers cannot set it, even to its current amount.
 func (n *localNode) ApplyAdjustment(
-	ctx context.Context, account domain.AccountID, externalID domain.ExternalID,
+	ctx context.Context, _ MutationKey, account domain.AccountID, externalID domain.ExternalID,
 	req domain.AdjustmentRequest, missing domain.MissingAccountPolicy,
 	caller domain.Caller,
+	missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountAdjustmentRecord, error) {
 	// Every adjustment that becomes a record carries its producer-stated type;
 	// a request without a known one changes nothing.
@@ -135,6 +298,12 @@ func (n *localNode) ApplyAdjustment(
 	if err := domain.ValidateAsset(req.Asset); err != nil {
 		return domain.AccountAdjustmentRecord{}, err
 	}
+	if err := req.ValidateProceeds(); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
+	if err := req.ValidateDecimals(domain.ValidateDecimalText); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
 	// A tighten-only caller may not take an id in the trading runtime's
 	// namespace, refused before anything is read. It may adjust only its
 	// account's own currency, an asset that exists, so any other is refused
@@ -142,8 +311,19 @@ func (n *localNode) ApplyAdjustment(
 	// could create should this one disappear before the chain, which decides
 	// the adjustment again against the state it applies to. A missing account
 	// is left to provisioning, which never creates one for this caller.
-	assets := []string{req.Asset}
+	if err := missingAsset.ValidateFor(req.Asset); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
+	if err := domain.ValidateMissingAccountPolicy(missing); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
+	if err := domain.ValidateAccountID(account); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
 	if caller.TightenOnly() {
+		if req.ShortProceeds != nil {
+			return domain.AccountAdjustmentRecord{}, fmt.Errorf("short proceeds: %w", domain.ErrLoosening)
+		}
 		if err := domain.AdjustmentIDOutsideTradingRuntime(externalID); err != nil {
 			return domain.AccountAdjustmentRecord{},
 				fmt.Errorf("apply adjustment for account %q: %w", account, err)
@@ -152,16 +332,26 @@ func (n *localNode) ApplyAdjustment(
 			return domain.AccountAdjustmentRecord{},
 				fmt.Errorf("apply adjustment for account %q: %w", account, err)
 		}
-		assets = nil
 	}
-	// Resolve the account and auto-create the asset before entering the chain,
-	// publishing a new account's stable id through the live resolver first.
-	if err := n.ensureAccountAndAssetsRegisteredExclusive(
-		ctx, account, missing, "adjustment", caller, assets...,
-	); err != nil {
+	releaseID, err := n.claimAdjustmentID(ctx, externalID)
+	if err != nil {
 		return domain.AccountAdjustmentRecord{}, err
 	}
-	if err := n.ensureAdjustmentExternalIDUnused(ctx, externalID); err != nil {
+	defer releaseID()
+	if err := n.ensureAdjustmentExternalIDUnused(ctx, externalID, account, req); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
+	checkCurrency := func() error {
+		if req.ShortProceeds == nil {
+			return nil
+		}
+		_, err := n.requestedAssets(ctx, domain.MissingAssetReject, req.ShortProceeds.Currency)
+		return err
+	}
+	if err := checkCurrency(); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
+	if err := n.registerAdjustmentIdentities(ctx, account, req.Asset, missing, missingAsset, caller); err != nil {
 		return domain.AccountAdjustmentRecord{}, err
 	}
 	eng, done, err := n.beginLane()
@@ -169,6 +359,13 @@ func (n *localNode) ApplyAdjustment(
 		return domain.AccountAdjustmentRecord{}, err
 	}
 	defer done()
+	// A restored archive may have brought the id since the first check.
+	if err := n.ensureAdjustmentExternalIDUnused(ctx, externalID, account, req); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
+	if err := n.rejectArchivedAccount(ctx, account); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
 	source, err := eng.AccountID(account)
 	if err != nil {
 		return domain.AccountAdjustmentRecord{}, err
@@ -191,7 +388,7 @@ func (n *localNode) ApplyAdjustment(
 			return nil, state.err
 		}
 		if !ok {
-			state.err = domain.ErrAccountMissing
+			state.err = domain.NewAccountMissingError(account)
 			return nil, state.err
 		}
 		state.accountIdentity = target.EngineAccountID
@@ -204,6 +401,11 @@ func (n *localNode) ApplyAdjustment(
 				)
 				return nil, state.err
 			}
+		}
+		// Registration may have released the gate since the first read.
+		if err := checkCurrency(); err != nil {
+			state.err = err
+			return nil, err
 		}
 		requiresExistingBalance := adjustmentRequiresExistingBalance(req)
 		if requiresExistingBalance {
@@ -222,6 +424,12 @@ func (n *localNode) ApplyAdjustment(
 		if adjustmentErr != nil {
 			state.err = fmt.Errorf("apply adjustment: %w", adjustmentErr)
 			return nil, state.err
+		}
+		if req.ShortProceeds != nil {
+			if err := checkProceedsIdentity(adjustments); err != nil {
+				state.err = err
+				return nil, err
+			}
 		}
 		state.adjustments = adjustments
 		return state, nil
@@ -253,13 +461,13 @@ func (n *localNode) ApplyAdjustment(
 					state.result = engine.AdjustmentResult{Rejected: batchReject}
 					return nil
 				}
-				if len(results) == 0 {
+				if len(results) == 0 && !slices.ContainsFunc(state.reqs, domain.AdjustmentRequest.HasValue) {
 					return nil
 				}
-				if len(results) != 1 {
+				if len(results) != len(state.reqs) {
 					state.err = fmt.Errorf(
-						"apply adjustment: engine: adjustment returned %d outcomes",
-						len(results),
+						"apply adjustment: engine: adjustment result count %d, want %d",
+						len(results), len(state.reqs),
 					)
 					return state.err
 				}
@@ -269,8 +477,10 @@ func (n *localNode) ApplyAdjustment(
 		},
 	)
 	runner := builder.Then(func(
-		_ context.Context, state *adjustmentChainState,
+		ctx context.Context, state *adjustmentChainState,
 	) error {
+		// The engine has applied the adjustment. This ctx, unlike the caller's,
+		// is never cancelled, so a caller that went away leaves it recorded.
 		if err := n.mirrorAdjustmentAccountBlocks(
 			ctx, state.result.AccountBlocks,
 		); err != nil {
@@ -300,19 +510,6 @@ func (n *localNode) ApplyAdjustment(
 			Asset:      req.Asset,
 		}
 
-		var balance *domain.Balance
-		var deleteBalance *store.BalanceKey
-		if state.result.Accepted != nil {
-			adjustedBalance, deleteKey, balanceErr :=
-				n.adjustedBalanceCommand(ctx, account, req.Asset, *state.result.Accepted)
-			if balanceErr != nil {
-				state.err = balanceErr
-				return balanceErr
-			}
-			balance = adjustedBalance
-			deleteBalance = deleteKey
-		}
-
 		audit := n.auditEntry(caller, store.AuditEntry{
 			AccountIdentity: state.accountIdentity,
 			Action:          domain.AuditActionAdjustment,
@@ -325,10 +522,8 @@ func (n *localNode) ApplyAdjustment(
 		})
 		stored, recordErr := n.realm.RecordAccountAdjustment(
 			ctx, store.AccountAdjustmentPersistence{
-				UpsertBalance: balance,
-				DeleteBalance: deleteBalance,
-				Adjustment:    rec,
-				Audit:         audit,
+				Adjustment: rec,
+				Audit:      audit,
 			})
 		if recordErr != nil {
 			state.err = n.fatalPostEnginePersistence(
@@ -427,11 +622,12 @@ func (n *localNode) guardTightenOnlyAdjustment(
 // one per-(account, asset) balance row through the adjustment history path.
 // missing is handled as in ApplyAdjustment, which this runs through.
 func (n *localNode) SetBalanceRealizedPnl(
-	ctx context.Context, account domain.AccountID, asset string, realizedPnl string,
+	ctx context.Context, _ MutationKey, account domain.AccountID, asset string, realizedPnl string,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
+	missingAsset domain.MissingAssetPolicy,
 ) (domain.Balance, error) {
 	rec, err := n.ApplyAdjustment(
-		ctx,
+		ctx, NewMutationKey(),
 		account,
 		domain.ExternalID(""),
 		domain.AdjustmentRequest{
@@ -441,7 +637,7 @@ func (n *localNode) SetBalanceRealizedPnl(
 			RealizedPnl: realizedPnl,
 		},
 		missing,
-		caller,
+		caller, missingAsset,
 	)
 	if err != nil {
 		return domain.Balance{}, err
@@ -461,8 +657,10 @@ func adjustmentResultNoChange(result engine.AdjustmentResult) bool {
 //
 // The blocks are mirrored before the no-change check, because a force-set that
 // only trips the kill-switch reports no accepted outcome yet still blocks. They
-// are batch-level and repeated on every result of a batch; the sink dedups by
-// account. Its failures are fatal by contract and are propagated unchanged.
+// are batch-level and repeated on every result of a batch. The sink keeps
+// the first block per account and skips an account the store already shows
+// as blocked, with no block write and no audit. Its failures are fatal by
+// contract and are propagated unchanged.
 func (n *localNode) mirrorAdjustmentAccountBlocks(
 	ctx context.Context, blocks []domain.AccountBlock,
 ) error {
@@ -472,44 +670,6 @@ func (n *localNode) mirrorAdjustmentAccountBlocks(
 	return n.mirrorPolicyConfigurationBlocks(
 		ctx, domain.PolicySpotFundsPnlBoundsKillSwitch, blocks,
 	)
-}
-
-func (n *localNode) adjustedBalanceCommand(
-	ctx context.Context, account domain.AccountID, asset string,
-	outcome domain.AdjustmentOutcomeAccepted,
-) (*domain.Balance, *store.BalanceKey, error) {
-	balance, err := n.adjustedBalance(ctx, account, asset, outcome)
-	if err != nil {
-		return nil, nil, err
-	}
-	upsert, deleteKey := balanceSnapshotCommand(balance)
-	return upsert, deleteKey, nil
-}
-
-func (n *localNode) adjustedBalance(
-	ctx context.Context, account domain.AccountID, asset string,
-	outcome domain.AdjustmentOutcomeAccepted,
-) (domain.Balance, error) {
-	prev, _, err := n.realm.GetBalance(ctx, account, asset)
-	if err != nil {
-		return domain.Balance{}, fmt.Errorf("read balance for adjustment: %w", err)
-	}
-	realizedPnl := pick(outcome.RealizedPnlResult, prev.RealizedPnl)
-	balance := domain.Balance{
-		Account:     account,
-		Asset:       asset,
-		Available:   pick(outcome.BalanceResult, prev.Available),
-		Held:        pick(outcome.HeldResult, prev.Held),
-		Incoming:    pick(outcome.IncomingResult, prev.Incoming),
-		RealizedPnl: realizedPnl,
-		RealizedPnlHaltReason: pickPnlHaltReason(
-			outcome.RealizedPnlHaltReason,
-			prev.RealizedPnlHaltReason,
-			outcome.RealizedPnlResult != "",
-		),
-		AverageEntryPrice: pick(outcome.AverageEntryPrice, prev.AverageEntryPrice),
-	}
-	return balance, nil
 }
 
 func (n *localNode) balanceFromRealizedPnlRecord(
@@ -548,46 +708,30 @@ func (n *localNode) balanceFromRealizedPnlRecord(
 	}, nil
 }
 
-func balanceSnapshotCommand(balance domain.Balance) (*domain.Balance, *store.BalanceKey) {
-	if balanceIsEmpty(balance) {
-		return nil, &store.BalanceKey{Account: balance.Account, Asset: balance.Asset}
+func checkProceedsIdentity(adjustments []model.AccountAdjustment) error {
+	if len(adjustments) != 1 {
+		return fmt.Errorf("expected one adjustment, got %d", len(adjustments))
 	}
-	return &balance, nil
-}
-
-func balanceIsEmpty(balance domain.Balance) bool {
-	return decimalZeroOrEmpty(balance.Available) &&
-		decimalZeroOrEmpty(balance.Held) &&
-		decimalZeroOrEmpty(balance.Incoming) &&
-		decimalZeroOrEmpty(balance.RealizedPnl) &&
-		balance.RealizedPnlHaltReason == "" &&
-		decimalZeroOrEmpty(balance.AverageEntryPrice)
-}
-
-func pickPnlHaltReason(
-	next, prev domain.PnlHaltReason, successfulPnlResult bool,
-) domain.PnlHaltReason {
-	if next != "" {
-		return next
+	op, ok := adjustments[0].BalanceOperation().Get()
+	if !ok {
+		return fmt.Errorf("missing balance operation")
 	}
-	if successfulPnlResult {
-		return ""
+	asset, hasAsset := op.Asset().Get()
+	proceeds, hasProceeds := op.ShortProceeds().Get()
+	if !hasAsset || !hasProceeds {
+		return fmt.Errorf("missing resolved asset or short proceeds")
 	}
-	return prev
-}
-
-func decimalZeroOrEmpty(value string) bool {
-	if value == "" {
-		return true
+	if asset.Equal(proceeds.Currency) {
+		return domain.SameProceedsAssetError()
 	}
-	parsed, err := decimal.NewFromString(value)
-	return err == nil && parsed.IsZero()
+	return nil
 }
 
 // adjustmentRequiresExistingBalance reports adjustments that only change the
 // average entry price without creating any economic position state.
 func adjustmentRequiresExistingBalance(req domain.AdjustmentRequest) bool {
-	if req.AverageEntryPrice == "" || req.RealizedPnl != "" || req.RealizedPnlHaltReason != "" {
+	if req.ShortProceeds != nil || req.AverageEntryPrice == "" ||
+		req.RealizedPnl != "" || req.RealizedPnlHaltReason != "" {
 		return false
 	}
 	for _, amount := range []*domain.AdjustmentAmount{req.Balance, req.Held, req.Incoming} {
@@ -597,7 +741,7 @@ func adjustmentRequiresExistingBalance(req domain.AdjustmentRequest) bool {
 		if amount.Mode != domain.AdjustmentModeAbsolute && amount.Mode != domain.AdjustmentModeDelta {
 			return false
 		}
-		value, err := decimal.NewFromString(amount.Value)
+		value, err := domain.ParseEngineDecimal(amount.Value)
 		if err != nil || !value.IsZero() {
 			return false
 		}
@@ -659,15 +803,6 @@ func stampExecutionReportPersistence(
 	return persistence
 }
 
-// pick returns next when it is non-empty, otherwise prev. It carries an
-// unchanged balance field forward when the outcome reported no value for it.
-func pick(next, prev string) string {
-	if next != "" {
-		return next
-	}
-	return prev
-}
-
 // ListBalances returns the balance rows filtered by the non-empty account and
 // asset.
 func (n *localNode) ListBalances(
@@ -687,9 +822,33 @@ func (n *localNode) ListBalanceRows(
 	if err := filter.Validate(); err != nil {
 		return store.BalanceListPage{}, err
 	}
+	var eng engine.Engine
+	if filter.IncludeUnrealizedPnl {
+		var release func()
+		eng, release = n.beginLaneRead()
+		defer release()
+	}
 	balances, err := n.realm.ListBalanceRows(ctx, filter)
 	if err != nil {
 		return store.BalanceListPage{}, fmt.Errorf("list balance rows: %w", err)
+	}
+	if filter.IncludeUnrealizedPnl {
+		for i := range balances.Rows {
+			row := &balances.Rows[i]
+			account := row.Balance.Account
+			if row.AccountArchived {
+				account = ""
+			}
+			row.UnrealizedPnl, row.UnrealizedPnlHaltReason, row.UnrealizedPnlMissingQuotes, err = pnl.Unrealized(
+				row.Balance, func(base, quote string) (param.Price, bool, error) {
+					return eng.AccountingMark(ctx, account, base, quote)
+				},
+			)
+			if err != nil {
+				return store.BalanceListPage{}, fmt.Errorf(
+					"value balance %s/%s: %w", row.Balance.Account, row.Balance.Asset, err)
+			}
+		}
 	}
 	return balances, nil
 }

@@ -26,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/internal/store/sqlite"
 )
 
@@ -108,6 +109,42 @@ func TestRemoveStalePreservesOwnDatabaseFiles(t *testing.T) {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("stale file %q remains: %v", path, err)
 		}
+	}
+}
+
+func TestRemoveStaleKeepsDatabaseInUse(t *testing.T) {
+	release := filepath.Join(t.TempDir(), "release.db")
+	used := release + ".non-release-used"
+	db, err := sqlite.New(used, domain.DefaultRealm, sqlite.WithExclusiveAccess())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	journal := used + "-journal"
+	stale := release + ".non-release-stale"
+	for _, path := range []string{journal, stale} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := RemoveStale(release, "own")
+	if err != nil || !slices.Equal(got, []string{stale}) {
+		t.Fatalf("RemoveStale = %q, %v, want only %q", got, err, stale)
+	}
+	for _, path := range []string{used, journal} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("file of the database in use is gone: %v", err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err = RemoveStale(release, "own")
+	if err != nil || !slices.Contains(got, used) {
+		t.Fatalf("RemoveStale after close = %q, %v, want %q removed", got, err, used)
 	}
 }
 

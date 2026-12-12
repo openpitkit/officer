@@ -26,8 +26,10 @@ import (
 	"testing"
 	"time"
 
+	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/trading"
 )
 
@@ -84,6 +86,47 @@ func TestConnectorReceivesInstrumentMappingAssets(t *testing.T) {
 		t.Fatalf("Send calls = %d, want 1", len(f.venue.sends))
 	}
 	assertAssets("Send", f.venue.sends[0])
+}
+
+func TestSendMappingChangedBeforeLink(t *testing.T) {
+	for _, change := range []string{"symbol", "missing", "disabled"} {
+		t.Run(change, func(t *testing.T) {
+			f := newFixture(t)
+			f.start()
+			order := f.submit("1")
+			f.venue.onPreCheck = func(ctx context.Context, mapped trading.Order) error {
+				switch change {
+				case "symbol", "missing":
+					must(t, f.st.DeleteTradingInstrument(ctx, f.dest.Connection, mapped.Symbol))
+					if change == "missing" {
+						return nil
+					}
+				}
+				symbol := mapped.Symbol
+				if change == "symbol" {
+					symbol += ".NEW"
+				}
+				return f.st.UpsertTradingInstrument(ctx, domain.TradingInstrument{
+					Connection: f.dest.Connection, ExternalSymbol: symbol,
+					BaseAsset: mapped.BaseAsset, QuoteAsset: mapped.QuoteAsset, Enabled: change != "disabled",
+				})
+			}
+			if _, err := f.runtime.Send(testCtx, order.ExternalID, f.dest); !errors.Is(err, trading.ErrNotSent) || !errors.Is(err, domain.ErrConflict) {
+				t.Fatalf("send = %v, want not sent and conflict", err)
+			}
+			if _, ok, err := f.st.GetVenueOrder(testCtx, order.ExternalID); err != nil || ok {
+				t.Fatalf("refused mapping created a link: %v, %v", ok, err)
+			}
+			if f.detail(order).Order.Status != domain.OrderStatusCommitted {
+				t.Fatal("mapping refusal changed the held order")
+			}
+			f.venue.mu.Lock()
+			defer f.venue.mu.Unlock()
+			if len(f.venue.sends) != 0 {
+				t.Fatal("mapping refusal reached the venue")
+			}
+		})
+	}
 }
 
 func TestSendFillsAndCoreBalances(t *testing.T) {
@@ -252,7 +295,7 @@ func TestDefinitiveSendRefusal(t *testing.T) {
 			f.venue.sendErr = fmt.Errorf("venue rule: %w", refusal)
 			f.start()
 			order := f.submit("10")
-			_, err := f.runtime.Send(testCtx, order.ExternalID, f.dest)
+			link, err := f.runtime.Send(testCtx, order.ExternalID, f.dest)
 			if !errors.Is(err, refusal) || errors.Is(err, trading.ErrNotSent) {
 				t.Fatalf("send error = %v", err)
 			}
@@ -264,6 +307,11 @@ func TestDefinitiveSendRefusal(t *testing.T) {
 			balance, _, err := f.n.GetBalance(testCtx, "desk", "USD")
 			must(t, err)
 			assertDecimal(t, balance.Available, "1000")
+			f.venue.push(trading.Event{Kind: trading.EventOrder, Ref: trading.OrderRef{ClientOrderID: link.ClientOrderID, VenueOrderID: "refused-simulator-order"}})
+			f.flush()
+			if strings.Contains(f.logs.text(), "venue execution after Officer order finished") {
+				t.Fatal("refusal reported as late execution")
+			}
 		})
 	}
 }
@@ -366,7 +414,7 @@ func TestUnattemptedLinks(t *testing.T) {
 			must(t, err)
 			link, err := f.st.CreateVenueOrder(testCtx, domain.VenueOrder{
 				Order: order.ExternalID, Connection: f.dest.Connection, Route: "{}", ClientOrderID: string(coid),
-			})
+			}, nil)
 			must(t, err)
 			if claimed {
 				must(t, f.sink(testCtx, domain.ExecutionReportInput{
@@ -412,10 +460,48 @@ func TestClaimPrecedesSendAndCancelShortcutRefuses(t *testing.T) {
 	if !claimSeen {
 		t.Fatal("venue send happened without a persisted claim")
 	}
-	_, _, err := f.n.CancelOrder(testCtx, order.ExternalID, "0", testCaller)
+	_, _, err := f.n.CancelOrder(testCtx, node.NewMutationKey(), order.ExternalID, "0", "", testCaller)
 	if !errors.Is(err, domain.ErrVenueOrderManaged) {
 		t.Fatalf("cancel shortcut = %v", err)
 	}
+}
+
+func TestRemapWinsClaimRace(t *testing.T) {
+	f := newFixture(t)
+	f.start()
+	order := f.submit("10")
+	f.venue.onPreCheck = func(ctx context.Context, mapped trading.Order) error {
+		return f.st.DeleteTradingInstrument(ctx, f.dest.Connection, mapped.Symbol)
+	}
+	link, err := f.runtime.Send(testCtx, order.ExternalID, f.dest)
+	if !errors.Is(err, domain.ErrConflict) || !errors.Is(err, trading.ErrNotSent) {
+		t.Fatalf("send after mapping removal = %v", err)
+	}
+	_, exists, err := f.st.GetVenueOrder(testCtx, order.ExternalID)
+	must(t, err)
+	if sends, _ := f.venue.counts(); exists || sends != 0 {
+		t.Fatalf("link retained = %t, sends = %d", exists, sends)
+	}
+	claim, err := f.st.ExecutionReportExists(testCtx, domain.ExternalID("trading:"+link.ClientOrderID+":claim"))
+	must(t, err)
+	if claim {
+		t.Fatal("claim report recorded for an unsent order")
+	}
+	detail := f.detail(order)
+	for _, event := range detail.Events {
+		if event.Payload.ExecutionReport != nil {
+			t.Fatalf("unexpected claim: %+v", event)
+		}
+	}
+	_, _, err = f.svc.CancelOrder(auth.ContextWithCaller(testCtx, testCaller), order.ExternalID.String(), "0", "")
+	must(t, err)
+	if got := f.detail(order).Order.Status; got != domain.OrderStatusCancelled {
+		t.Fatalf("status = %s", got)
+	}
+	f.assertReleased(order)
+	balance, _, err := f.n.GetBalance(testCtx, "desk", "USD")
+	must(t, err)
+	assertDecimal(t, balance.Available, "1000")
 }
 
 func TestCancelWinsClaimRace(t *testing.T) {
@@ -423,7 +509,7 @@ func TestCancelWinsClaimRace(t *testing.T) {
 	f.start()
 	order := f.submit("10")
 	f.venue.onPreCheck = func(context.Context, trading.Order) error {
-		_, _, err := f.n.CancelOrder(testCtx, order.ExternalID, "0", testCaller)
+		_, _, err := f.n.CancelOrder(testCtx, node.NewMutationKey(), order.ExternalID, "0", "", testCaller)
 		return err
 	}
 	_, err := f.runtime.Send(testCtx, order.ExternalID, f.dest)
@@ -473,7 +559,9 @@ func TestEligibility(t *testing.T) {
 				draft := f.draft("10")
 				draft.DropCopy = true
 				var err error
-				order, err = f.n.SubmitOrder(testCtx, draft, domain.MissingAccountReject, testCaller)
+				var submitted node.OrderOutcome
+				submitted, err = f.n.SubmitOrder(testCtx, node.NewMutationKey(), draft, domain.MissingAccountReject, testCaller, nil)
+				order = submitted.Order
 				must(t, err)
 			case "immediate":
 				order = f.submitWithMode(f.draft("10"), backend.SubmitModeImmediate)
@@ -488,7 +576,7 @@ func TestEligibility(t *testing.T) {
 				order = f.submit("10")
 			}
 			if kind == "confirmed" {
-				_, err := f.n.ConfirmOrder(testCtx, order.ExternalID, testCaller)
+				_, err := f.n.ConfirmOrder(testCtx, node.NewMutationKey(), order.ExternalID, testCaller)
 				must(t, err)
 			}
 			if kind == "already-sent" {
@@ -497,7 +585,7 @@ func TestEligibility(t *testing.T) {
 			if kind == "linked" {
 				coid, err := domain.NewExternalID()
 				must(t, err)
-				_, err = f.st.CreateVenueOrder(testCtx, domain.VenueOrder{Order: order.ExternalID, Connection: f.dest.Connection, ClientOrderID: string(coid), Route: "{}"})
+				_, err = f.st.CreateVenueOrder(testCtx, domain.VenueOrder{Order: order.ExternalID, Connection: f.dest.Connection, ClientOrderID: string(coid), Route: "{}"}, nil)
 				must(t, err)
 			}
 			_, err := f.runtime.Send(testCtx, order.ExternalID, f.dest)
@@ -783,5 +871,27 @@ func TestRuntimeExecutionPolicyCapability(t *testing.T) {
 	class, err := f.runtime.SupportsExecutionPolicy("unknown")
 	if class || !errors.Is(err, domain.ErrTradingProviderUnavailable) {
 		t.Fatalf("SupportsExecutionPolicy(unknown)=%v, %v; want unavailable error", class, err)
+	}
+}
+
+func TestPendingRemapDoesNotCreateAsset(t *testing.T) {
+	f := newFixture(t)
+	f.start()
+	order := f.submit("10")
+	_, err := f.st.CreateVenueOrder(testCtx, domain.VenueOrder{Order: order.ExternalID, Connection: f.dest.Connection, Route: "{}", ClientOrderID: "pending-remap"}, nil)
+	must(t, err)
+	before, err := f.st.ListAudit(testCtx, 1000)
+	must(t, err)
+	err = f.n.UpsertTradingInstrument(testCtx, node.NewMutationKey(), domain.TradingInstrument{Connection: f.dest.Connection, ExternalSymbol: "AAPL", BaseAsset: "NEW", QuoteAsset: "USD", Enabled: true}, testCaller, domain.MissingAssetCreate)
+	if !errors.Is(err, domain.ErrTradingMappingPending) {
+		t.Fatalf("remap = %v", err)
+	}
+	if _, found, err := f.st.GetAsset(testCtx, "NEW"); err != nil || found {
+		t.Fatalf("asset found=%t error=%v", found, err)
+	}
+	after, err := f.st.ListAudit(testCtx, 1000)
+	must(t, err)
+	if len(after) != len(before) {
+		t.Fatalf("audit rows = %d, want %d", len(after), len(before))
 	}
 }

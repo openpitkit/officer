@@ -269,6 +269,7 @@ func TestPolicyRegistrationOutputSchemas(t *testing.T) {
 		"get_audit":                      plainPolicyTestSchema(t, getAuditHandler),
 		"list_orders":                    plainPolicyTestSchema(t, listOrdersHandler),
 		"list_trades":                    plainPolicyTestSchema(t, listTradesHandler),
+		"list_balances":                  plainPolicyTestSchema(t, listBalancesHandler),
 		"list_accounts":                  plainPolicyTestSchema(t, listAccountsHandler),
 		"list_groups":                    plainPolicyTestSchema(t, listGroupsHandler),
 		"check_order":                    plainPolicyTestSchema(t, checkOrderHandler),
@@ -276,7 +277,9 @@ func TestPolicyRegistrationOutputSchemas(t *testing.T) {
 		"update_limit":                   plainPolicyTestSchema(t, updateLimitHandler),
 		"create_account":                 plainPolicyTestSchema(t, createAccountHandler),
 		"update_account":                 plainPolicyTestSchema(t, updateAccountHandler),
+		"set_account_status":             plainPolicyTestSchema(t, setAccountStatusHandler),
 		"delete_account":                 plainPolicyTestSchema(t, deleteAccountHandler),
+		"arm_killswitch":                 plainPolicyTestSchema(t, armKillswitchHandler),
 		"set_account_currency":           plainPolicyTestSchema(t, setAccountCurrencyHandler),
 		"apply_adjustment":               plainPolicyTestSchema(t, applyAdjustmentHandler),
 		"create_asset":                   plainPolicyTestSchema(t, createAssetHandler),
@@ -362,7 +365,7 @@ func TestPolicyRegistrationInputSchema(t *testing.T) {
 			for _, tool := range list.Tools {
 				if tool.Name == "set_test_execution_policy" {
 					found = true
-					for _, meaning := range []string{"complete execution policy", "current quotes", "historical replay", "Exactly one rule", "empty policy"} {
+					for _, meaning := range []string{"complete execution policy", "current quotes", "historical replay", "first matching rule from the top wins", "empty policy"} {
 						if !strings.Contains(tool.Description, meaning) {
 							t.Fatalf("served description omits %q: %s", meaning, tool.Description)
 						}
@@ -379,13 +382,14 @@ func TestPolicyRegistrationInputSchema(t *testing.T) {
 			for _, description := range []struct {
 				name, text, meaning string
 			}{
-				{"connection", schema.Properties["connection"].Description, "test trading connection id"},
+				{"connection", schema.Properties["connection"].Description, "Execution connection id"},
 				{"policy", schema.Properties["policy"].Description, "Complete replacement"},
 				{"rules", schema.Properties["policy"].Properties["rules"].Description, "first matching"},
 				{"mask", rule.Properties["mask"].Description, "'*' for both"},
 				{"mode", rule.Properties["mode"].Description, "connection and revision"},
 				{"priceVariant", rule.Properties["priceVariant"].Description, "best buys at bid and sells at ask"},
-				{"fills", rule.Properties["fills"].Description, "submitted quantity's decimal precision"},
+				{"commissionPercent", rule.Properties["commissionPercent"].Description, "0.1%"},
+				{"fills", rule.Properties["fills"].Description, "submitted quantity's decimal precision, or at the derived quantity's for an order by volume"},
 				{"wait", rule.Properties["wait"].Description, "runtime restart"},
 			} {
 				if !strings.Contains(description.text, description.meaning) {
@@ -434,6 +438,10 @@ func TestPolicyRegistrationInputSchema(t *testing.T) {
 				valid        bool
 			}{
 				{"execute", `"mode":"execute","priceVariant":"normal"`, true},
+				{"commission", `"mode":"execute","priceVariant":"normal","commissionPercent":"0.1"`, true},
+				{"commission null", `"mode":"execute","priceVariant":"normal","commissionPercent":null`, false},
+				{"commission number", `"mode":"execute","priceVariant":"normal","commissionPercent":0.1`, false},
+				{"infinite commission", `"mode":"rest","wait":{"kind":"infinite"},"commissionPercent":"0"`, false},
 				{"reject even", `"mode":"reject_even","priceVariant":"best"`, true},
 				{"split two", `"mode":"split","priceVariant":"worst","fills":2`, true},
 				{"split three", `"mode":"split","priceVariant":"normal","fills":3`, true},

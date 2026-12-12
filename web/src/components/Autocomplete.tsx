@@ -30,6 +30,7 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { useTextDraft } from "@/components/ui/useTextDraft";
 import { ClearInlineButton } from "@/components/ClearableInput";
 import { AUTOCOMPLETE_SUGGESTION_LIMIT } from "@/framework/constants";
 import { cn } from "@/lib/utils";
@@ -38,6 +39,9 @@ export interface AutocompleteProps extends Omit<
   InputHTMLAttributes<HTMLInputElement>,
   "onChange"
 > {
+  trim: boolean;
+  /** Keep typed text on Enter unless the operator highlighted a suggestion. */
+  explicitSelection?: boolean;
   /** The current typed value (controlled). */
   value: string;
   /** Called on every keystroke and when a suggestion is selected. */
@@ -65,7 +69,7 @@ function filterSuggestions(
   suggestions: string[],
   max: number,
 ): string[] {
-  const q = query.trim().toLowerCase();
+  const q = query.toLowerCase();
   if (q.length === 0) {
     return [];
   }
@@ -92,8 +96,10 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
   (
     {
       value,
+      trim,
       onChange,
       onSuggestionSelect,
+      explicitSelection,
       suggestions,
       maxSuggestions = AUTOCOMPLETE_SUGGESTION_LIMIT,
       className,
@@ -106,6 +112,7 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
     },
     ref,
   ) => {
+    const draft = useTextDraft(value, trim, onChange);
     const clearable = onClear !== undefined && value !== "" && !props.disabled;
     const listId = useId();
     const [open, setOpen] = useState(false);
@@ -147,8 +154,10 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
     }, [value, suggestions]);
 
     function select(suggestion: string) {
-      onChange(suggestion);
-      onSuggestionSelect?.(suggestion);
+      const selected = trim ? suggestion.trim() : suggestion;
+      onChange(selected);
+      draft.finish();
+      onSuggestionSelect?.(selected);
       setOpen(false);
       setActiveIndex(-1);
     }
@@ -175,7 +184,10 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
           if (activeIndex >= 0 && activeIndex < filtered.length) {
             e.preventDefault();
             select(filtered[activeIndex]);
-            forwardEnterAfterSelection(e);
+            if (!explicitSelection) forwardEnterAfterSelection(e);
+          } else if (explicitSelection) {
+            e.preventDefault();
+            setOpen(false);
           } else {
             const first = filtered[0];
             if (first !== undefined) {
@@ -206,9 +218,9 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
           aria-activedescendant={
             visible && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined
           }
-          value={value}
+          value={draft.value}
           onChange={(e) => {
-            onChange(e.target.value);
+            draft.change(e.target.value);
             setOpen(true);
           }}
           onFocus={(e) => {
@@ -221,6 +233,7 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
             onFocus?.(e);
           }}
           onBlur={(e) => {
+            draft.finish();
             // Delay so a click on a list item fires before the blur closes it.
             blurTimerRef.current = defer(() => {
               blurTimerRef.current = null;

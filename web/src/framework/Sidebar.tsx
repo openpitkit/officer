@@ -23,7 +23,7 @@ import { BrandLockup } from "../components/BrandLockup";
 import { Button } from "../components/ui/button";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useSidebar } from "../components/sidebar-context";
-import { useHasPermission } from "./auth/auth-context";
+import { entryPermitted, useHasPermission } from "./auth/auth-context";
 import { getNav, type NavEntry } from "./registries/nav";
 import { cn } from "../lib/utils";
 
@@ -139,7 +139,7 @@ export function Sidebar() {
             )}
           >
             {getNav("primary").map((entry) =>
-              entry.permission && !hasPermission(entry.permission)
+              !entryPermitted(entry, hasPermission)
                 ? null
                 : renderEntry(entry, false),
             )}
@@ -152,7 +152,7 @@ export function Sidebar() {
             )}
           >
             {getNav("footer").map((entry) =>
-              entry.permission && !hasPermission(entry.permission)
+              !entryPermitted(entry, hasPermission)
                 ? null
                 : renderEntry(entry, true),
             )}

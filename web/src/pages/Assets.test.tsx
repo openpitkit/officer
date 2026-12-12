@@ -15,9 +15,18 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as ReactRouterDomModule from "react-router-dom";
+import type * as UseAssetClassesModule from "@/api/useAssetClasses";
+import type * as UseAssetsModule from "@/api/useAssets";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithApi as render } from "@/test/apiClient";
+import {
+  limitedAccountVisibility,
+  renderWithApi as render,
+  type RenderWithApiOptions,
+} from "@/test/apiClient";
+import { reopenFilterLink } from "@/test/pageHelpers";
+import { registerOfficerDefaults } from "@/register";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,9 +68,7 @@ vi.mock("@/api/useMarketData", () => ({
 }));
 vi.mock("react-router-dom", async () => {
   const actual =
-    await vi.importActual<typeof import("react-router-dom")>(
-      "react-router-dom",
-    );
+    await vi.importActual<typeof ReactRouterDomModule>("react-router-dom");
   return { ...actual, useNavigate: () => navigateMock };
 });
 
@@ -162,8 +169,11 @@ function pageResult<T>(
   };
 }
 
-function renderAssets(initialPath = "/assets") {
-  render(
+function renderAssets(
+  initialPath = "/assets",
+  options: RenderWithApiOptions = {},
+) {
+  return render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
         <DisplayPreferencesProvider
@@ -179,6 +189,7 @@ function renderAssets(initialPath = "/assets") {
       </ThemeProvider>
     </I18nextProvider>,
     {
+      ...options,
       api: {
         createAsset: createAssetMock,
         updateAsset: updateAssetMock,
@@ -194,6 +205,7 @@ function renderAssets(initialPath = "/assets") {
           filterAssetClasses(
             filters instanceof AbortSignal ? undefined : filters,
           ),
+        ...options.api,
       },
     },
   );
@@ -201,6 +213,7 @@ function renderAssets(initialPath = "/assets") {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  registerOfficerDefaults(["orders", "positions", "audit"]);
   removeStoredPreference("pit-officer-assets-page-size");
   removeStoredPreference("pit-officer-asset-classes-page-size");
   await i18n.changeLanguage("en");
@@ -217,6 +230,33 @@ afterEach(() => {
 });
 
 describe("Assets", () => {
+  it("omits class and mutation controls under reduced reference rules", async () => {
+    const fetchAssetClasses = vi.fn().mockResolvedValue([]);
+    const fetchAssetClassesPage = vi
+      .fn()
+      .mockResolvedValue({ items: [], total: 0 });
+    const actual = await vi.importActual<typeof UseAssetClassesModule>(
+      "@/api/useAssetClasses",
+    );
+    useAssetClassesMock.mockImplementation(actual.useAssetClasses);
+    renderAssets("/assets?tab=classes&class=crypto", {
+      auth: {
+        visibility: limitedAccountVisibility,
+        hasPermission: () => false,
+        can: (id) =>
+          id !== "asset_classes.list.get" &&
+          !/^(assets|asset_classes)\.(create|update|delete)\b/.test(id),
+      },
+      api: { fetchAssetClasses, fetchAssetClassesPage },
+    });
+
+    expect(screen.queryByRole("button", { name: /^classes$/i })).toBeNull();
+    expect(fetchAssetClassesPage).not.toHaveBeenCalled();
+    expect(fetchAssetClasses).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "New asset" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^edit asset/i })).toBeNull();
+  });
+
   it("creates an asset and reloads on submit", async () => {
     const user = userEvent.setup();
     createAssetMock.mockResolvedValue({
@@ -328,6 +368,7 @@ describe("Assets", () => {
     await waitFor(() =>
       expect(useAssetsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ code: "apple", codeMatch: "contains" }),
+        true,
       ),
     );
     expect(screen.queryByText("Bitcoin")).not.toBeInTheDocument();
@@ -340,6 +381,7 @@ describe("Assets", () => {
     await waitFor(() =>
       expect(useAssetsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ sort: "title", order: "desc" }),
+        true,
       ),
     );
   });
@@ -356,6 +398,7 @@ describe("Assets", () => {
     await waitFor(() =>
       expect(useAssetsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ limit: 5, offset: 0 }),
+        true,
       ),
     );
     expect(screen.getAllByText("Page 1 of 2")).toHaveLength(2);
@@ -365,6 +408,7 @@ describe("Assets", () => {
     await waitFor(() =>
       expect(useAssetsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ limit: 5, offset: 5 }),
+        true,
       ),
     );
   });
@@ -404,6 +448,7 @@ describe("Assets", () => {
     await waitFor(() =>
       expect(useAssetsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ code: "btc", codeMatch: "contains" }),
+        true,
       ),
     );
     fireEvent.click(
@@ -445,6 +490,7 @@ describe("Assets classes tab", () => {
     await waitFor(() =>
       expect(useAssetClassesMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ limit: 5, offset: 0 }),
+        true,
       ),
     );
     expect(screen.getAllByText("Page 1 of 2")).toHaveLength(2);
@@ -454,6 +500,7 @@ describe("Assets classes tab", () => {
     await waitFor(() =>
       expect(useAssetClassesMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ limit: 5, offset: 5 }),
+        true,
       ),
     );
   });
@@ -464,6 +511,7 @@ describe("Assets classes tab", () => {
     await waitFor(() =>
       expect(useAssetClassesMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ sort: "assetCount", order: "desc" }),
+        true,
       ),
     );
   });
@@ -576,4 +624,218 @@ describe("Assets classes tab", () => {
     expect(screen.getByText("Bitcoin")).toBeInTheDocument();
     expect(screen.queryByText("Apple Inc.")).not.toBeInTheDocument();
   });
+});
+
+describe("Assets split rights", () => {
+  const without = (denied: string) => ({
+    auth: { can: (id: string) => id !== denied },
+  });
+
+  it("hides delete when assets.delete.delete is denied and keeps edit", () => {
+    renderAssets("/assets", without("assets.delete.delete"));
+
+    expect(screen.queryByRole("button", { name: "Delete BTC" })).toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: "Edit asset" })[0],
+    ).toBeInTheDocument();
+  });
+
+  it("hides the assets tab and does not request assets when assets.list.get is denied", async () => {
+    const fetchAssets = vi.fn().mockResolvedValue([]);
+    const fetchAssetsPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const actual =
+      await vi.importActual<typeof UseAssetsModule>("@/api/useAssets");
+    useAssetsMock.mockImplementation(actual.useAssets);
+    renderAssets("/assets", {
+      ...without("assets.list.get"),
+      api: { fetchAssets, fetchAssetsPage },
+    });
+
+    expect(screen.queryByRole("button", { name: /^assets$/i })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^classes$/i }),
+    ).toBeInTheDocument();
+    expect(fetchAssetsPage).not.toHaveBeenCalled();
+    expect(fetchAssets).not.toHaveBeenCalled();
+  });
+
+  it("keeps the row filter by class when the class catalogue read is denied", () => {
+    renderAssets("/assets", without("asset_classes.list.get"));
+
+    expect(
+      screen.getAllByRole("button", { name: /filter by crypto/i }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("filters the asset list by a ?class= link when the class catalogue read is denied", () => {
+    renderAssets("/assets?class=crypto", without("asset_classes.list.get"));
+
+    const last = useAssetsMock.mock.calls[useAssetsMock.mock.calls.length - 1];
+    expect(last?.[0]).toEqual(
+      expect.objectContaining({ class: "crypto", classMatch: "exact" }),
+    );
+  });
+
+  it("selects the classes tab when only classes is allowed", () => {
+    renderAssets("/assets", without("assets.list.get"));
+
+    expect(screen.getByText("Asset classes")).toBeInTheDocument();
+    expect(screen.queryByText("Bitcoin")).toBeNull();
+  });
+
+  it("shows no list, action or skeleton and requests no list when every list is denied", () => {
+    const loading = <T,>(): PollingResult<T> => ({
+      load: { state: "loading", data: null, error: null },
+      reload: vi.fn(),
+    });
+    useAssetsMock.mockImplementation(() => loading<PagedResult<Asset>>());
+    useAssetClassesMock.mockImplementation(() =>
+      loading<PagedResult<AssetClass>>(),
+    );
+    renderAssets("/assets", {
+      auth: {
+        can: (id: string) =>
+          id !== "assets.list.get" && id !== "asset_classes.list.get",
+      },
+    });
+
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^assets$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^classes$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /new asset/i })).toBeNull();
+    for (const [, enabled] of useAssetsMock.mock.calls) {
+      expect(enabled).toBe(false);
+    }
+    for (const [, enabled] of useAssetClassesMock.mock.calls) {
+      expect(enabled).toBe(false);
+    }
+  });
+});
+
+it.each(["sort=wrong", "sort=title&order=no"])(
+  "blocks assets for %s until reset",
+  async (query) => {
+    const user = userEvent.setup();
+    renderAssets("/assets?" + query);
+    expect(
+      await screen.findByText(/Unknown filter in this link/),
+    ).toBeVisible();
+    expect(useAssetsMock.mock.calls.at(-1)?.[1]).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(useAssetsMock.mock.calls.at(-1)?.[1]).toBe(true);
+  },
+);
+
+it.each(["sort=assetClass"])(
+  "blocks assets?tab=classes for %s until reset",
+  async (query) => {
+    const user = userEvent.setup();
+    renderAssets("/assets?tab=classes&" + query);
+    expect(
+      await screen.findByText(/Unknown filter in this link/),
+    ).toBeVisible();
+    expect(useAssetClassesMock.mock.calls.at(-1)?.[1]).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(useAssetClassesMock.mock.calls.at(-1)?.[1]).toBe(true);
+  },
+);
+
+it("link recovery removes just the asset sort", async () => {
+  const user = userEvent.setup();
+  renderAssets("/assets?class=crypto&sort=bad");
+  await user.click(screen.getByRole("button", { name: "Clear sort" }));
+  expect(useAssetsMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(useAssetsMock.mock.calls.at(-1)?.[0]).toMatchObject({
+    class: "crypto",
+  });
+});
+
+it("link recovery withholds sharing until reset", async () => {
+  const user = userEvent.setup();
+  renderAssets("/assets?sort=bad");
+  const share = () =>
+    screen.queryByRole("button", {
+      name: /copy a link to the current filter set/i,
+    });
+  expect(share()).toBeNull();
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(share()).toBeVisible();
+});
+
+it.each(["assets", "classes"])(
+  "allows sharing on the other tab when %s has a refused sort",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderAssets("/assets?tab=" + tab + "&sort=bogus");
+    const other = tab === "assets" ? "Classes" : "Assets";
+    await user.click(screen.getByRole("button", { name: other }));
+    expect(
+      screen.queryByRole("button", {
+        name: /copy a link to the current filter set/i,
+      }),
+    ).toBeVisible();
+  },
+);
+
+it.each([
+  "asset=BTC&class=crypto&sort=title&order=desc",
+  "tab=classes&code=desk&sort=assetCount&order=asc",
+])("reopens the Assets share link for %s", (query) => {
+  reopenFilterLink(renderAssets, "/assets?" + query);
+});
+
+it.each(["assets", "classes"])(
+  "clears text before the first enabled %s request",
+  (tab) => {
+    const page = renderAssets(
+      "/assets?tab=" + tab + "&code=desk&sort=bogus&classSearch=stock",
+    );
+    const poll = tab === "assets" ? useAssetsMock : useAssetClassesMock;
+    expect(poll.mock.lastCall?.[1]).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /clear all filters/i }));
+    const first = poll.mock.calls.find(([, enabled]) => enabled);
+    expect(first).toBeDefined();
+    expect(first?.[0]?.code).toBeUndefined();
+    if (tab === "assets")
+      expect(
+        useAssetsMock.mock.calls.find(([, enabled]) => enabled)?.[0]?.class,
+      ).toBeUndefined();
+    page.unmount();
+  },
+);
+
+it.each(["assets", "classes"])(
+  "keeps Refresh enabled when the %s poll is disabled",
+  async (tab) => {
+    const user = userEvent.setup();
+    if (tab === "assets") {
+      const actual =
+        await vi.importActual<typeof UseAssetsModule>("@/api/useAssets");
+      useAssetsMock.mockImplementation(actual.useAssets);
+    } else {
+      const actual = await vi.importActual<typeof UseAssetClassesModule>(
+        "@/api/useAssetClasses",
+      );
+      useAssetClassesMock.mockImplementation(actual.useAssetClasses);
+    }
+    renderAssets("/assets?tab=" + tab + "&sort=bad");
+    const other = tab === "assets" ? "Classes" : "Assets";
+    await user.click(screen.getByRole("button", { name: other }));
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  },
+);
+
+it("gives the assets table the whole width", () => {
+  renderAssets();
+  expect(screen.getByRole("main").firstElementChild).not.toHaveClass(
+    "max-w-[var(--content-max)]",
+  );
 });

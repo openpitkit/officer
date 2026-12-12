@@ -15,10 +15,41 @@
 #
 # Please see https://officer.openpit.dev and the OWNERS file for details.
 
-# Five excluded market-data files are public feeds without credentials;
-# finnhub.go carries its token in the URL and is excluded as existing debt.
-# A new feed must use vendorhttp.DialStream or be added to these exclusions.
 rules:
+  - id: venue-stream-log-redaction
+    message: Scrub the error through the connection redactor before logging it.
+    severity: ERROR
+    languages: [go]
+    patterns:
+      - pattern-either:
+          - pattern: slog.$LOG(..., "error", $ERR, ...)
+          - pattern: $LOGGER.$LOG(..., "error", $ERR, ...)
+      - metavariable-regex:
+          metavariable: $ERR
+          regex: '^(?:[a-zA-Z_]*[Ee]rr(?:or)?)(?:\.Error\(\))?$'
+    paths:
+      include:
+        - "/internal/trading/**"
+        - "/framework/trading/**"
+        - "/internal/marketdata/finnhub.go"
+        - "/internal/marketdata/oanda.go"
+        - "/internal/marketdata/alpaca.go"
+      exclude:
+        - "**/*_test.go"
+        - "/checks/semgrep/testdata/**"
+
+  - id: okx-current-websocket-port
+    message: Use the default WebSocket port for OKX feeds.
+    severity: ERROR
+    languages: [go]
+    pattern-regex: 'wss://[a-zA-Z0-9.-]*okx\.com:8443\b'
+    paths:
+      include:
+        - "/internal/**"
+      exclude:
+        - "**/*_test.go"
+        - "/checks/semgrep/testdata/**"
+
   - id: shared-vendor-stream-dial
     message: Use vendorhttp.DialStream and vendorhttp.StreamWriter for vendor streams.
     severity: ERROR
@@ -40,12 +71,19 @@ rules:
         - "/internal/**"
       exclude:
         - "/internal/vendorhttp/**"
-        - "/internal/marketdata/binance.go"
-        - "/internal/marketdata/bybit.go"
-        - "/internal/marketdata/okx.go"
-        - "/internal/marketdata/kraken.go"
-        - "/internal/marketdata/coinbase.go"
-        - "/internal/marketdata/finnhub.go"
+        - "**/*_test.go"
+        - "/checks/semgrep/testdata/**"
+
+  - id: shared-feed-stream-lifecycle
+    message: Use backoff.RunStream so a cancelled feed cannot start another attempt.
+    severity: ERROR
+    languages: [go]
+    pattern: backoff.Delay(...)
+    paths:
+      include:
+        - "/internal/marketdata/**"
+        - "/framework/marketdata/**"
+      exclude:
         - "**/*_test.go"
         - "/checks/semgrep/testdata/**"
 
@@ -69,9 +107,7 @@ rules:
     pattern-either:
       - pattern: http.ErrUseLastResponse
       - pattern: $CLIENT.CheckRedirect = $POLICY
-      - patterns:
-          - pattern: "$TYPE{..., CheckRedirect: $POLICY, ...}"
-          - pattern-not: "$TYPE{..., CheckRedirect: vendorhttp.RefuseRedirect, ...}"
+      - pattern: "$TYPE{..., CheckRedirect: $POLICY, ...}"
     paths:
       include:
         - "/internal/**"
@@ -81,7 +117,7 @@ rules:
         - "/checks/semgrep/testdata/**"
 
   - id: shared-vendor-http-wrap
-    message: Use vendorhttp.Wrap for a redacted request message with its raw cause.
+    message: Use vendorhttp.Wrap to keep raw causes inside the request boundary.
     severity: ERROR
     languages: [go]
     pattern-either:
@@ -179,6 +215,14 @@ rules:
     severity: ERROR
     languages: [go]
     pattern-either:
+      # Catch declarations even when the map access is in a sibling file.
+      - patterns:
+          - pattern-either:
+              - pattern: const $FIELD = $KEY
+              - pattern: const $FIELD string = $KEY
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: '^["`](apiKey|apiSecret|passphrase|apiKeyId|apiKeySecret)["`]$'
       - pattern: '$M["apiKey"]'
       - pattern: '$X == "apiKey"'
       - pattern: '$X != "apiKey"'
@@ -219,3 +263,61 @@ rules:
         - "/internal/apikey/**"
         - "**/*_test.go"
         - "/checks/semgrep/testdata/**"
+
+  - id: shared-stream-ping
+    message: Send venue pings with vendorhttp.PingLoop.
+    severity: ERROR
+    languages: [go]
+    patterns:
+      - pattern-inside: |
+          func $NAME(...) {
+            ...
+          }
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: "(?i).*ping.*"
+      - pattern: time.NewTicker(...)
+    paths:
+      include: ["/internal/**"]
+      exclude: ["/internal/vendorhttp/**", "**/*_test.go"]
+
+  - id: shared-venue-digits
+    message: Use isDecimalID for a decimal venue identifier.
+    severity: ERROR
+    languages: [go]
+    pattern-regex: >-
+      \b(\w+)\s*<\s*'0'\s*\|\|\s*\1\s*>\s*'9'
+    paths:
+      include: ["/internal/trading/**"]
+      exclude: ["/internal/trading/venue_parse.go", "**/*_test.go"]
+
+  - id: shared-venue-runtime
+    message: Use venueRuntime for connector tests backed by a running node.
+    severity: ERROR
+    languages: [go]
+    pattern: fwtrading.NewRuntime(...)
+    paths:
+      include: ["/internal/trading/*_test.go"]
+      exclude: ["/internal/trading/venue_runtime_test.go"]
+
+  - id: shared-venue-route
+    message: Use decodeRoute in route.go for venue route JSON.
+    severity: ERROR
+    languages: [go]
+    patterns:
+      - pattern: json.Unmarshal([]byte($VALUE), &$DEST)
+      - metavariable-regex:
+          metavariable: $DEST
+          regex: "(?i).*route.*"
+    paths:
+      include: ["/internal/trading/**"]
+      exclude: ["/internal/trading/route.go", "**/*_test.go"]
+
+  - id: shared-venue-decimal
+    message: Parse venue values via the bounded domain parser.
+    severity: ERROR
+    languages: [go]
+    pattern: decimal.NewFromString($NUM.String())
+    paths:
+      include: ["/internal/trading/**"]
+      exclude: ["/internal/trading/ib_contract.go", "/internal/trading/ib_lookup.go", "/internal/trading/ib_stream.go", "**/*_test.go"]

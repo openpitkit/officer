@@ -1,4 +1,13 @@
 {
+  "missingAssetConfirm": {
+    "multiple": "¿Desea crear los activos que falten en esta lista y continuar? {{assets}}",
+    "confirmMultiple": "Crear activos faltantes",
+    "title": "Activo no encontrado",
+    "description": "El activo {{asset}} no existe. ¿Desea crearlo y continuar?",
+    "confirm": "Crear activo"
+  },
+  "unknownLinkFilter": "Filtro desconocido en este enlace. Compruebe {{name}} o borre todos los filtros.",
+  "repeatedLinkFilter": "El filtro {{name}} aparece varias veces. Seleccione un valor o borre todos los filtros.",
   "videoGuide": {
     "title": "Cómo funciona esta sección",
     "link": "Video: {{name}}",
@@ -15,7 +24,7 @@
       "pnl": "detención por P&L",
       "stop": "bloqueo de una cuenta",
       "orderReview": "revisión de una orden",
-      "testConnection": "la conexión de prueba",
+      "orderReviewWaits": "una orden pendiente de revisión",
       "newTradingConnections": "conexiones con Bybit, OKX y Coinbase",
       "paperTradingFirst": "primero, una cuenta simulada",
       "alpacaMcp": "Alpaca y Claude a través de Officer",
@@ -23,7 +32,28 @@
       "cursorTrading": "un bot de negociación con Cursor y límites",
       "whyBalances": "por qué Officer necesita los saldos",
       "balances": "saldos y movimientos de efectivo",
-      "groups": "grupos de cuentas"
+      "groups": "grupos de cuentas",
+      "ownAccount": "configuración de su propia cuenta",
+      "backup": "copia de seguridad y restauración",
+      "agentPermissions": "qué puede hacer un agente",
+      "officerSends": "qué ocurre con una orden enviada",
+      "missingQuote": "volver a negociar tras faltar una cotización",
+      "dailyLossLimit": "cálculo diario de las pérdidas",
+      "connectBroker": "conexión de un bróker",
+      "askFirst": "comprobación de una orden antes de que el agente la envíe",
+      "severalAccounts": "una cuenta para cada agente",
+      "alerts": "alertas y notificaciones del navegador",
+      "manualFills": "introducción manual de un informe de ejecución",
+      "changeAccess": "cambio de la contraseña y los tokens",
+      "openLossLimit": "detención por una pérdida no realizada",
+      "shortSelling": "límite de posición corta",
+      "shortProceeds": "ingresos por ventas en corto",
+      "positionLimit": "límite de posición",
+      "trackOnly": "primero, observar al agente",
+      "fundsModes": "elección del modo de límite de fondos",
+      "auditTrail": "quién cambió qué y por qué",
+      "duplicateOrders": "órdenes repetidas",
+      "agentStop": "permitir que un agente bloquee una cuenta"
     },
     "about": {
       "intro": "Cómo Officer verifica las órdenes de un agente según sus límites antes de que lleguen al bróker.",
@@ -37,7 +67,7 @@
       "pnl": "Cómo fijar límites de ganancias y pérdidas que bloquean la cuenta al superarse.",
       "stop": "Cómo bloquear una cuenta y detener de inmediato las órdenes nuevas.",
       "orderReview": "Cómo enviar una orden que supera el límite a la decisión de un operador y retener sus fondos.",
-      "testConnection": "Cómo probar órdenes y límites sin claves y sin enviar nada a una plataforma.",
+      "orderReviewWaits": "Qué ocurre mientras una orden que supera el límite espera su decisión, con o sin retención de los fondos.",
       "newTradingConnections": "Cómo conectar Bybit, OKX o Coinbase y aplicar límites a sus órdenes.",
       "paperTradingFirst": "Cómo verificar las operaciones de un agente y los rechazos por límites en una cuenta simulada.",
       "alpacaMcp": "Cómo conectar Claude mediante MCP y negociar en Alpaca dentro de los límites.",
@@ -45,7 +75,28 @@
       "cursorTrading": "Cómo conectar Cursor mediante MCP y verificar los límites en una cuenta simulada.",
       "whyBalances": "Cómo los saldos limitan los fondos con los que un agente puede negociar.",
       "balances": "Cómo introducir saldos y registrar depósitos, retiros y comisiones.",
-      "groups": "Cómo definir reglas comunes para un grupo y anularlas para una cuenta concreta."
+      "groups": "Cómo definir reglas comunes para un grupo y anularlas para una cuenta concreta.",
+      "ownAccount": "Cómo fijar la moneda de la cuenta, añadir sus activos y sus precios e introducir los saldos actuales.",
+      "backup": "Cómo hacer una copia de seguridad de Officer, mantenerla privada y restaurar los datos desde ella.",
+      "agentPermissions": "Cómo elegir los comandos que puede usar un agente y qué no puede impedir esa elección.",
+      "officerSends": "Cómo muestra Officer una orden aceptada, rechazada o sin respuesta, y por qué no debe enviarse dos veces.",
+      "missingQuote": "Cómo recuperar la cotización, corregir las posiciones y el P&L de la cuenta, y solo entonces desbloquear la cuenta.",
+      "dailyLossLimit": "Cómo limitar las pérdidas realizadas y restablecer su cálculo a cero cada día a la hora elegida.",
+      "connectBroker": "Cómo añadir una conexión de negociación, comprobarla, asociar los símbolos y empezar con una cuenta simulada.",
+      "askFirst": "Cómo un agente comprueba una orden en Officer, la envía él mismo al bróker e informa del resultado.",
+      "severalAccounts": "Cómo pasar a varias cuentas y asignar a cada agente sus propios saldos y límites.",
+      "alerts": "Cómo avisa Officer de que una orden espera su decisión o una cuenta está bloqueada, y cuándo no llegan las notificaciones.",
+      "manualFills": "Cómo registrar una ejecución, una ejecución parcial o una cancelación cuando el bróker no está conectado a Officer.",
+      "changeAccess": "Cómo restablecer una contraseña olvidada, sustituir un token filtrado y activar el acceso con token.",
+      "openLossLimit": "Cómo detener la negociación por la pérdida de una posición que sigue abierta.",
+      "shortSelling": "Cómo permitir las ventas en corto y limitar el tamaño de la posición corta.",
+      "shortProceeds": "Por qué los ingresos por ventas en corto se mantienen separados de los fondos disponibles y cuándo se liberan.",
+      "positionLimit": "Cómo limitar la posición que un agente acumula con órdenes pequeñas.",
+      "trackOnly": "Cómo registrar las órdenes y las posiciones de un agente antes de que Officer empiece a rechazar órdenes.",
+      "fundsModes": "Cómo trata cada uno de los cuatro modos una orden con fondos insuficientes.",
+      "auditTrail": "Cómo averiguar quién cambió una configuración, por qué se rechazó una orden o por qué se bloqueó una cuenta.",
+      "duplicateOrders": "Cómo rechazar órdenes idénticas enviadas de nuevo dentro de un intervalo elegido.",
+      "agentStop": "Cómo permitir que un agente bloquee una cuenta que solo usted puede desbloquear."
     }
   },
   "nonRelease": {
@@ -92,6 +143,7 @@
     "ariaLabel": "Cambiar idioma"
   },
   "actions": {
+    "acknowledge": "Confirmar conocimiento",
     "expand": "Expandir",
     "collapse": "Contraer",
     "refresh": "Actualizar",
@@ -101,6 +153,7 @@
     "clear": "Borrar",
     "clearAll": "Borrar todo",
     "open": "Abrir",
+    "starOnGitHub": "Dar una estrella en GitHub",
     "apply": "Aplicar",
     "delete": "Eliminar",
     "edit": "Editar",
@@ -139,7 +192,9 @@
     "more": "Más filtros",
     "moreWithCount": "Más filtros ({{count}})",
     "clearField": "Borrar campo",
-    "invalidNumber": "Introduzca un número válido.",
+    "invalidNumber": "Introduzca un número, por ejemplo 1234.5: punto para los decimales, sin comas ni espacios.",
+    "invalidWholeNumber": "Introduzca un número entero, por ejemplo 10: solo dígitos.",
+    "signNotAllowed": "Introduzca el número sin signo más ni menos.",
     "invalidRange": "Introduzca un rango con el límite inferior menor o igual que el superior.",
     "clearAll": "Borrar todos los filtros",
     "globalAccount": {
@@ -159,6 +214,7 @@
     "applyAdvanced": "Aplicar filtro avanzado",
     "reset": "Restablecer filtros",
     "removeAdvanced": "Quitar filtro avanzado",
+    "removeAllAdvanced": "Quitar todos los filtros avanzados",
     "remove": "Quitar filtro: {{label}}",
     "operator": "Operador",
     "value": "Valor",
@@ -237,6 +293,16 @@
     "no": "no"
   },
   "table": {
+    "decimals": {
+      "trigger": "Decimales: {{places}}",
+      "triggerNoZeros": "Decimales: {{places}}, sin ceros",
+      "triggerAll": "Decimales: todos",
+      "triggerAllNoZeros": "Decimales: todos, sin ceros",
+      "heading": "Decimales en todas las tablas",
+      "hint": "Los decimales sobrantes se cortan, no se redondean.",
+      "all": "Todos",
+      "hideZeros": "Ocultar los ceros finales"
+    },
     "summary": {
       "range": "Mostrando {{from}}-{{to}} de {{total}}",
       "rangeUnknown": "Mostrando {{from}}-{{to}}",
@@ -358,7 +424,6 @@
     "pnl": "P&L",
     "unrealizedPnl": "P&L no realizado",
     "realizedPnl": "P&L realizado",
-    "markToMarket": "Valoración a mercado",
     "timeInForce": "Validez",
     "actions": "Acciones"
   },
@@ -391,8 +456,6 @@
     "unrealizedPnlShort": "P&L no realizado",
     "realizedPnl": "P&L realizado",
     "realizedPnlShort": "P&L realizado",
-    "markToMarket": "Valoración a mercado",
-    "markToMarketShort": "MTM",
     "timeInForce": "Validez",
     "timeInForceShort": "TIF"
   },
@@ -410,11 +473,11 @@
       },
       "accounts": {
         "description": "Una cuenta por fila.",
-        "columns": "code,title,group_code,currency,pnl,pnl_halt_reason,notes,blocked,block_reason"
+        "columns": "code,title,group_code,currency,pnl,pnl_halt_reason,notes,blocked,block_reason,archived"
       },
       "positions": {
         "description": "Una posición de fondos al contado por fila.",
-        "columns": "account_code,asset,available,held,incoming,realized_pnl,realized_pnl_halt_reason,average_entry_price"
+        "columns": "account_code,asset,available,held,incoming,realized_pnl,realized_pnl_halt_reason,average_entry_price,short_proceeds"
       },
       "orders": {
         "description": "Una orden por fila.",
@@ -478,13 +541,13 @@
     "product": "Producto",
     "copyrightLabel": "Derechos de autor",
     "copyright": "© The Pit Project Owners. Todos los derechos reservados.",
+    "ownersLink": "Lista de titulares de derechos de autor",
     "openWelcome": "Abrir la guía de inicio",
     "links": {
       "website": "Sitio web de Pit Officer",
+      "blog": "Blog",
       "questions": "Preguntas antes de dejar que una IA opere",
       "videoGuides": "Guías en vídeo",
-      "issues": "Gestor de incidencias",
-      "discussions": "Debates en GitHub",
       "openpit": "Sitio web de OpenPit"
     }
   },
@@ -497,35 +560,35 @@
       "optional": "Cuándo los controles son opcionales"
     },
     "product": {
-      "copy": "Pit Officer es el panel de operador para el control de riesgos. Reúne en un servicio local cuentas, saldos, políticas, fuentes de datos de mercado, registros de auditoría, acceso REST, comandos MCP y claves de firma."
+      "copy": "Pit Officer es un servicio local que comprueba las órdenes según sus límites y lleva el registro de sus cuentas."
     },
     "useCases": {
       "dropCopy": {
         "title": "Registrador drop-copy",
-        "copy": "Registra órdenes, ejecuciones, estado de las cuentas y eventos de auditoría después de la ejecución, sin bloquear la plataforma de origen."
+        "copy": "Registra operaciones ya ejecutadas y no las detiene."
       },
       "preTrade": {
         "title": "Filtro pre-negociación",
-        "copy": "Aprueba o rechaza órdenes antes de que salgan del sistema, aplicando primero los saldos de las cuentas y las barreras de las políticas."
+        "copy": "Comprueba las órdenes antes de enviarlas."
       },
       "surfaces": {
         "title": "REST y MCP",
-        "copy": "Funciona desde el panel, clientes REST y agentes MCP."
+        "copy": "Funciona con su programa y con su agente de IA."
       },
       "operations": {
         "title": "Libro del operador",
-        "copy": "Muestra posiciones, fondos retenidos, infracciones, cambios de políticas, aprobaciones, registros y estado del servicio."
+        "copy": "Muestra qué ocurrió con cada orden y con el dinero."
       }
     },
     "preTrade": {
-      "copy": "Para un control pre-negociación de permitir o denegar, cree cuentas, asígneles posiciones o saldos de efectivo y, a continuación, defina las barreras de las políticas. Si no se necesita control del poder de compra, las cuentas y los saldos pueden quedar vacíos.",
-      "copyUnnamed": "Para un control pre-negociación de permitir o denegar, asigne posiciones o saldos de efectivo a la cuenta y, a continuación, defina las barreras de las políticas. Si no se necesita control del poder de compra, la cuenta puede quedar vacía."
+      "copy": "Cree cuentas con saldos y, a continuación, añada las barreras de las políticas. Las órdenes sin fondos suficientes se rechazan o esperan su decisión, salvo en el modo «Contabilidad sin bloqueos».",
+      "copyUnnamed": "Defina los saldos de la cuenta y, a continuación, añada las barreras de las políticas. Las órdenes sin fondos suficientes se rechazan o esperan su decisión, salvo en el modo «Contabilidad sin bloqueos»."
     },
     "marketData": {
-      "copy": "Las órdenes de mercado, los precios fijados, la exposición entre monedas y el P&L realizado requieren una fuente de datos de mercado. Puede conectar un proveedor en tiempo real más adelante o instalar ahora un conjunto predefinido estático BYO."
+      "copy": "Las órdenes de mercado y el P&L necesitan precios. Obténgalos en tiempo real de Binance o instale precios estáticos."
     },
     "optional": {
-      "copy": "Un escenario de solo registro o auditoría puede empezar sin cuentas, saldos ni flujos. Añada los controles solo cuando Pit deba permitir o bloquear el paso de las órdenes."
+      "copy": "Para llevar solo el registro, puede empezar sin límites ni fuentes de precios y añadirlos más adelante."
     },
     "actions": {
       "demoAccount": "Crear cuenta y posiciones de demostración",
@@ -550,11 +613,13 @@
       "binanceInstanceMissing": "El servidor no devolvió la instancia de datos de mercado de Binance.",
       "accountMissing": "No se encontró la cuenta {{account}}.",
       "accountHoldsPositions": "La cuenta {{account}} ya tiene posiciones. La demostración solo escribe en una cuenta sin posiciones.",
+      "accountHoldsPnl": "El P&L realizado de la cuenta {{account}} no es cero o su cálculo se ha detenido. La demostración establece la moneda USD, lo que lo restablecería.",
       "barriersExist": "La cuenta {{account}} ya tiene una barrera inicial. La demostración solo escribe en una cuenta sin barreras iniciales.",
       "barriersUnread": "No se pudieron leer todas las barreras de la cuenta {{account}}, por lo que la demostración no escribe nada."
     }
   },
   "display": {
+    "label": "Visualización: {{density}}, {{style}}",
     "density": {
       "label": "Densidad",
       "ariaLabel": "Densidad",
@@ -566,9 +631,9 @@
       "label": "Estilo",
       "ariaLabel": "Estilo de negociación",
       "tape": "Tape",
-      "tapeTitle": "Tape: dialecto de mesas de efectivo, contado, FX y carteras",
+      "tapeHint": "Para mesas de efectivo, contado, FX y carteras",
       "ladder": "Ladder",
-      "ladderTitle": "Ladder: dialecto de mesas de futuros, opciones, profundidad de mercado y escalera de precios"
+      "ladderHint": "Para mesas de futuros, opciones y profundidad de mercado"
     }
   },
   "theme": {
@@ -580,7 +645,7 @@
   },
   "states": {
     "stale": "Datos desactualizados",
-    "staleDescription": "Error al actualizar. Se muestran los últimos datos recibidos.",
+    "staleDescription": "Es posible que los datos estén desactualizados. Se muestran los últimos datos recibidos.",
     "loadError": "No se pudieron cargar los datos",
     "accountModeLoadError": "No se pudo cargar el modo de cuenta",
     "loading": "Cargando",

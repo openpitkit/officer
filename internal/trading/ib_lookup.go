@@ -21,7 +21,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 
 	"github.com/scmhub/ibapi"
 	"github.com/shopspring/decimal"
@@ -164,15 +163,11 @@ func (s *ibTradingSession) lookupSnapshot(q *ibLookupQuery) (snapshot fwtrading.
 		return snapshot, true, true, errors.New("ib: unknown venue order status")
 	}
 	snapshot = fwtrading.Snapshot{VenueOrderID: ibPermID(o.permID), Status: status, FilledQuantity: o.filled.String(), Reason: o.reason}
-	sort.Slice(executions, func(i, j int) bool {
-		left, _ := decimal.NewFromString(executions[i].execution.CumQty.String())
-		right, _ := decimal.NewFromString(executions[j].execution.CumQty.String())
-		return left.LessThan(right)
-	})
+	sortIBExecutions(executions)
 	cum := decimal.Zero
 	for _, execution := range executions {
 		qty, qtyErr := domain.ParseOpenQuantity(execution.execution.Shares.String())
-		next, nextErr := domain.ParseOpenQuantity(execution.execution.CumQty.String())
+		next, nextErr := execution.cumulative, execution.cumulativeErr
 		if qtyErr != nil || nextErr != nil {
 			return snapshot, true, true, errors.New("ib: invalid execution quantity")
 		}

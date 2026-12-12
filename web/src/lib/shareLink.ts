@@ -30,3 +30,8 @@ export function shareUrl(path: string, params: URLSearchParams): string {
   const query = params.toString();
   return absoluteAppUrl(query === "" ? path : `${path}?${query}`);
 }
+
+/** An empty filter can select the default group. Only absence means no filter. */
+export function textParam(value: string | null): string | null {
+  return value === null ? null : value.trim();
+}

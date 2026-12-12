@@ -16,7 +16,6 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import type { TFunction } from "i18next";
-import type { ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -40,35 +39,43 @@ function accountName(alert: ActionableAlert): string | null {
     : payload.account;
 }
 
-// eslint-disable-next-line react-refresh/only-export-components -- The summary shares payload validation with the detail.
-export function summary(alert: ActionableAlert, t: TFunction): string {
-  const account = accountName(alert);
-  return account === null
-    ? t("alerts:mixedTradingAccess.invalid")
-    : t("alerts:mixedTradingAccess.title", { account });
+function tradingAccessRenderer(
+  key: "mixedTradingAccess" | "multipleLiveConnections",
+): AlertRenderer {
+  return {
+    summary(alert: ActionableAlert, t: TFunction) {
+      const account = accountName(alert);
+      return account === null
+        ? t(`alerts:${key}.invalid`)
+        : t(`alerts:${key}.title`, { account });
+    },
+    Detail({ alert, pending, resolve }) {
+      const { t } = useTranslation("alerts");
+      const account = accountName(alert);
+      if (account === null)
+        return <ErrorBanner message={t(`${key}.invalid`)} />;
+      return (
+        <div className="flex flex-col gap-3">
+          <p className="text-sm">{t(`${key}.detail`, { account })}</p>
+          {alert.actions.includes("acknowledge") && (
+            <Button
+              size="sm"
+              disabled={pending}
+              onClick={() => void resolve("acknowledge", {})}
+            >
+              {t("common:actions.acknowledge")}
+            </Button>
+          )}
+        </div>
+      );
+    },
+  };
 }
 
-export function Detail({
-  alert,
-  pending,
-  resolve,
-}: ComponentProps<AlertRenderer["Detail"]>) {
-  const { t } = useTranslation("alerts");
-  const account = accountName(alert);
-  if (account === null)
-    return <ErrorBanner message={t("mixedTradingAccess.invalid")} />;
-  return (
-    <div className="flex flex-col gap-3">
-      <p className="text-sm">{t("mixedTradingAccess.detail", { account })}</p>
-      {alert.actions.includes("acknowledge") && (
-        <Button
-          size="sm"
-          disabled={pending}
-          onClick={() => void resolve("acknowledge", {})}
-        >
-          {t("mixedTradingAccess.acknowledge")}
-        </Button>
-      )}
-    </div>
-  );
-}
+/** Renderer for the transition into mixed paper and live access. */
+export const mixedTradingAccess = tradingAccessRenderer("mixedTradingAccess");
+
+/** Renderer for the transition into access to several live connections. */
+export const multipleLiveConnections = tradingAccessRenderer(
+  "multipleLiveConnections",
+);

@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useLinkFilters } from "@/lib/linkFilters";
+import { ClearSortButton } from "@/components/ClearSortButton";
 import {
   useCallback,
   useDeferredValue,
@@ -24,7 +26,7 @@ import {
 } from "react";
 import type { KeyboardEvent } from "react";
 import type { TFunction } from "i18next";
-import { ExternalLink, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
@@ -36,6 +38,7 @@ import type {
   RuleMode,
   SortOrder,
 } from "@/api/types";
+import { DECIMAL_POLICY_FIELDS } from "@/api/builtInPolicies";
 import { barrierCount, useLimitsPage } from "@/api/useLimits";
 import { limitTarget, limitTargetKey } from "@/api/limitTarget";
 import { useSpotFundsLimitMode } from "@/api/spotFundsLimitMode";
@@ -48,6 +51,7 @@ import { isInPlacePolicy } from "@/api/spotFundsPnlPolicies";
 import {
   getPolicyCatalogEntry,
   policyCatalogDescription,
+  policyDetailsHref,
   policyLabel,
   scopeLabel,
   type Policy,
@@ -59,11 +63,17 @@ import {
   StaleState,
   TableSkeleton,
 } from "@/components/PageStates";
+import { DetailsLink } from "@/components/DetailsLink";
 import { Page } from "@/components/Page";
 import { VideoGuideNotice } from "@/components/video/VideoGuideNotice";
+import { DuplicateOrderGuard } from "@/components/DuplicateOrderGuard";
 import { SpotFundsCurrencyWarning } from "@/components/SpotFundsCurrencyWarning";
 import { RefreshButton } from "@/components/RefreshButton";
-import { PageSizeSelect, TablePagination } from "@/components/TableControls";
+import {
+  DecimalsMenu,
+  PageSizeSelect,
+  TablePagination,
+} from "@/components/TableControls";
 import { ValueChips } from "@/components/ValueChips";
 import {
   AlertDialog,
@@ -92,6 +102,7 @@ import {
   RowActions,
   ShareLinkButton,
   SortableHeader,
+  useCan,
   useOfficerApi,
 } from "@/framework";
 import {
@@ -109,14 +120,23 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { shownDigits, type ShownDecimals } from "@/i18n/format";
 import { accountScope } from "@/lib/accountScope";
-import { absoluteAppUrl } from "@/lib/shareLink";
+import { absoluteAppUrl, textParam } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
 import { knownPageCount } from "@/lib/tablePagination";
 import { usePersistentPageSize } from "@/lib/tablePageSize";
-import { useGlobalAccountFilter } from "@/lib/globalAccountFilter";
+import {
+  useGlobalAccountFilter,
+  useGlobalAccountToggle,
+} from "@/lib/globalAccountFilter";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
-import { LimitDialog } from "@/pages/LimitDialog";
+import {
+  LimitDialog,
+  canAddAnyPolicy,
+  canWriteLimit,
+} from "@/pages/LimitDialog";
+import { useDisplayPreferences } from "@/theme/display-context";
 
 const ALL = "all";
 const SCOPE_COLUMN_CLASS = "w-[var(--policies-scope-column-width)]";
@@ -145,22 +165,19 @@ const POLICY_FILTERS: Exclude<PolicyFilter, "all">[] = [
   "spot_funds_limit_mode",
 ];
 
-function policyFilterFromParams(params: URLSearchParams): PolicyFilter {
-  const policy = params.get("policy");
-  return POLICY_FILTERS.find((filter) => filter === policy) ?? ALL;
-}
-
-function sortFromParams(params: URLSearchParams): {
-  sort?: string;
-  order?: SortOrder;
-} {
-  const sort = params.get("sort") ?? undefined;
-  const order = params.get("order");
-  return {
-    sort,
-    order: order === "asc" || order === "desc" ? order : undefined,
-  };
-}
+const LIMIT_SORT_KEYS = new Set([
+  "policy",
+  "scope",
+  "account",
+  "accountGroup",
+  "asset",
+  "maxOrders",
+  "maxQuantity",
+  "maxNotional",
+  "maxPosition",
+  "lowerBound",
+  "upperBound",
+]);
 
 function errMessage(err: unknown): string {
   if (err instanceof ApiError) {
@@ -169,7 +186,11 @@ function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function usePolicyCount(policy: Exclude<PolicyFilter, "all">, mode?: RuleMode) {
+function usePolicyCount(
+  enabled: boolean,
+  policy: Exclude<PolicyFilter, "all">,
+  mode?: RuleMode,
+) {
   const filters = useMemo<PolicyListFilters>(
     () => ({
       policy,
@@ -179,12 +200,12 @@ function usePolicyCount(policy: Exclude<PolicyFilter, "all">, mode?: RuleMode) {
     }),
     [policy, mode],
   );
-  return useLimitsPage(filters);
+  return useLimitsPage(filters, enabled);
 }
 
 // Policy description strip shown near the filter when a single policy is selected.
 function PolicyDescription({ policy }: { policy: PolicyFilter }) {
-  const { t } = useTranslation("policies");
+  const { t, i18n } = useTranslation("policies");
   if (policy === ALL) {
     return null;
   }
@@ -195,22 +216,18 @@ function PolicyDescription({ policy }: { policy: PolicyFilter }) {
   return (
     <p className="text-xs text-muted-lt">
       {policyCatalogDescription(t, entry.id)}{" "}
-      <a
-        href={entry.wikiUrl}
-        target="_blank"
-        rel="noreferrer"
-        className="inline-flex items-center gap-0.5 text-accent hover:underline"
-      >
-        {t("wikiDetails")}
-        <ExternalLink className="h-3 w-3" />
-      </a>
+      <DetailsLink href={policyDetailsHref(entry, i18n.language)} />
     </p>
   );
 }
 
 /** Path of the policies screen filtered to this barrier's target; while
  *  accounts are hidden it carries neither the account nor the group. */
-function policyRowHref(limit: Limit): string {
+function policyRowHref(limit: Limit): string | null {
+  const policy = POLICY_FILTERS.find(
+    (filter) => POLICY_FILTER_KIND[filter] === limit.policy,
+  );
+  if (policy === undefined) return null;
   const query = new URLSearchParams();
   if (accountScope().showsAccounts) {
     if (limit.account !== "") {
@@ -220,7 +237,7 @@ function policyRowHref(limit: Limit): string {
       query.set("accountGroup", limit.accountGroup);
     }
   }
-  query.set("policy", limit.policy);
+  query.set("policy", policy);
   return `/policies?${query.toString()}`;
 }
 
@@ -232,19 +249,30 @@ function requireRuleMode(mode: Limit["mode"]): RuleMode {
 }
 
 /** The values a row's chips show: rule and funds limit mode chips read as
- *  localized names; every other kind shows its values as stored. */
-function chipValues(limit: Limit, t: TFunction): Record<string, string> {
+ *  localized names, decimals with the digits a table shows, and every other
+ *  kind as stored. */
+function chipValues(
+  limit: Limit,
+  t: TFunction,
+  decimals: ShownDecimals,
+): Record<string, string> {
+  const values = Object.fromEntries(
+    Object.entries(limit.values).map(([kind, value]) => [
+      kind,
+      DECIMAL_POLICY_FIELDS.has(kind) ? shownDigits(value, decimals) : value,
+    ]),
+  );
   if (limitPolicyHasMode(limit.policy)) {
     return {
-      ...limit.values,
+      ...values,
       mode: ruleModeLabel(t, requireRuleMode(limit.mode)),
     };
   }
   if (limit.policy !== "spot_funds_limit_mode") {
-    return limit.values;
+    return values;
   }
   return {
-    ...limit.values,
+    ...values,
     mode: t(`spotFundsMode.modes.${limit.values.mode}.title`),
   };
 }
@@ -368,7 +396,10 @@ function PoliciesTable({
 }) {
   const { t } = useTranslation("policies");
   const { t: tc } = useTranslation();
+  const can = useCan();
+  const canDelete = can("limits.delete");
   const { showsAccounts } = accountScope();
+  const { decimals } = useDisplayPreferences();
   return (
     <Table>
       <TableHeader>
@@ -455,6 +486,7 @@ function PoliciesTable({
           // The server refuses any named group while accounts are hidden, so
           // a group barrier is read-only then.
           const readOnly = !showsAccounts && limit.scope === "account_group";
+          const rowHref = readOnly ? null : policyRowHref(limit);
           return (
             <TableRow
               key={limitTargetKey(limit)}
@@ -521,25 +553,29 @@ function PoliciesTable({
                 )}
               </TableCell>
               <TableCell>
-                <ValueChips values={chipValues(limit, t)} />
+                <ValueChips values={chipValues(limit, t, decimals)} />
               </TableCell>
               <TableCell className="text-right">
                 {!readOnly && (
                   <RowActions>
-                    <ShareLinkButton
-                      href={absoluteAppUrl(policyRowHref(limit))}
-                      title={tc("rowActions.shareTitle", {
-                        entity: policyLabel(tc, limit.policy),
-                      })}
-                      copiedTitle={tc("rowActions.copiedLink")}
-                    />
-                    <EditButton
-                      title={tc("rowActions.editTitle", {
-                        entity: policyLabel(tc, limit.policy),
-                      })}
-                      onClick={() => onEdit(limit)}
-                    />
-                    {limit.policy !== "spot_funds_limit_mode" && (
+                    {rowHref !== null && (
+                      <ShareLinkButton
+                        href={absoluteAppUrl(rowHref)}
+                        title={tc("rowActions.shareTitle", {
+                          entity: policyLabel(tc, limit.policy),
+                        })}
+                        copiedTitle={tc("rowActions.copiedLink")}
+                      />
+                    )}
+                    {canWriteLimit(can, limit.policy, "put") && (
+                      <EditButton
+                        title={tc("rowActions.editTitle", {
+                          entity: policyLabel(tc, limit.policy),
+                        })}
+                        onClick={() => onEdit(limit)}
+                      />
+                    )}
+                    {limit.policy !== "spot_funds_limit_mode" && canDelete && (
                       <DeleteButton
                         title={tc("rowActions.deleteTitle", {
                           entity: policyLabel(tc, limit.policy),
@@ -559,7 +595,18 @@ function PoliciesTable({
 }
 
 export function Limits() {
-  const spotFundsMode = useSpotFundsLimitMode();
+  const [params] = useSearchParams();
+  return <LimitsPage key={params.toString()} />;
+}
+
+function LimitsPage() {
+  const can = useCan();
+  const canList = can("limits.list.get");
+  const canReadMode = can("limits.spot-funds-limit-mode.get");
+  const canListAccounts = can("accounts.list.get");
+  const canListGroups = can("groups.list.get");
+  const canAdd = canAddAnyPolicy(can);
+  const spotFundsMode = useSpotFundsLimitMode(canReadMode);
   const { t } = useTranslation("policies");
   const { t: tc } = useTranslation();
   const officerApi = useOfficerApi();
@@ -572,12 +619,18 @@ export function Limits() {
   // While accounts are hidden the account and group filters stay empty, so no
   // request, share link or suggestion fetch from this page carries either.
   const initialAccount = showsAccounts
-    ? globalAccountFilter.account || searchParams.get("account") || ""
+    ? globalAccountFilter.account ||
+      textParam(searchParams.get("account")) ||
+      ""
     : "";
   const initialAccountGroup = showsAccounts
-    ? (searchParams.get("accountGroup") ?? "")
+    ? (textParam(searchParams.get("accountGroup")) ?? "")
     : "";
-  const initialAsset = searchParams.get("asset") ?? "";
+  const initialAsset = textParam(searchParams.get("asset")) ?? "";
+  const link = useLinkFilters(searchParams, (reader) => ({
+    policy: reader.one("policy", [ALL, ...POLICY_FILTERS], ALL),
+    sort: reader.sort(LIMIT_SORT_KEYS),
+  }));
 
   const [accountFilter, setAccountFilter] = useState(initialAccount);
   const [accountGroupFilter, setAccountGroupFilter] =
@@ -585,27 +638,28 @@ export function Limits() {
   const [assetFilter, setAssetFilter] = useState(initialAsset);
   const [accountDraft, setAccountDraft] = useState(initialAccount);
   const [assetDraft, setAssetDraft] = useState(initialAsset);
-  const [policyFilter, setPolicyFilter] = useState<PolicyFilter>(() =>
-    policyFilterFromParams(searchParams),
+  const [policyFilter, setPolicyFilter] = useState<PolicyFilter>(
+    () => link.policy,
   );
-  const [sort, setSort] = useState<{ sort?: string; order?: SortOrder }>(() =>
-    sortFromParams(searchParams),
+  const [sort, setSort] = useState<{ sort?: string; order?: SortOrder }>(
+    () => link.sort,
   );
   const [page, setPage] = useState(0);
   const [size, setSize] = usePersistentPageSize(
     "pit-officer-policies-page-size",
   );
 
-  const deferredAccountDraft = useDeferredValue(accountDraft.trim());
+  const deferredAccountDraft = useDeferredValue(accountDraft);
   const accountGlobalLocked =
     globalAccountFilter.account !== "" &&
-    accountFilter.trim() === globalAccountFilter.account;
+    accountFilter === globalAccountFilter.account;
   const hasActiveFilters =
     accountFilter !== "" ||
     accountGroupFilter !== "" ||
     assetFilter !== "" ||
     policyFilter !== ALL;
   const clearFilters = () => {
+    link.reset();
     if (!accountGlobalLocked) {
       setAccountDraft("");
       setAccountFilter("");
@@ -616,30 +670,6 @@ export function Limits() {
     setPolicyFilter(ALL);
     setPage(0);
   };
-  const accountGlobalToggle = {
-    active:
-      accountDraft.trim() !== "" &&
-      accountDraft.trim() === globalAccountFilter.account,
-    disabled: accountDraft.trim() === "",
-    activeLabel: tc("filters.globalAccount.active"),
-    inactiveLabel: tc("filters.globalAccount.inactive"),
-    disabledLabel: tc("filters.globalAccount.disabled"),
-    onToggle: () => {
-      const nextAccount = accountDraft.trim();
-      if (nextAccount === "") {
-        return;
-      }
-      if (globalAccountFilter.account === nextAccount) {
-        globalAccountFilter.clear();
-        return;
-      }
-      globalAccountFilter.setAccount(nextAccount);
-      setAccountDraft(nextAccount);
-      setAccountFilter(nextAccount);
-      setPage(0);
-    },
-  };
-
   useEffect(() => {
     const nextAccount = globalAccountFilter.account;
     if (nextAccount === "") {
@@ -674,22 +704,29 @@ export function Limits() {
     sort.order,
     sort.sort,
   ]);
-  const { load, reload } = useLimitsPage(filters);
-  const rateCount = usePolicyCount("rate");
-  const orderSizeRejectCount = usePolicyCount("order_size", "reject");
+  const { load, reload } = useLimitsPage(filters, canList && !link.problem);
+  const rateCount = usePolicyCount(canList, "rate");
+  const orderSizeRejectCount = usePolicyCount(canList, "order_size", "reject");
   const orderSizeReviewCount = usePolicyCount(
+    canList,
     "order_size",
     "review_without_hold",
   );
   const orderSizeHeldReviewCount = usePolicyCount(
+    canList,
     "order_size",
     "review_with_hold",
   );
-  const spotFundsPnlBoundsCount = usePolicyCount("spot_funds_pnl_bounds");
+  const spotFundsPnlBoundsCount = usePolicyCount(
+    canList,
+    "spot_funds_pnl_bounds",
+  );
   const spotFundsUnrealizedPnlBoundsCount = usePolicyCount(
+    canList,
     "spot_funds_unrealized_pnl_bounds",
   );
   const spotFundsTotalPnlBoundsCount = usePolicyCount(
+    canList,
     "spot_funds_total_pnl_bounds",
   );
   const policyCounts = useMemo(() => {
@@ -762,14 +799,23 @@ export function Limits() {
     string[]
   >([]);
   const visibleAccountSuggestions =
-    deferredAccountDraft.trim() === ""
+    deferredAccountDraft === ""
       ? []
       : accountSuggestions.map((account) => account.code);
+  const accountGlobalToggle = useGlobalAccountToggle(
+    accountDraft,
+    visibleAccountSuggestions,
+    (account) => {
+      setAccountDraft(account);
+      setAccountFilter(account);
+      setPage(0);
+    },
+  );
   const assetSuggestions = useAssetCodeSuggestions(assetDraft, true);
 
   useEffect(() => {
-    const query = deferredAccountDraft.trim();
-    if (query === "") {
+    const query = deferredAccountDraft;
+    if (query === "" || !canListAccounts) {
       return;
     }
     const controller = new AbortController();
@@ -790,10 +836,10 @@ export function Limits() {
         }
       });
     return () => controller.abort();
-  }, [deferredAccountDraft, fetchAccounts]);
+  }, [canListAccounts, deferredAccountDraft, fetchAccounts]);
 
   useEffect(() => {
-    if (!showsAccounts || typeof fetchGroups !== "function") {
+    if (!showsAccounts || !canListGroups || typeof fetchGroups !== "function") {
       return;
     }
     const controller = new AbortController();
@@ -811,7 +857,7 @@ export function Limits() {
         }
       });
     return () => controller.abort();
-  }, [fetchGroups, showsAccounts]);
+  }, [canListGroups, fetchGroups, showsAccounts]);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Limit | null>(null);
@@ -839,25 +885,25 @@ export function Limits() {
   );
 
   const onSortChange = (nextSort?: string, nextOrder?: SortOrder) => {
+    link.fix("sort", "order");
     setSort({ sort: nextSort, order: nextOrder });
     setPage(0);
   };
 
   const identityDraftChanged =
-    accountDraft.trim() !== accountFilter || assetDraft.trim() !== assetFilter;
+    accountDraft !== accountFilter || assetDraft !== assetFilter;
   const applyIdentityFilters = () => {
-    setAccountFilter(accountDraft.trim());
-    setAssetFilter(assetDraft.trim());
+    setAccountFilter(accountDraft);
+    setAssetFilter(assetDraft);
     setPage(0);
   };
   const applyIdentityField = (field: "account" | "asset", value: string) => {
-    const nextValue = value.trim();
     if (field === "account") {
-      setAccountDraft(nextValue);
-      setAccountFilter(nextValue);
+      setAccountDraft(value);
+      setAccountFilter(value);
     } else {
-      setAssetDraft(nextValue);
-      setAssetFilter(nextValue);
+      setAssetDraft(value);
+      setAssetFilter(value);
     }
     setPage(0);
   };
@@ -880,9 +926,9 @@ export function Limits() {
   };
   const shareHref = useMemo(() => {
     const query = new URLSearchParams();
-    const account = accountFilter.trim();
-    const accountGroup = accountGroupFilter.trim();
-    const asset = assetFilter.trim();
+    const account = accountFilter;
+    const accountGroup = accountGroupFilter;
+    const asset = assetFilter;
     if (account !== "") {
       query.set("account", account);
     }
@@ -913,6 +959,7 @@ export function Limits() {
   ]);
   return (
     <Page
+      wide
       title={t("title")}
       actions={
         <>
@@ -927,42 +974,55 @@ export function Limits() {
               t("pagination.pageSize.rowCount", { count })
             }
           />
-          <RefreshButton onClick={reload} busy={load.state === "loading"} />
-          <Button size="sm" onClick={openAdd}>
-            <Plus className="h-3.5 w-3.5" />
-            {t("addPolicy")}
-          </Button>
+          {canList && (
+            <RefreshButton onClick={reload} busy={load.state === "loading"} />
+          )}
+          {canAdd && (
+            <Button size="sm" onClick={openAdd}>
+              <Plus className="h-3.5 w-3.5" />
+              {t("addPolicy")}
+            </Button>
+          )}
         </>
       }
     >
       <p className="text-xs text-muted-lt">{t("intro")}</p>
 
-      <SpotFundsCurrencyWarning poll={spotFundsMode} />
+      {can("limits.duplicate-orders.get") && <DuplicateOrderGuard />}
+      {canReadMode && <SpotFundsCurrencyWarning poll={spotFundsMode} />}
 
+      {link.problem && <ErrorBanner message={link.problem} />}
+      <ClearSortButton link={link} />
       <FilterBar
-        active={hasActiveFilters}
+        active={hasActiveFilters || !!link.problem}
         activeLabel={tc("filters.active")}
         onClearActive={clearFilters}
         clearActiveLabel={tc("filters.clearAll")}
         trailing={
-          <div className="flex items-end">
-            <ShareLinkButton
-              href={shareHref}
-              title={tc("rowActions.shareFilters")}
-              copiedTitle={tc("rowActions.copiedLink")}
-              size={32}
-            />
-          </div>
+          <>
+            <DecimalsMenu />
+            <div className="flex items-end">
+              {!link.problem && (
+                <ShareLinkButton
+                  href={shareHref}
+                  title={tc("rowActions.shareFilters")}
+                  copiedTitle={tc("rowActions.copiedLink")}
+                  size={32}
+                />
+              )}
+            </div>
+          </>
         }
       >
         {showsAccounts && (
           <AutocompleteFilterField
+            trim={true}
             label={t("filter.account")}
             value={accountDraft}
-            placeholder={t("filter.accountPlaceholder")}
+            placeholder={t("accounts:createAccount.codeLabel")}
             suggestions={visibleAccountSuggestions}
             onChange={(value) => {
-              if (accountGlobalLocked && value.trim() === "") {
+              if (accountGlobalLocked && value === "") {
                 globalAccountFilter.clear();
               }
               setAccountDraft(value);
@@ -982,9 +1042,10 @@ export function Limits() {
           />
         )}
         <AutocompleteFilterField
+          trim={true}
           label={t("filter.asset")}
           value={assetDraft}
-          placeholder={t("filter.assetPlaceholder")}
+          placeholder={t("assets:createAsset.codeLabel")}
           suggestions={assetSuggestions.codes}
           onChange={setAssetDraft}
           onSuggestionSelect={(value) => applyIdentityField("asset", value)}
@@ -1010,8 +1071,9 @@ export function Limits() {
         <div className="grid gap-1">
           <FieldLabel>{t("filter.policy")}</FieldLabel>
           <Select
-            value={policyFilter}
+            value={link.invalid("policy") ? "" : policyFilter}
             onValueChange={(value) => {
+              link.fix("policy");
               setPolicyFilter(value as PolicyFilter);
               setPage(0);
             }}
@@ -1033,79 +1095,85 @@ export function Limits() {
 
       <PolicyDescription policy={policyFilter} />
 
-      {load.state === "loading" && (
-        <TableSkeleton cols={showsAccounts ? 6 : 5} />
-      )}
-      <StaleState load={load} reload={reload} />
-      {load.state === "error" && (
-        <ErrorState message={load.error} onRetry={reload} />
-      )}
-      {load.state === "ready" &&
-        load.error === null &&
-        !hasActiveFilters &&
-        (total === 0 ||
-          (total === 1 &&
-            rows.length === 1 &&
-            rows[0].policy === "spot_funds_limit_mode")) && (
-          <VideoGuideNotice videos={["size", "rate", "pnl"]} />
-        )}
-      {load.state === "ready" &&
-        (total === 0 ? (
-          <EmptyState
-            title={
-              hasActiveFilters ? t("empty.noMatching") : t("empty.noPolicies")
-            }
-            hint={
-              hasActiveFilters
-                ? t(
-                    showsAccounts
-                      ? "empty.noMatchingHint"
-                      : "empty.noMatchingHintUnnamed",
+      {canList && (
+        <>
+          {load.state === "loading" && (
+            <TableSkeleton cols={showsAccounts ? 6 : 5} />
+          )}
+          <StaleState load={load} reload={reload} />
+          {load.state === "error" && (
+            <ErrorState message={load.error} onRetry={reload} />
+          )}
+          {load.state === "ready" &&
+            load.error === null &&
+            !hasActiveFilters &&
+            (total === 0 ||
+              (total === 1 &&
+                rows.length === 1 &&
+                rows[0].policy === "spot_funds_limit_mode")) && (
+              <VideoGuideNotice videos={["size", "rate", "pnl"]} />
+            )}
+          {load.state === "ready" &&
+            (total === 0 ? (
+              <EmptyState
+                title={
+                  hasActiveFilters
+                    ? t("empty.noMatching")
+                    : t("empty.noPolicies")
+                }
+                hint={
+                  hasActiveFilters
+                    ? t(
+                        showsAccounts
+                          ? "empty.noMatchingHint"
+                          : "empty.noMatchingHintUnnamed",
+                      )
+                    : t("empty.noPoliciesHint")
+                }
+                action={
+                  hasActiveFilters || !canAdd ? undefined : (
+                    <Button size="sm" onClick={openAdd}>
+                      <Plus className="h-3.5 w-3.5" />
+                      {t("addPolicy")}
+                    </Button>
                   )
-                : t("empty.noPoliciesHint")
-            }
-            action={
-              hasActiveFilters ? undefined : (
-                <Button size="sm" onClick={openAdd}>
-                  <Plus className="h-3.5 w-3.5" />
-                  {t("addPolicy")}
-                </Button>
-              )
-            }
-          />
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs text-muted-lt">
-                {t("pagination.summary", {
-                  from: shownFrom,
-                  to: shownTo,
-                  total,
-                })}
-              </span>
-              {pager}
-            </div>
-            <PoliciesTable
-              limits={rows}
-              activeSort={sort.sort}
-              activeOrder={sort.order}
-              onSortChange={onSortChange}
-              onFilterAccount={(account) => {
-                setAccountDraft(account);
-                setAccountFilter(account);
-                setPage(0);
-              }}
-              onFilterAsset={(asset) => {
-                setAssetDraft(asset);
-                setAssetFilter(asset);
-                setPage(0);
-              }}
-              onEdit={openEdit}
-              onDelete={setDeleteTarget}
-            />
-            {pager}
-          </>
-        ))}
+                }
+              />
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-muted-lt">
+                    {t("pagination.summary", {
+                      from: shownFrom,
+                      to: shownTo,
+                      total,
+                    })}
+                  </span>
+                  {pager}
+                </div>
+                <PoliciesTable
+                  limits={rows}
+                  activeSort={sort.sort}
+                  activeOrder={sort.order}
+                  onSortChange={onSortChange}
+                  onFilterAccount={(account) => {
+                    setAccountDraft(account);
+                    setAccountFilter(account);
+                    setPage(0);
+                  }}
+                  onFilterAsset={(asset) => {
+                    setAssetDraft(asset);
+                    setAssetFilter(asset);
+                    setPage(0);
+                  }}
+                  onEdit={openEdit}
+                  onDelete={setDeleteTarget}
+                />
+                {pager}
+              </>
+            ))}
+        </>
+      )}
 
       <LimitDialog
         open={dialogOpen}

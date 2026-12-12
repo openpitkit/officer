@@ -33,6 +33,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 const tradingConnectionSelect = `
@@ -227,7 +228,7 @@ func (r *realmStore) SetTradingConnectionFeeAccount(
 	}
 	var feeAccountID sql.NullInt64
 	if account != "" {
-		id, err := resolveAccountID(ctx, db, account)
+		id, err := relational.ResolveAccountID(ctx, db, account)
 		if errors.Is(err, domain.ErrInvalid) {
 			return fmt.Errorf("account %q: %w", account, domain.ErrNotFound)
 		}
@@ -313,17 +314,58 @@ func (r *realmStore) UpdateTradingConnectionSettings(
 func (r *realmStore) DeleteTradingInstrument(
 	ctx context.Context, connection domain.ExternalID, externalSymbol string,
 ) error {
+	return r.changeTradingInstrument(ctx, connection, externalSymbol, nil)
+}
+
+func (r *realmStore) RequireTradingInstrumentChange(
+	ctx context.Context, connection domain.ExternalID, symbol string, replacement *domain.TradingInstrument,
+) error {
 	db, err := r.db()
 	if err != nil {
 		return err
 	}
-	res, err := db.ExecContext(
-		ctx,
-		`DELETE FROM trading_instrument
-		 WHERE connection_id = (
-		   SELECT id FROM trading_connection WHERE external_id = ?
-		 ) AND external_symbol = ?`,
-		connection.Bytes(), externalSymbol,
+	connectionID, err := relational.ResolveTradingConnectionID(ctx, db, connection)
+	if err != nil {
+		return err
+	}
+	return relational.RequireTradingInstrumentChange(ctx, db, connectionID, symbol, replacement)
+}
+
+// A venue may require the original symbol to find an unacknowledged
+// order. Keep the check and the write in the same database transaction.
+func (r *realmStore) changeTradingInstrument(
+	ctx context.Context, connection domain.ExternalID, symbol string, replacement *domain.TradingInstrument,
+) (err error) {
+	db, err := r.db()
+	if err != nil {
+		return err
+	}
+	tx, err := beginTx(ctx, db, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin trading instrument change: %w", err)
+	}
+	defer rollbackTransaction(ctx, &err, tx)
+	connectionID, err := relational.ResolveTradingConnectionID(ctx, tx, connection)
+	if err != nil {
+		return err
+	}
+	if err := relational.RequireTradingInstrumentChange(ctx, tx, connectionID, symbol, replacement); err != nil {
+		return err
+	}
+	if replacement != nil {
+		if err := upsertTradingInstrument(ctx, tx, connectionID, *replacement); err != nil {
+			return err
+		}
+	} else if err := deleteTradingInstrument(ctx, tx, connectionID, symbol); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func deleteTradingInstrument(ctx context.Context, tx *sql.Tx, connectionID int64, externalSymbol string) error {
+	res, err := tx.ExecContext(
+		ctx, `DELETE FROM trading_instrument WHERE connection_id = ? AND external_symbol = ?`,
+		connectionID, externalSymbol,
 	)
 	if err != nil {
 		return fmt.Errorf("store: delete trading instrument: %w", err)
@@ -345,7 +387,7 @@ func (r *realmStore) DeleteTradingConnection(ctx context.Context, id domain.Exte
 		return fmt.Errorf("store: begin delete trading connection: %w", err)
 	}
 	defer rollbackTransaction(ctx, &err, tx)
-	connectionID, err := resolveTradingConnectionID(ctx, tx, id)
+	connectionID, err := relational.ResolveTradingConnectionID(ctx, tx, id)
 	if err != nil {
 		return err
 	}
@@ -382,7 +424,7 @@ func (r *realmStore) RemoveTradingAccess(
 		return err
 	}
 	// An unknown subject holds no grant, so it reads as an absent grant.
-	accountID, groupID, err := resolveSubjectIDs(ctx, db, account, accountGroup)
+	accountID, groupID, err := relational.ResolveSubjectIDs(ctx, db, account, accountGroup)
 	if errors.Is(err, domain.ErrInvalid) {
 		return fmt.Errorf("trading access %q: %w", connection.String(), domain.ErrNotFound)
 	}
@@ -405,32 +447,10 @@ func (r *realmStore) RemoveTradingAccess(
 	return notFoundIfNoRows(res, "trading access", connection.String())
 }
 
-func resolveTradingConnectionID(
-	ctx context.Context, q sqlQueryer, id domain.ExternalID,
-) (int64, error) {
-	var connectionID int64
-	err := q.QueryRowContext(
-		ctx,
-		`SELECT id FROM trading_connection WHERE external_id = ?`,
-		id.Bytes(),
-	).Scan(&connectionID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf(
-			"trading connection %q: %w", id.String(), domain.ErrNotFound,
-		)
-	}
-	if err != nil {
-		return 0, fmt.Errorf(
-			"store: resolve trading connection %q: %w", id.String(), err,
-		)
-	}
-	return connectionID, nil
-}
-
 func resolveTradingAssetID(
 	ctx context.Context, q sqlQueryer, code string,
 ) (int64, error) {
-	id, err := resolveAssetID(ctx, q, code)
+	id, err := relational.ResolveAssetID(ctx, q, code)
 	if errors.Is(err, domain.ErrInvalid) {
 		return 0, domain.NewAssetMissingError(code)
 	}
@@ -443,25 +463,19 @@ func (r *realmStore) UpsertTradingInstrument(
 	if err := domain.ValidateTradingInstrument(instrument); err != nil {
 		return err
 	}
-	db, err := r.db()
+	return r.changeTradingInstrument(ctx, instrument.Connection, instrument.ExternalSymbol, &instrument)
+}
+
+func upsertTradingInstrument(ctx context.Context, tx *sql.Tx, connectionID int64, instrument domain.TradingInstrument) error {
+	baseID, err := resolveTradingAssetID(ctx, tx, instrument.BaseAsset)
 	if err != nil {
 		return err
 	}
-	connectionID, err := resolveTradingConnectionID(
-		ctx, db, instrument.Connection,
-	)
+	quoteID, err := resolveTradingAssetID(ctx, tx, instrument.QuoteAsset)
 	if err != nil {
 		return err
 	}
-	baseID, err := resolveTradingAssetID(ctx, db, instrument.BaseAsset)
-	if err != nil {
-		return err
-	}
-	quoteID, err := resolveTradingAssetID(ctx, db, instrument.QuoteAsset)
-	if err != nil {
-		return err
-	}
-	_, err = db.ExecContext(
+	_, err = tx.ExecContext(
 		ctx,
 		`INSERT INTO trading_instrument
 		 (connection_id, external_symbol, base_asset_id, quote_asset_id, enabled)
@@ -590,7 +604,7 @@ func (r *realmStore) PutTradingAccess(
 		return err
 	}
 	defer rollbackTransaction(ctx, &err, tx)
-	accountID, groupID, err := resolveSubjectIDs(
+	accountID, groupID, err := relational.ResolveSubjectIDs(
 		ctx, tx, access.Account, access.AccountGroup,
 	)
 	if errors.Is(err, domain.ErrInvalid) {
@@ -602,7 +616,7 @@ func (r *realmStore) PutTradingAccess(
 	if err != nil {
 		return err
 	}
-	connectionID, err := resolveTradingConnectionID(ctx, tx, access.Connection)
+	connectionID, err := relational.ResolveTradingConnectionID(ctx, tx, access.Connection)
 	if err != nil {
 		return err
 	}
@@ -623,7 +637,7 @@ func (r *realmStore) PutTradingAccess(
 	}
 	accounts := []domain.AccountID{access.Account}
 	if access.AccountGroup != "" {
-		accounts, err = tradingGroupAccounts(ctx, tx, groupID)
+		accounts, err = relational.TradingGroupAccounts(ctx, tx, groupID)
 		if err != nil {
 			return err
 		}
@@ -744,47 +758,7 @@ func (r *realmStore) ListTradingAccessForConnection(
 	if err != nil {
 		return nil, err
 	}
-	return listTradingAccessForConnection(ctx, db, connection)
-}
-
-// listTradingAccessForConnection lists a connection's grants through q, so a
-// restore reads them inside its transaction.
-func listTradingAccessForConnection(
-	ctx context.Context, q sqlQueryer, connection domain.ExternalID,
-) (result []fwstore.TradingAccessListRow, resultErr error) {
-	rows, err := q.QueryContext(ctx,
-		`SELECT COALESCE(a.code, ''), COALESCE(g.code, ''),
-		        COALESCE(member_of.code, ''), ta.venue_account
-		 FROM trading_access ta
-		 JOIN trading_connection c ON c.id = ta.connection_id
-		 LEFT JOIN account a ON a.id = ta.account_id
-		 LEFT JOIN account_group member_of ON member_of.id = a.group_id
-		 LEFT JOIN account_group g ON g.id = ta.account_group_id
-		 WHERE c.external_id = ?
-		 ORDER BY ta.account_id IS NOT NULL, COALESCE(g.code, a.code),
-		          ta.venue_account`, connection.Bytes(),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("store: list trading access for connection: %w", err)
-	}
-	defer func() { resultErr = errors.Join(resultErr, rows.Close()) }()
-	grants := make([]fwstore.TradingAccessListRow, 0)
-	for rows.Next() {
-		grant := fwstore.TradingAccessListRow{
-			Access: domain.TradingAccess{Connection: connection},
-		}
-		if err := rows.Scan(
-			&grant.Access.Account, &grant.Access.AccountGroup, &grant.Group,
-			&grant.Access.VenueAccount,
-		); err != nil {
-			return nil, fmt.Errorf("store: scan trading access for connection: %w", err)
-		}
-		grants = append(grants, grant)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: iterate trading access for connection: %w", err)
-	}
-	return grants, nil
+	return relational.ListTradingAccessForConnection(ctx, db, connection)
 }
 
 func (r *realmStore) EarliestVenueOrderTime(
@@ -815,8 +789,8 @@ func (r *realmStore) EarliestVenueOrderTime(
 }
 
 func (r *realmStore) CreateVenueOrder(
-	ctx context.Context, order domain.VenueOrder,
-) (domain.VenueOrder, error) {
+	ctx context.Context, order domain.VenueOrder, expected *domain.TradingInstrument,
+) (_ domain.VenueOrder, err error) {
 	if err := domain.ValidateVenueOrder(order); err != nil {
 		return order, domain.Internal(err)
 	}
@@ -829,16 +803,32 @@ func (r *realmStore) CreateVenueOrder(
 	if err != nil {
 		return order, err
 	}
-	orderID, err := lookupOrderID(ctx, db, order.Order)
+	tx, err := beginTx(ctx, db, nil)
+	if err != nil {
+		return order, fmt.Errorf("store: begin venue order: %w", err)
+	}
+	defer rollbackTransaction(ctx, &err, tx)
+	if expected != nil {
+		current, readErr := scanTradingInstrument(tx.QueryRowContext(ctx,
+			tradingInstrumentSelect+` WHERE c.external_id = ? AND base.code = ? AND quote.code = ?`,
+			order.Connection.Bytes(), expected.BaseAsset, expected.QuoteAsset))
+		if errors.Is(readErr, sql.ErrNoRows) || (readErr == nil && (!current.Enabled || current != *expected)) {
+			return order, fmt.Errorf("instrument mapping changed before send: %w", domain.ErrConflict)
+		}
+		if readErr != nil {
+			return order, fmt.Errorf("store: check venue order mapping: %w", readErr)
+		}
+	}
+	orderID, err := relational.LookupOrderID(ctx, tx, order.Order)
 	if err != nil {
 		return order, err
 	}
-	connectionID, err := resolveTradingConnectionID(ctx, db, order.Connection)
+	connectionID, err := relational.ResolveTradingConnectionID(ctx, tx, order.Connection)
 	if err != nil {
 		return order, err
 	}
 	createdAt, createdAtText := nowStored()
-	_, err = db.ExecContext(
+	_, err = tx.ExecContext(
 		ctx,
 		`INSERT INTO venue_order (
 		   order_id, connection_id, venue_account, route,
@@ -852,6 +842,9 @@ func (r *realmStore) CreateVenueOrder(
 			return order, fmt.Errorf("venue order link: %w", domain.ErrAlreadyExists)
 		}
 		return order, fmt.Errorf("store: create venue order: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return order, fmt.Errorf("store: finish venue order: %w", err)
 	}
 	order.CreatedAt = createdAt
 	return order, nil

@@ -65,8 +65,16 @@ function expectInjectedRequest(call: unknown[], path: string) {
 
 describe("API provider injection", () => {
   it("routes the quick-start barrier preset through the injected API client", async () => {
-    // The first barrier stays pending, so the preset sends exactly one request.
-    const fetchMock = vi.fn().mockReturnValue(new Promise<Response>(() => {}));
+    // Hold the first write pending after both dictionary lookups.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ assets: [{ code: "BTC" }], total: 1 }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ assets: [{ code: "USD" }], total: 1 }),
+      )
+      .mockReturnValue(new Promise<Response>(() => {}));
 
     renderWithInjectedApi(
       <MemoryRouter>
@@ -79,12 +87,20 @@ describe("API provider injection", () => {
       screen.getByRole("button", { name: /add starter policy barriers/i }),
     );
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
     expectInjectedRequest(
       fetchMock.mock.calls[0],
+      "/assets?code=BTC&codeMatch=exact&limit=1",
+    );
+    expectInjectedRequest(
+      fetchMock.mock.calls[1],
+      "/assets?code=USD&codeMatch=exact&limit=1",
+    );
+    expectInjectedRequest(
+      fetchMock.mock.calls[2],
       "/limits/rate?missingAccount=create",
     );
-    expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].method).toBe(
+    expect((fetchMock.mock.calls[2] as [string, RequestInit])[1].method).toBe(
       "PUT",
     );
   });

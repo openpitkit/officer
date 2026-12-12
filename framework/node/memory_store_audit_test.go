@@ -20,6 +20,7 @@ package node
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -251,7 +252,7 @@ func (r *memoryRealm) ListAuditRows(
 	if err := memoryRestrictionSupported(filter.Restriction); err != nil {
 		return store.AuditListPage{}, err
 	}
-	rows, err := r.ListAudit(ctx, len(r.audit))
+	rows, err := r.ListAudit(ctx, math.MaxInt)
 	if err != nil {
 		return store.AuditListPage{}, err
 	}

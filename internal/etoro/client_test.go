@@ -64,7 +64,7 @@ func credentialJSON(t *testing.T, credentials Credentials) string {
 	return string(raw)
 }
 
-func credentialRedactor(t *testing.T) *strings.Replacer {
+func credentialRedactor(t *testing.T) *secret.Redactor {
 	t.Helper()
 	_, replacer, err := secret.CredentialRedactor(credentialJSON(t, testCredentials))
 	if err != nil {
@@ -389,8 +389,8 @@ func TestRequestErrorsRedacted(t *testing.T) {
 					}
 					if operation == "encode request" {
 						var marshalErr *json.MarshalerError
-						if !errors.As(err, &marshalErr) {
-							t.Fatalf("request encoding: got %v, want *json.MarshalerError", err)
+						if errors.As(err, &marshalErr) || errors.Unwrap(err) != nil {
+							t.Fatal("request encoding exposed the underlying credential-bearing cause")
 						}
 					}
 					assertNoCredentials(t, err.Error())

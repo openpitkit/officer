@@ -27,6 +27,7 @@ import (
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/internal/backoff"
 )
@@ -90,7 +91,7 @@ var publicCaller = domain.Caller{
 // it.
 type Auditor interface {
 	AppendAudit(
-		ctx context.Context, entry store.AuditEntry, caller domain.Caller,
+		ctx context.Context, mutationKey node.MutationKey, entry store.AuditEntry, caller domain.Caller,
 	) error
 }
 
@@ -503,7 +504,7 @@ func (s *Service) ResetWithRecoveryCode(
 	if err := requireMode(s.store.Snapshot().Mode, ModeToken); err != nil {
 		return "", err
 	}
-	if err := validatePassword(password); err != nil {
+	if err := domain.ValidateNewPassword(password); err != nil {
 		return "", err
 	}
 	now := s.now()
@@ -595,14 +596,14 @@ func (s *Service) SwitchToToken(
 	if err := requireMode(s.store.Snapshot().Mode, ModeOpen); err != nil {
 		return "", err
 	}
-	if err := validatePassword(password); err != nil {
+	if err := domain.ValidateNewPassword(password); err != nil {
 		return "", err
 	}
 	return s.enableTokenMode(ctx, caller, password, s.store.EnableTokenMode)
 }
 
 // enableTokenMode runs with s.mu held after the caller checked its mode and
-// validated the password with validatePassword.
+// validated the password with domain.ValidateNewPassword.
 func (s *Service) enableTokenMode(
 	ctx context.Context, caller domain.Caller, password string,
 	commit func(context.Context, Credentials, Session) error,
@@ -716,7 +717,7 @@ func (s *Service) ChangePassword(
 	if !ok {
 		return errNoSession
 	}
-	if err := validatePassword(password); err != nil {
+	if err := domain.ValidateNewPassword(password); err != nil {
 		return err
 	}
 	if err := s.checkCurrentPassword(ctx, currentPassword); err != nil {
@@ -865,7 +866,7 @@ func (s *Service) audit(
 	ctx context.Context, caller domain.Caller, entries ...store.AuditEntry,
 ) error {
 	for _, entry := range entries {
-		if err := s.auditor.AppendAudit(ctx, entry, caller); err != nil {
+		if err := s.auditor.AppendAudit(context.WithoutCancel(ctx), node.NewMutationKey(), entry, caller); err != nil {
 			return fmt.Errorf("access: audit %s: %w", entry.Action, err)
 		}
 	}

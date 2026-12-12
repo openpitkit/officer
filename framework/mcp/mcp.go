@@ -61,12 +61,14 @@ type Source interface {
 	// clients.
 	AccountFeatures() backend.AccountFeatures
 	// GetAccountState returns the account row and its account-scoped barriers.
+	// Their scope must have the account axis and match the account.
+	// It also returns the realm-wide duplicate order limit.
 	GetAccountState(ctx context.Context, id domain.AccountID) (
 		domain.Account, node.AccountLimits, error)
 	// CreateAccount creates an account under its public code with its title and
 	// currency and returns the stored row. A tighten-only caller (an agent) is
 	// refused with domain.ErrLoosening.
-	CreateAccount(ctx context.Context, account domain.Account) (domain.Account, error)
+	CreateAccount(ctx context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy) (domain.Account, error)
 	// UpdateAccount replaces the public code and title of the account oldID
 	// names and returns the stored row. A tighten-only caller (an agent) is
 	// refused a code change with domain.ErrLoosening for a blocked account, an
@@ -87,18 +89,27 @@ type Source interface {
 	// rate-limit, order-size, position or Spot Funds P&L barrier of its own,
 	// and any account while a rate-limit barrier is configured.
 	DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error
+	// SetAccountStatus changes administrative status. A tighten-only caller
+	// cannot reactivate an account. Any rate limit also prevents that caller
+	// from archiving an active account.
+	SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) error
+	// BlockAccount blocks an existing account. MCP cannot remove a block.
+	BlockAccount(ctx context.Context, id domain.AccountID, reason string) error
 	// SetAccountCurrency sets the account's own realized P&L currency, or
 	// clears it when currency is empty. A change of the account's effective
 	// currency while the account is not economically empty, or while a
 	// currency-valued limit applies to it, is refused with a
-	// domain.CurrencyChangeBlockedError.
-	SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string) error
+	// domain.CurrencyChangeBlockedError. The change resets the account's realized
+	// P&L, so an agent's is refused with domain.ErrLoosening while that P&L is
+	// non-zero or halted.
+	SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error
 	// ApplyAdjustment applies one adjustment to an account's balances of one
 	// asset through the engine and returns the recorded adjustment: one the
 	// engine rejects is recorded with its reason and is not an error. A
 	// non-zero externalID is the record's handle, a zero one leaves it to the
 	// store, and missing decides whether an account that does not exist yet
-	// is registered or refused. An adjustment the engine reports as changing
+	// is registered or refused. missingAsset applies to the adjustment asset.
+	// An adjustment the engine reports as changing
 	// nothing is not recorded and returns domain.ErrNoChange. A tighten-only
 	// caller (an agent) may only lower the balance, held or incoming of the
 	// account's own currency, and is refused with domain.ErrLoosening an
@@ -108,12 +119,16 @@ type Source interface {
 	// price or a realized P&L other than the current one, or that carries a
 	// realized P&L while the position's P&L calculation is halted, and the
 	// registration of an account or an asset that does not exist yet.
+	// A tighten-only caller sending a structurally valid shortProceeds object
+	// gets domain.ErrLoosening, including a zero delta with costBasis.
+	// A null field counts as absent.
 	ApplyAdjustment(
 		ctx context.Context,
 		account domain.AccountID,
 		externalID domain.ExternalID,
 		req domain.AdjustmentRequest,
 		missing domain.MissingAccountPolicy,
+		missingAsset domain.MissingAssetPolicy,
 	) (domain.AccountAdjustmentRecord, error)
 	// CreateAsset creates an asset under its public code with its title and
 	// asset class and returns the stored row.
@@ -139,7 +154,7 @@ type Source interface {
 	// CreateGroup creates an account group under its public code with its
 	// title, currency and notes and returns the stored row.
 	CreateGroup(
-		ctx context.Context, group domain.AccountGroup,
+		ctx context.Context, group domain.AccountGroup, missingAsset domain.MissingAssetPolicy,
 	) (domain.AccountGroup, error)
 	// UpdateGroup replaces the public code and title of the account group
 	// oldCode names and returns the stored row.
@@ -182,7 +197,11 @@ type Source interface {
 	ListTradeRows(
 		ctx context.Context, filter store.TradeListFilter,
 	) (store.TradeListPage, error)
-	// ListLimits returns the typed barriers filtered by account code.
+	// ListBalanceRows returns one page of balances with read-time position
+	// unrealized P&L, narrowed by the control plane's account restriction.
+	ListBalanceRows(ctx context.Context, filter store.BalanceListFilter) (store.BalanceListPage, error)
+	// ListLimits always includes the realm-wide duplicate order limit.
+	// It returns the typed barriers filtered by account code.
 	ListLimits(ctx context.Context, account domain.AccountID) (
 		node.AccountLimits, error)
 	// PutRateLimit validates and writes the barrier with the given intent.
@@ -204,7 +223,7 @@ type Source interface {
 		ctx context.Context,
 		limit domain.LimitRate,
 		write domain.LimitWrite,
-		missing domain.MissingAccountPolicy,
+		missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 	) (domain.LimitRate, error)
 	// PutOrderSizeLimit validates and writes the barrier with the given intent;
 	// write, missing and the returned barrier follow PutRateLimit.
@@ -217,17 +236,18 @@ type Source interface {
 		ctx context.Context,
 		limit domain.LimitOrderSize,
 		write domain.LimitWrite,
-		missing domain.MissingAccountPolicy,
+		missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 	) (domain.LimitOrderSize, error)
-	// PutPositionLimit validates and writes the barrier with the given intent;
-	// write, missing and the returned barrier follow PutRateLimit.
-	// A tighten-only caller (an agent) is
-	// refused with domain.ErrLoosening a ceiling above the one it replaces.
+	// PutPositionLimit validates and writes the whole barrier, both ceilings,
+	// with the given intent; write, missing and the returned barrier follow
+	// PutRateLimit. A tighten-only caller (an agent) is refused with
+	// domain.ErrLoosening a ceiling above or without the one it replaces, and
+	// any MaxShort where the replaced barrier has none.
 	PutPositionLimit(
 		ctx context.Context,
 		limit domain.LimitPosition,
 		write domain.LimitWrite,
-		missing domain.MissingAccountPolicy,
+		missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 	) (domain.LimitPosition, error)
 	// PutSpotFundsPnlBoundsLimit validates the Spot Funds P&L-bounds barrier
 	// and writes it with the given intent; write, missing and the returned
@@ -271,10 +291,10 @@ type Source interface {
 	) error
 	// GetTrading returns provider capabilities and connection status snapshots.
 	GetTrading(ctx context.Context) (backend.TradingStatus, error)
-	// GetTestExecutionPolicy reads the policy of a visible test connection.
+	// GetTestExecutionPolicy reads the policy of a visible Execution connection.
 	GetTestExecutionPolicy(ctx context.Context, id string) (domain.TestExecutionPolicyState, error)
-	// ReplaceTestExecutionPolicy replaces only a visible test connection's policy,
-	// including for a tighten-only caller.
+	// ReplaceTestExecutionPolicy replaces only a visible Execution connection's
+	// policy, including for a tighten-only caller.
 	ReplaceTestExecutionPolicy(ctx context.Context, id string, policy domain.TestExecutionPolicy) (domain.TestExecutionPolicyState, error)
 	// CredentialStorage reports whether stored credentials are sealed and,
 	// when they are not, whether trading connections or market-data sources
@@ -297,7 +317,7 @@ type Source interface {
 	CheckTradingConnection(ctx context.Context, id string) (trading.AccountInfo, error)
 	// UpsertTradingInstrument stores a venue symbol's Officer asset mapping. A
 	// tighten-only caller (an agent) is refused with domain.ErrLoosening.
-	UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument) error
+	UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument, missingAsset domain.MissingAssetPolicy) error
 	// DeleteTradingInstrument removes the connection's venue symbol mapping. A
 	// tighten-only caller (an agent) is refused with domain.ErrLoosening.
 	DeleteTradingInstrument(ctx context.Context, connection, externalSymbol string) error
@@ -354,10 +374,11 @@ type Source interface {
 	) (domain.Order, Attestation, error)
 	// CancelOrder authorizes the shortcut from Officer's recorded signed
 	// hold-mode accept approval and synthesizes a cancellation report for an order
-	// that has no execution-report activity. Optional caller leaves is recorded
-	// verbatim when supplied, while the SDK receives the order's own recorded
-	// reservation remainder. It also returns the resulting attestation, so an MCP
-	// caller receives the same proof an HTTP caller does.
+	// that has no execution-report activity. Officer records caller leaves
+	// verbatim when supplied and returns the same attestation as HTTP. For
+	// quantity orders, the SDK receives the stored base reserve. For volume
+	// orders, it receives the quote budget left after recorded trades, capped by
+	// the stored base reserve at the lock price.
 	CancelOrder(
 		ctx context.Context,
 		orderExternalID, leavesQuantity, reason string,
@@ -484,10 +505,22 @@ type RegisterDeps struct {
 	Caller     domain.Caller
 }
 
+// ToolFilter narrows the session caller's view of registered tools. It runs
+// on each listing and each call, including calls made without a prior listing.
+// A host that cannot establish access must return false.
+type ToolFilter func(context.Context, domain.Caller, string) bool
+
 // ToolRegistry stores descriptors in registration order, keyed by stable name.
 type ToolRegistry struct {
 	descriptors []ToolDescriptor
 	index       map[string]int
+	filter      ToolFilter
+}
+
+// SetToolFilter configures a host filter before serving. With nil the full
+// catalogue is visible. Authorization and operator toggles still gate calls.
+func (r *ToolRegistry) SetToolFilter(filter ToolFilter) {
+	r.filter = filter
 }
 
 // NewToolRegistry constructs an empty registry.
@@ -587,6 +620,9 @@ func buildServer(
 		Name:    serverName,
 		Version: serverVersion,
 	}, nil)
+	if reg != nil && reg.filter != nil {
+		server.AddReceivingMiddleware(filterTools(reg.filter, caller))
+	}
 	deps := RegisterDeps{Source: src, Authorizer: authorizer, Caller: caller}
 	for _, d := range reg.Descriptors() {
 		if d.Register == nil {
@@ -595,6 +631,37 @@ func buildServer(
 		d.Register(server, deps)
 	}
 	return server
+}
+
+func filterTools(filter ToolFilter, caller domain.Caller) sdkmcp.Middleware {
+	return func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+		return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+			switch r := req.(type) {
+			case *sdkmcp.CallToolRequest:
+				if r.Params != nil && !filter(ctx, caller, r.Params.Name) {
+					return toolDisabled(r.Params.Name), nil
+				}
+			case *sdkmcp.ListToolsRequest:
+				result, err := next(ctx, method, req)
+				if err != nil {
+					return nil, err
+				}
+				page, ok := result.(*sdkmcp.ListToolsResult)
+				if !ok || page == nil {
+					return nil, fmt.Errorf("mcp: unexpected tool list result %T", result)
+				}
+				visible := *page
+				visible.Tools = make([]*sdkmcp.Tool, 0, len(page.Tools))
+				for _, tool := range page.Tools {
+					if filter(ctx, caller, tool.Name) {
+						visible.Tools = append(visible.Tools, tool)
+					}
+				}
+				return &visible, nil
+			}
+			return next(ctx, method, req)
+		}
+	}
 }
 
 // ToolBody is the typed body wrapped by Guard. Its string is the one-line
@@ -626,7 +693,31 @@ func AddTool[In, Out any](server *sdkmcp.Server, tool *sdkmcp.Tool, handler sdkm
 	server.AddTool(tool, handler)
 }
 
-// PublicToolError carries a handler's public REST body and client-visible message.
+// ToolError reports err, an error from the Source, as "<code>: <message>" with
+// the code and message REST answers for it. REST returns the candidates of an
+// ambiguous destination and the dependents blocking a delete as members; the
+// text lists them instead, each candidate as "<connection> (<label>)" and each
+// dependent as "<kind> (<count>)".
+func ToolError(err error) error {
+	public := httpx.DescribeErr(err)
+	message := public.Message
+	var ambiguous *backend.DestinationAmbiguousError
+	if public.Code == "destination_ambiguous" && errors.As(err, &ambiguous) {
+		for _, c := range ambiguous.Candidates {
+			message += fmt.Sprintf("; %s (%s)", c.Connection.String(), c.Label)
+		}
+	}
+	var dependents domain.HasDependentsError
+	if public.Code == "has_dependents" && errors.As(err, &dependents) {
+		for _, d := range dependents.Dependents {
+			message += fmt.Sprintf("; %s (%d)", d.Kind, d.Count)
+		}
+	}
+	return fmt.Errorf("%s: %s", public.Code, message)
+}
+
+// PublicToolError carries a client-visible message and a public body that
+// the tool explicitly accepts in its output schema. Other errors are text-only.
 type PublicToolError struct {
 	Body    any
 	Message string
@@ -658,12 +749,12 @@ func Guard[In, Out any](
 		}
 		ctx = auth.ContextWithCaller(ctx, deps.Caller)
 		if deps.Authorizer == nil {
-			return toolErr[Out]("permission denied"), nil
+			return toolErr("permission denied"), nil
 		}
 		if err := deps.Authorizer.Authorize(ctx, deps.Caller, d.Name); err != nil {
-			return toolErr[Out]("permission denied"), nil
+			return toolErr("permission denied"), nil
 		}
-		if ok, disabled := commandGate[Out](ctx, deps.Source, d); !ok {
+		if ok, disabled := commandGate(ctx, deps.Source, d); !ok {
 			return disabled, nil
 		}
 		text, out, err := inner(ctx, req.Session, args)
@@ -676,13 +767,13 @@ func Guard[In, Out any](
 					Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: public.Message}},
 				}, nil
 			}
-			return toolErr[Out](err.Error()), nil
+			return toolErr(err.Error()), nil
 		}
 		return toolOK(text, out), nil
 	}
 }
 
-func commandGate[Out any](
+func commandGate(
 	ctx context.Context,
 	src Source,
 	d ToolDescriptor,
@@ -690,7 +781,7 @@ func commandGate[Out any](
 	enabled, err := src.CommandEnabled(ctx, d.Name)
 	if err != nil {
 		if d.Mutating {
-			return false, toolErr[Out]("command access check failed; command not executed")
+			return false, toolErr("command access check failed; command not executed")
 		}
 		// Read-only tools fail open when the command-access store cannot be read:
 		// Guard has already authorized the caller, so the command toggle is an
@@ -698,16 +789,14 @@ func commandGate[Out any](
 		return true, nil
 	}
 	if !enabled {
-		return false, toolDisabled[Out](d.Name)
+		return false, toolDisabled(d.Name)
 	}
 	return true, nil
 }
 
-func toolErr[Out any](msg string) *sdkmcp.CallToolResult {
-	var out Out
+func toolErr(msg string) *sdkmcp.CallToolResult {
 	return &sdkmcp.CallToolResult{
-		IsError:           true,
-		StructuredContent: out,
+		IsError: true,
 		Content: []sdkmcp.Content{
 			&sdkmcp.TextContent{Text: msg},
 		},
@@ -727,7 +816,7 @@ func toolOK[Out any](text string, out Out) *sdkmcp.CallToolResult {
 	// their comparison signs and ampersands literal.
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(out); err != nil {
-		return toolErr[Out](fmt.Sprintf("encoding the tool result: %v", err))
+		return toolErr(fmt.Sprintf("encoding the tool result: %v", err))
 	}
 	data := strings.TrimSuffix(encoded.String(), "\n")
 	if text != "" {
@@ -741,33 +830,11 @@ func toolOK[Out any](text string, out Out) *sdkmcp.CallToolResult {
 
 // toolDisabled refuses a call to a command the operator has switched off: a
 // tool error carrying the panel notice.
-func toolDisabled[Out any](command string) *sdkmcp.CallToolResult {
-	return toolErr[Out](fmt.Sprintf(
-		"Command %q is disabled in the Pit Officer panel by the operator. It is "+
-			"currently unavailable. Report this to your orchestrator: either adjust "+
-			"the task to avoid this command, or ask the operator to enable it in the "+
-			"panel.",
+func toolDisabled(command string) *sdkmcp.CallToolResult {
+	return toolErr(fmt.Sprintf(
+		"Command %q is disabled in the Pit Officer panel by the operator.",
 		command,
 	))
-}
-
-// RunStdio serves the registered MCP surface over stdio.
-func RunStdio(
-	ctx context.Context,
-	reg *ToolRegistry,
-	src Source,
-	version VersionSource,
-	authorizer httpx.Authorizer,
-	caller domain.Caller,
-) error {
-	server, err := Build(reg, src, version, authorizer, caller)
-	if err != nil {
-		return fmt.Errorf("mcp: build server: %w", err)
-	}
-	if err := server.Run(ctx, &sdkmcp.StdioTransport{}); err != nil {
-		return fmt.Errorf("mcp: run stdio: %w", err)
-	}
-	return nil
 }
 
 // Handler builds the streamable-HTTP MCP handler.
@@ -777,7 +844,7 @@ func Handler(
 	version VersionSource,
 	authorizer httpx.Authorizer,
 	callerResolver auth.CallerResolver,
-) (http.Handler, error) {
+) (*httpx.ServeHandler, error) {
 	if reg == nil {
 		return nil, fmt.Errorf("mcp: nil registry")
 	}
@@ -790,7 +857,9 @@ func Handler(
 	if callerResolver == nil {
 		return nil, fmt.Errorf("mcp: nil caller resolver")
 	}
+	streams, closeStreams := context.WithCancel(context.Background())
 	handler := &sessionBindingHandler{
+		streams:  streams,
 		features: src.AccountFeatures,
 		sessions: make(map[string]boundSession),
 	}
@@ -807,7 +876,7 @@ func Handler(
 		},
 		nil,
 	)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	resolve := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		caller, err := callerResolver(r)
 		if err != nil {
 			httpx.WriteErr(w, err)
@@ -816,12 +885,14 @@ func Handler(
 		caller.Source = domain.SourceMCP
 		ctx := auth.ContextWithCaller(r.Context(), caller)
 		handler.serveHTTP(w, r.WithContext(ctx), caller)
-	}), nil
+	})
+	return &httpx.ServeHandler{Handler: resolve, OnShutdown: closeStreams}, nil
 }
 
 // sessionBindingHandler binds every session to what it was opened under: its
 // caller, and the account features its tool schemas follow.
 type sessionBindingHandler struct {
+	streams  context.Context
 	sdk      http.Handler
 	features func() backend.AccountFeatures
 	mu       sync.Mutex
@@ -879,6 +950,13 @@ func (h *sessionBindingHandler) serveHTTP(
 			h.sessions[openedSessionID] = boundSession{caller: caller, features: features}
 			h.mu.Unlock()
 		}
+	}
+	if r.Method == http.MethodGet {
+		ctx, cancel := context.WithCancel(r.Context())
+		stop := context.AfterFunc(h.streams, cancel)
+		defer stop()
+		defer cancel()
+		r = r.WithContext(ctx)
 	}
 	h.sdk.ServeHTTP(recorder, r)
 
@@ -1007,9 +1085,9 @@ func (s controlPlaneSource) GetAccountState(
 }
 
 func (s controlPlaneSource) CreateAccount(
-	ctx context.Context, account domain.Account,
+	ctx context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy,
 ) (domain.Account, error) {
-	return s.cp.CreateAccount(ctx, account)
+	return s.cp.CreateAccount(ctx, account, missingAsset)
 }
 
 func (s controlPlaneSource) UpdateAccount(
@@ -1018,16 +1096,24 @@ func (s controlPlaneSource) UpdateAccount(
 	return s.cp.UpdateAccount(ctx, oldID, account)
 }
 
+func (s controlPlaneSource) SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) error {
+	return s.cp.SetAccountStatus(ctx, id, status)
+}
+
 func (s controlPlaneSource) DeleteAccount(
 	ctx context.Context, id domain.AccountID, force bool,
 ) error {
 	return s.cp.DeleteAccount(ctx, id, force)
 }
 
+func (s controlPlaneSource) BlockAccount(ctx context.Context, id domain.AccountID, reason string) error {
+	return s.cp.BlockAccount(ctx, id, reason, domain.MissingAccountReject)
+}
+
 func (s controlPlaneSource) SetAccountCurrency(
-	ctx context.Context, id domain.AccountID, currency string,
+	ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy,
 ) error {
-	return s.cp.SetAccountCurrency(ctx, id, currency)
+	return s.cp.SetAccountCurrency(ctx, id, currency, missingAsset)
 }
 
 func (s controlPlaneSource) ApplyAdjustment(
@@ -1036,8 +1122,9 @@ func (s controlPlaneSource) ApplyAdjustment(
 	externalID domain.ExternalID,
 	req domain.AdjustmentRequest,
 	missing domain.MissingAccountPolicy,
+	missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountAdjustmentRecord, error) {
-	return s.cp.ApplyAdjustment(ctx, account, externalID, req, missing)
+	return s.cp.ApplyAdjustment(ctx, account, externalID, req, missing, missingAsset)
 }
 
 func (s controlPlaneSource) CreateAsset(
@@ -1059,9 +1146,9 @@ func (s controlPlaneSource) DeleteAsset(
 }
 
 func (s controlPlaneSource) CreateGroup(
-	ctx context.Context, group domain.AccountGroup,
+	ctx context.Context, group domain.AccountGroup, missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountGroup, error) {
-	return s.cp.CreateGroup(ctx, group)
+	return s.cp.CreateGroup(ctx, group, missingAsset)
 }
 
 func (s controlPlaneSource) UpdateGroup(
@@ -1106,6 +1193,10 @@ func (s controlPlaneSource) ListTradeRows(
 	return s.cp.ListTradeRows(ctx, filter)
 }
 
+func (s controlPlaneSource) ListBalanceRows(ctx context.Context, filter store.BalanceListFilter) (store.BalanceListPage, error) {
+	return s.cp.ListBalanceRows(ctx, filter)
+}
+
 func (s controlPlaneSource) ListLimits(
 	ctx context.Context, account domain.AccountID,
 ) (node.AccountLimits, error) {
@@ -1114,23 +1205,23 @@ func (s controlPlaneSource) ListLimits(
 
 func (s controlPlaneSource) PutRateLimit(
 	ctx context.Context, limit domain.LimitRate, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy,
+	missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitRate, error) {
-	return s.cp.PutRateLimit(ctx, limit, write, missing)
+	return s.cp.PutRateLimit(ctx, limit, write, missing, missingAsset)
 }
 
 func (s controlPlaneSource) PutOrderSizeLimit(
 	ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy,
+	missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitOrderSize, error) {
-	return s.cp.PutOrderSizeLimit(ctx, limit, write, missing)
+	return s.cp.PutOrderSizeLimit(ctx, limit, write, missing, missingAsset)
 }
 
 func (s controlPlaneSource) PutPositionLimit(
 	ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy,
+	missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitPosition, error) {
-	return s.cp.PutPositionLimit(ctx, limit, write, missing)
+	return s.cp.PutPositionLimit(ctx, limit, write, missing, missingAsset)
 }
 
 func (s controlPlaneSource) PutSpotFundsPnlBoundsLimit(
@@ -1285,8 +1376,8 @@ func (s controlPlaneSource) CheckTradingConnection(ctx context.Context, id strin
 	return s.cp.CheckTradingConnection(ctx, id)
 }
 
-func (s controlPlaneSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument) error {
-	return s.cp.UpsertTradingInstrument(ctx, instrument)
+func (s controlPlaneSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument, missingAsset domain.MissingAssetPolicy) error {
+	return s.cp.UpsertTradingInstrument(ctx, instrument, missingAsset)
 }
 
 func (s controlPlaneSource) DeleteTradingInstrument(ctx context.Context, connection, externalSymbol string) error {

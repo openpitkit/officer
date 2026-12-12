@@ -23,8 +23,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/shopspring/decimal"
-
 	"go.openpit.dev/openpit/asyncengine"
 	"go.openpit.dev/openpit/model"
 	"go.openpit.dev/openpit/param"
@@ -42,13 +40,13 @@ type executionReportChainState struct {
 	in                   domain.ExecutionReportInput
 	request              *domain.ExecutionReportRequest
 	order                domain.Order
-	reservationRemainder string
+	reservationFields    []domain.AuditDetailField
 	report               model.ExecutionReport
+	consumesReservation  bool
 	result               engine.ExecutionReportResult
 	err                  error
 	engineApplied        bool
 	persistenceCompleted bool
-	overFilled           bool
 	forcedTerminalBypass bool
 }
 
@@ -88,6 +86,45 @@ func accountChainRunError(operation string, stateErr, chainErr error) error {
 	return nil
 }
 
+// Only venue reports can overfill. Immediate fills are derived.
+func reportReservation(report model.ExecutionReport, order *domain.Order, immediate bool) ([]domain.AuditDetailField, bool, error) {
+	fill, ok := report.Fill().Get()
+	if !ok {
+		return nil, false, errors.New("execution report has no fill context")
+	}
+	before, ok := fill.ReservedAmountBefore().Get()
+	if !ok {
+		return nil, false, errors.New("execution report has no reserved amount")
+	}
+	var kind domain.OrderAmountKind
+	var value string
+	var consumes, over bool
+	trade, hasTrade := fill.LastTrade().Get()
+	if before.IsQuantity() {
+		quantity := before.MustQuantity()
+		kind, value = domain.OrderAmountKindQuantity, quantity.String()
+		if !immediate && hasTrade {
+			consumes, over = !trade.Quantity().IsZero(), trade.Quantity().Compare(quantity) > 0
+		}
+	} else if before.IsVolume() {
+		volume := before.MustVolume()
+		kind, value = domain.OrderAmountKindVolume, volume.String()
+		if !immediate && hasTrade {
+			var err error
+			_, consumes, over, err = engine.SpendVolume(volume, trade)
+			if err != nil {
+				return nil, false, err
+			}
+		}
+	} else {
+		return nil, false, errors.New("invalid execution report amount kind")
+	}
+	if immediate && kind != order.AmountKind {
+		return nil, false, fmt.Errorf("execution report reserved amount kind %s, want %s", kind, order.AmountKind)
+	}
+	return reportReservationFields(kind, value, order, over), consumes, nil
+}
+
 func (n *localNode) runExecutionReportChain(
 	ctx context.Context,
 	eng engine.Engine,
@@ -105,7 +142,8 @@ func (n *localNode) runExecutionReportChain(
 				_ context.Context,
 				state *executionReportChainState,
 			) (model.ExecutionReport, error) {
-				return state.report, nil
+				state.reservationFields, state.consumesReservation, state.err = reportReservation(state.report, &state.order, false)
+				return state.report, state.err
 			},
 			OnSettled: func(
 				_ context.Context,
@@ -151,6 +189,36 @@ func (n *localNode) runExecutionReportChain(
 	return accountChainRunError(operation, state.err, chainErr)
 }
 
+// Host authorization also needs the submission mode from the signed history.
+func (n *localNode) routeOrder(
+	ctx context.Context, id domain.ExternalID, operation domain.AttestationRequestType, caller domain.Caller,
+) (domain.Order, error) {
+	if n.orderAuthorizer == nil {
+		return n.realm.GetOrderState(ctx, id)
+	}
+	order, mode, err := n.realm.GetOrderWithSubmitMode(ctx, id)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	if err := n.authorizeOrder(ctx, operation, mode, order, caller); err != nil {
+		return domain.Order{}, err
+	}
+	return order, nil
+}
+
+// settlementOrder reads the order for a venue report. Only a volume order
+// needs its recorded trades: the engine replays them to find the budget left.
+func (n *localNode) settlementOrder(ctx context.Context, id domain.ExternalID) (domain.OrderDetail, error) {
+	order, err := n.realm.GetOrderState(ctx, id)
+	if err != nil {
+		return domain.OrderDetail{}, err
+	}
+	if order.AmountKind != domain.OrderAmountKindVolume {
+		return domain.OrderDetail{Order: order}, nil
+	}
+	return n.realm.GetOrder(ctx, id)
+}
+
 // ApplyExecutionReport serializes every report on its account pipeline.
 // Reports carrying a fill or commission, and reports targeting a terminal
 // status, settle through the engine; all other non-terminal reports only record
@@ -158,34 +226,65 @@ func (n *localNode) runExecutionReportChain(
 // Engine settlement writes report events, an optional trade, per-asset
 // balances, engine-block UPDATEs, and reflected status/leaves atomically.
 func (n *localNode) ApplyExecutionReport(
-	ctx context.Context, in domain.ExecutionReportInput, caller domain.Caller,
-) (engine.ExecutionReportResult, error) {
-	return n.applyExecutionReport(ctx, in, caller, nil)
+	ctx context.Context, _ MutationKey, in domain.ExecutionReportInput, caller domain.Caller,
+) (ExecutionReportOutcome, error) {
+	requiresEngine, err := domain.ExecutionReportRequiresEngine(in)
+	if err != nil {
+		return ExecutionReportOutcome{}, err
+	}
+	var recorded *domain.OrderEvent
+	attest, err := n.storedAttestor(ctx, OrderOperation{
+		RequestType: domain.AttestationRequestExecutionReport, Caller: caller,
+		Order: in.Order, ReportStatus: in.OrderStatus, Force: in.Force,
+	}, &recorded)
+	if err != nil {
+		if errors.Is(err, domain.ErrTerminalOrder) {
+			if duplicateErr := n.requireExecutionReportIDAvailable(ctx, in.ExternalID); duplicateErr != nil {
+				err = duplicateErr
+			}
+		}
+		return ExecutionReportOutcome{}, err
+	}
+	result, err := n.applyExecutionReport(ctx, in, caller, requiresEngine, attest)
+	if err != nil {
+		return ExecutionReportOutcome{}, err
+	}
+	return ExecutionReportOutcome{ExecutionReportResult: result, AttestedEvent: recorded}, err
 }
 
-func (n *localNode) ApplyExecutionReportWithAttestation(
-	ctx context.Context,
-	in domain.ExecutionReportInput,
-	caller domain.Caller,
-	attest store.EventAttestor,
-) (engine.ExecutionReportResult, error) {
-	return n.applyExecutionReport(ctx, in, caller, attest)
+// requireReportTransition treats workflow states as peers until the first fill.
+// Terminal and force rules apply independently.
+func requireReportTransition(from domain.OrderStatus, in domain.ExecutionReportInput) error {
+	if err := domain.RequireOrderModifiable(from, in.Force); err != nil {
+		return err
+	}
+	if in.Force && domain.OrderStatusTerminal(from) {
+		return nil
+	}
+	switch in.OrderStatus {
+	case domain.OrderStatusSubmitted, domain.OrderStatusAccepted, domain.OrderStatusCommitted:
+		switch from {
+		case domain.OrderStatusSubmitted, domain.OrderStatusAccepted, domain.OrderStatusCommitted:
+			return nil
+		}
+	case domain.OrderStatusPartiallyFilled, domain.OrderStatusFilled, domain.OrderStatusRejected,
+		domain.OrderStatusRolledBack, domain.OrderStatusCancelled:
+		return nil
+	}
+	return fmt.Errorf("cannot change order status from %q to %q: %w", from, in.OrderStatus, domain.ErrConflict)
 }
 
 func (n *localNode) applyExecutionReport(
 	ctx context.Context,
 	in domain.ExecutionReportInput,
 	caller domain.Caller,
+	requiresEngine bool,
 	attest store.EventAttestor,
 ) (engine.ExecutionReportResult, error) {
 	request := domain.ExecutionReportRequestFromInput(in)
 	status := in.OrderStatus
 	// The report is a fact from the venue; caller cancellation must not cancel it.
 	ctx = context.WithoutCancel(ctx)
-	requiresEngine, err := domain.ExecutionReportRequiresEngine(in)
-	if err != nil {
-		return engine.ExecutionReportResult{}, err
-	}
 	// Report ids are realm-wide while account chains only serialize one account.
 	// Keep the availability check and persistence ordered across all chains.
 	n.reportMu.Lock()
@@ -194,15 +293,24 @@ func (n *localNode) applyExecutionReport(
 		return n.recordWorkflowExecutionReport(ctx, in, caller, attest, request)
 	}
 
-	routeDetail, err := n.realm.GetOrder(ctx, in.Order)
+	route, err := n.routeOrder(ctx, in.Order, domain.AttestationRequestExecutionReport, caller)
 	if err != nil {
 		return engine.ExecutionReportResult{}, fmt.Errorf("get execution report order: %w", err)
 	}
-	account := routeDetail.Order.Account
+	if err := n.requireExecutionReportIDAvailable(ctx, in.ExternalID); err != nil {
+		return engine.ExecutionReportResult{}, err
+	}
+	if err := requireReportTransition(route.Status, in); err != nil {
+		return engine.ExecutionReportResult{}, err
+	}
+	if err := domain.ValidateAsset(route.BaseAsset); err != nil {
+		return engine.ExecutionReportResult{}, domain.Internal(fmt.Errorf("order %s base asset: %w", in.Order, err))
+	}
+	account := route.Account
 
 	// Register the order account and assets and rebuild before resolving the
 	// stable account-chain key.
-	assets := []string{routeDetail.Order.BaseAsset, routeDetail.Order.QuoteAsset}
+	assets := []string{route.BaseAsset, route.QuoteAsset}
 	if in.Commission != nil {
 		assets = append(assets, in.Commission.Currency)
 	}
@@ -222,6 +330,9 @@ func (n *localNode) applyExecutionReport(
 	if err := n.requireExecutionReportIDAvailable(ctx, in.ExternalID); err != nil {
 		return engine.ExecutionReportResult{}, err
 	}
+	if err := n.rejectArchivedAccount(ctx, account); err != nil {
+		return engine.ExecutionReportResult{}, err
+	}
 	source, err := eng.AccountID(account)
 	if err != nil {
 		return engine.ExecutionReportResult{}, err
@@ -238,39 +349,41 @@ func (n *localNode) applyExecutionReport(
 				return nil, err
 			}
 		}
-		detail, err := n.realm.GetOrder(ctx, in.Order)
+		detail, err := n.settlementOrder(ctx, in.Order)
 		if err != nil {
 			state.err = fmt.Errorf("get execution report order: %w", err)
 			return nil, state.err
 		}
-		if err := domain.RequireOrderModifiable(detail.Order.Status, in.Force); err != nil {
+		order := detail.Order
+		if order.Account != account {
+			state.err = fmt.Errorf("order %q account changed from %q to %q", in.Order, account, order.Account)
+			return nil, state.err
+		}
+		if err := requireReportTransition(order.Status, in); err != nil {
 			state.err = err
 			return nil, err
 		}
 		state.forcedTerminalBypass = in.Force &&
-			domain.OrderStatusTerminal(detail.Order.Status)
-		state.order = detail.Order
+			domain.OrderStatusTerminal(order.Status)
+		state.order = order
 		state.in = in
-		state.in.Account = detail.Order.Account
-		state.in.BaseAsset = detail.Order.BaseAsset
-		state.in.QuoteAsset = detail.Order.QuoteAsset
-		state.in.Side = detail.Order.Side
-		if len(state.in.Lock) == 0 && len(detail.Order.Lock) > 0 {
-			state.in.Lock = detail.Order.Lock
-		}
-		reservationRemainder, err := executionReservedQuantity(state.in, detail)
-		if err != nil {
+		state.in.Account = order.Account
+		state.in.BaseAsset = order.BaseAsset
+		state.in.QuoteAsset = order.QuoteAsset
+		state.in.Side = order.Side
+		if err := validateReportOrder(order, state.in.FillQuantity, false); err != nil {
 			state.err = err
 			return nil, err
 		}
-		state.reservationRemainder = reservationRemainder
-		state.overFilled = executionReportOverFilled(state.in, detail)
 		state.report, err = eng.ExecutionReportModel(
-			state.in, state.reservationRemainder,
+			state.in, detail,
 		)
 		if err != nil {
 			state.err = fmt.Errorf("apply execution report: %w", err)
 			return nil, state.err
+		}
+		if len(state.in.Lock) == 0 {
+			state.in.Lock = order.Lock
 		}
 		return state, nil
 	}
@@ -284,7 +397,7 @@ func (n *localNode) applyExecutionReport(
 		if persistence.Trade != nil {
 			persistence.Trade.VenueTradeID = state.in.VenueTradeID
 		}
-		reservedQuantity, err := reservationAfterOutcomes(state.order, persistence.Balances)
+		reservedQuantity, err := reservationAfterOutcomes(state.order, persistence, state.consumesReservation)
 		if err != nil {
 			return n.fatalPostEnginePersistence("record execution reservation", account, err)
 		}
@@ -323,15 +436,7 @@ func (n *localNode) applyExecutionReport(
 			)
 		}
 
-		var extra []domain.AuditDetailField
-		if state.overFilled {
-			extra = append(extra,
-				domain.AuditDetailField{Name: "overfill", Value: "true"},
-				domain.AuditDetailField{
-					Name: "preReportReserveQty", Value: state.order.ReservedQuantity,
-				},
-			)
-		}
+		extra := state.reservationFields
 		if state.forcedTerminalBypass {
 			extra = append(extra, forcedExecutionField)
 		}
@@ -341,7 +446,6 @@ func (n *localNode) applyExecutionReport(
 			Account:         state.in.Account,
 			Detail: executionReportDetail(
 				state.in,
-				state.reservationRemainder,
 				status,
 				len(state.result.Blocks),
 				extra...,
@@ -370,92 +474,100 @@ func (n *localNode) applyExecutionReport(
 	return state.result, nil
 }
 
-// executionReservedQuantity supplies the SDK's reservation context after this
-// report's trade. It uses the recorded engine reservation, never venue leaves.
-// The engine still applies the complete trade and owns every ledger mutation.
-func executionReservedQuantity(
-	in domain.ExecutionReportInput, detail domain.OrderDetail,
-) (string, error) {
-	reserved, err := domain.ParseOpenQuantity(detail.Order.ReservedQuantity)
+func validateReportOrder(o domain.Order, fillQuantity string, requireZero bool) error {
+	if err := domain.ValidateAsset(o.BaseAsset); err != nil {
+		return domain.Internal(fmt.Errorf("order %s base asset: %w", o.ExternalID, err))
+	}
+	if o.Side != domain.OrderSideBuy && o.Side != domain.OrderSideSell {
+		return domain.Internal(fmt.Errorf("order %s side %q is invalid", o.ExternalID, o.Side))
+	}
+	if o.AmountKind != domain.OrderAmountKindQuantity && o.AmountKind != domain.OrderAmountKindVolume {
+		return domain.Internal(fmt.Errorf("order %s amount kind %q is invalid", o.ExternalID, o.AmountKind))
+	}
+	if _, err := domain.ParseOpenQuantity(o.AmountValue); err != nil {
+		return domain.Internal(fmt.Errorf("order %s amount value: %w", o.ExternalID, err))
+	}
+	reserved, err := domain.ParseOpenQuantity(o.ReservedQuantity)
 	if err != nil {
-		return "", fmt.Errorf("stored order %s reservation: %w", detail.Order.ExternalID, err)
+		return domain.Internal(fmt.Errorf("order %s reservation: %w", o.ExternalID, err))
 	}
-	if in.FillQuantity != "" && in.FillPrice != "" {
-		filled, err := domain.ParseOpenQuantity(in.FillQuantity)
-		if err != nil {
-			return "", fmt.Errorf("execution report fill quantity: %w: %w", err, domain.ErrInvalid)
-		}
-		reserved = reserved.Sub(filled)
-		// An overfill exhausts this order's reservation. The full venue fill
-		// still reaches the engine; its ledger deltas are never capped here.
-		if reserved.IsNegative() {
-			return "0", nil
-		}
+	if requireZero && !reserved.IsZero() {
+		return domain.Internal(fmt.Errorf("order %s requires zero initial reservation", o.ExternalID))
 	}
-	return reserved.String(), nil
+	if fillQuantity == "" {
+		return nil
+	}
+	if _, err := domain.ParseOpenQuantity(fillQuantity); err != nil {
+		return fmt.Errorf("execution report fill quantity: %w: %w", err, domain.ErrInvalid)
+	}
+	return nil
 }
 
-// reservationAfterOutcomes advances only this order's reservation using the
-// engine's base-asset deltas. A block with no movement retains the reserve.
-func reservationAfterOutcomes(
-	order domain.Order, balances []domain.BalanceSettlement,
-) (string, error) {
-	reserved, err := domain.ParseOpenQuantity(order.ReservedQuantity)
-	if err != nil {
-		return "", fmt.Errorf("stored order %s reservation: %w", order.ExternalID, err)
+func validateImmediateOrder(o domain.Order, held bool) error {
+	if err := validateReportOrder(o, "", !held); err != nil {
+		return err
 	}
-	for _, balance := range balances {
+	if _, err := domain.ParseEngineDecimal(o.Price); err != nil {
+		return domain.Internal(fmt.Errorf("order %s immediate price: %w", o.ExternalID, err))
+	}
+	return nil
+}
+
+// reservationAfterOutcomes caps the reservation at the reported base leg.
+// An applied base fill leaves at most the unfilled reservation, unless a
+// block and an omitted leg make settlement unknown. One quantity cannot
+// track independently settled legs or attribute a shared hold. An operator
+// correction or another order's overfill can strand funds or release too much.
+// Selling an asset for itself at a negative price holds both legs together,
+// so a partial fill can strand the rest of that hold.
+func reservationAfterOutcomes(
+	order domain.Order, persistence engine.ExecutionReportPersistence, consumes bool,
+) (string, error) {
+	var value, result string
+	for _, balance := range persistence.Balances {
 		if balance.Asset != order.BaseAsset {
 			continue
 		}
-		var value string
+		outcome := balance.Outcome
 		switch order.Side {
 		case domain.OrderSideBuy:
-			value = balance.Outcome.IncomingDelta
+			value, result = outcome.IncomingDelta, outcome.IncomingResult
 		case domain.OrderSideSell:
-			value = balance.Outcome.HeldDelta
+			value, result = outcome.HeldDelta, outcome.HeldResult
 		default:
 			return "", fmt.Errorf("order %s has unsupported side %q", order.ExternalID, order.Side)
 		}
-		// Omitted delta means the engine did not move this reservation leg.
-		if value == "" {
-			continue
-		}
-		delta, err := decimal.NewFromString(value)
-		if err != nil {
-			return "", fmt.Errorf("order %s reservation delta: %w", order.ExternalID, err)
-		}
-		reserved = reserved.Add(delta)
+		break
 	}
-	// An overfill may leave negative engine holdings, which remain untouched.
-	// There is no positive reservation left for this order to release again.
-	if reserved.IsNegative() {
+	// Match the SDK slot's rounding even when only one leg settled.
+	remaining, err := domain.ApplyReservationDelta(order.ReservedQuantity, value)
+	if err != nil {
+		return "", fmt.Errorf("order %s %w", order.ExternalID, err)
+	}
+	if result != "" {
+		absolute, err := domain.ParseEngineDecimal(result)
+		if err != nil {
+			return "", fmt.Errorf("order %s reservation result: %w", order.ExternalID, err)
+		}
+		if remaining.GreaterThan(absolute) {
+			remaining = absolute
+		}
+	}
+	if remaining.IsNegative() {
 		return "0", nil
 	}
-	return reserved.String(), nil
-}
-
-// executionReportOverFilled reports that this report's own fill exceeds the
-// engine reservation recorded for the order, on any fill status. Nothing is
-// adjusted because of it - the caller's account of the fill stands and every
-// quantity is forwarded and stored verbatim - but the audit row is the only
-// place the disagreement can be seen by whoever reconciles the reservation. A
-// value neither side can parse is no evidence of a mismatch, so it stays silent.
-func executionReportOverFilled(
-	in domain.ExecutionReportInput, detail domain.OrderDetail,
-) bool {
-	if in.FillQuantity == "" || detail.Order.ReservedQuantity == "" {
-		return false
+	if len(persistence.Blocks) != 0 {
+		return remaining.String(), nil
 	}
-	filled, err := domain.ParseOpenQuantity(in.FillQuantity)
-	if err != nil {
-		return false
+	if domain.OrderStatusTerminal(persistence.OrderStatus) {
+		return "0", nil
 	}
-	recorded, err := domain.ParseOpenQuantity(detail.Order.ReservedQuantity)
-	if err != nil {
-		return false
+	// A zero spend consumes no volume reservation. For a positive spend
+	// an omitted leg cannot confirm any remaining coverage.
+	if consumes && value == "" && result == "" {
+		return "0", nil
 	}
-	return filled.GreaterThan(recorded)
+	return remaining.String(), nil
 }
 
 type workflowExecutionReportChainState struct {
@@ -474,11 +586,14 @@ func (n *localNode) recordWorkflowExecutionReport(
 	attest store.EventAttestor,
 	request *domain.ExecutionReportRequest,
 ) (engine.ExecutionReportResult, error) {
-	routeDetail, err := n.realm.GetOrder(ctx, in.Order)
+	route, err := n.routeOrder(ctx, in.Order, domain.AttestationRequestExecutionReport, caller)
 	if err != nil {
 		return engine.ExecutionReportResult{}, fmt.Errorf("get execution report order: %w", err)
 	}
-	account := routeDetail.Order.Account
+	if err := n.requireExecutionReportIDAvailable(ctx, in.ExternalID); err != nil {
+		return engine.ExecutionReportResult{}, err
+	}
+	account := route.Account
 	if err := n.ensureAccountAndAssetsRegisteredExclusive(
 		ctx, account, domain.MissingAccountCreate,
 		"workflow execution report", caller,
@@ -493,6 +608,9 @@ func (n *localNode) recordWorkflowExecutionReport(
 	if err := n.requireExecutionReportIDAvailable(ctx, in.ExternalID); err != nil {
 		return engine.ExecutionReportResult{}, err
 	}
+	if err := n.rejectArchivedAccount(ctx, account); err != nil {
+		return engine.ExecutionReportResult{}, err
+	}
 	source, err := eng.AccountID(account)
 	if err != nil {
 		return engine.ExecutionReportResult{}, err
@@ -505,17 +623,21 @@ func (n *localNode) recordWorkflowExecutionReport(
 				return nil, err
 			}
 		}
-		detail, err := n.realm.GetOrder(ctx, in.Order)
+		order, err := n.realm.GetOrderState(ctx, in.Order)
 		if err != nil {
 			state.err = fmt.Errorf("get execution report order: %w", err)
 			return nil, state.err
 		}
-		if err := domain.RequireOrderModifiable(detail.Order.Status, in.Force); err != nil {
+		if order.Account != account {
+			state.err = fmt.Errorf("order %q account changed from %q to %q", in.Order, account, order.Account)
+			return nil, state.err
+		}
+		if err := requireReportTransition(order.Status, in); err != nil {
 			state.err = err
 			return nil, err
 		}
 		state.forcedTerminalBypass = in.Force &&
-			domain.OrderStatusTerminal(detail.Order.Status)
+			domain.OrderStatusTerminal(order.Status)
 		status := in.OrderStatus
 		eventType, ok := domain.ExecutionReportStatusChangeEvent(status)
 		if !ok {
@@ -526,16 +648,16 @@ func (n *localNode) recordWorkflowExecutionReport(
 			)
 			return nil, state.err
 		}
-		state.in.Account = detail.Order.Account
-		state.in.BaseAsset = detail.Order.BaseAsset
-		state.in.QuoteAsset = detail.Order.QuoteAsset
+		state.in.Account = order.Account
+		state.in.BaseAsset = order.BaseAsset
+		state.in.QuoteAsset = order.QuoteAsset
 		state.settlement = domain.OrderSettlement{
 			Account:     state.in.Account,
 			Order:       state.in.Order,
 			ReportID:    &state.in.ExternalID,
 			OrderStatus: status,
 			Leaves:      state.in.LeavesQuantity,
-			AllowedFrom: []domain.OrderStatus{detail.Order.Status},
+			AllowedFrom: []domain.OrderStatus{order.Status},
 			Events: []domain.OrderEvent{{
 				Order:     state.in.Order,
 				Type:      eventType,
@@ -576,7 +698,7 @@ func (n *localNode) recordWorkflowExecutionReport(
 			Action:          domain.AuditActionExecutionReport,
 			Account:         state.in.Account,
 			Detail: executionReportDetail(
-				state.in, "", state.in.OrderStatus, 0, extra...,
+				state.in, state.in.OrderStatus, 0, extra...,
 			),
 		}); err != nil {
 			state.err = n.fatalPostCommitAudit(
@@ -632,7 +754,7 @@ func (n *localNode) requireExecutionReportIDAvailable(
 // retry never clobbers it. The event is already durable, so this mutation only
 // adds the envelope; it never touches money or status.
 func (n *localNode) PersistEventAttestation(
-	ctx context.Context, eventID domain.ExternalID, att domain.EventAttestation,
+	ctx context.Context, _ MutationKey, eventID domain.ExternalID, att domain.EventAttestation,
 ) error {
 	if err := n.beginMutation(); err != nil {
 		return err
@@ -645,8 +767,23 @@ func (n *localNode) PersistEventAttestation(
 	return nil
 }
 
-// GetOrder returns the order with its 1:1 signed approval, events and trades,
-// addressed by the order's opaque external id.
+// ReadOrderState reads just the persisted order fields used for routing and
+// access checks. Only the local host owns the journal. Remote nodes and
+// wrappers must serve the read through their own GetOrder protocol so their
+// access checks apply. Neither path retries a failed read.
+func ReadOrderState(ctx context.Context, n Node, id domain.ExternalID) (domain.Order, error) {
+	if local, ok := n.(*localNode); ok {
+		return local.realm.GetOrderState(ctx, id)
+	}
+	detail, err := n.GetOrder(ctx, id)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	detail.Order.CommissionSubtotals = nil
+	return detail.Order, nil
+}
+
+// GetOrder returns the order with its events, attestations and trades.
 func (n *localNode) GetOrder(
 	ctx context.Context, order domain.ExternalID,
 ) (domain.OrderDetail, error) {
@@ -778,6 +915,9 @@ func (n *localNode) CheckOrder(
 ) (domain.CheckResult, error) {
 	eng, done := n.beginLaneRead()
 	defer done()
+	if err := n.rejectArchivedAccount(ctx, probe.Account); err != nil {
+		return domain.CheckResult{}, err
+	}
 	source, err := eng.CheckOrderModel(probe)
 	if err != nil {
 		return domain.CheckResult{}, err
@@ -797,6 +937,16 @@ func (n *localNode) CheckOrder(
 				)
 				return nil, state.err
 			}
+			rejects, err := n.checkDuplicateOrder(state.ctx, probe)
+			if err != nil {
+				state.err = err
+				return nil, err
+			}
+			if len(rejects) != 0 {
+				state.result = domain.CheckResult{Verdict: domain.VerdictReject, Rejects: rejects}
+				state.err = errDuplicateOrderRejected
+				return nil, state.err
+			}
 			return state, nil
 		},
 	).CheckOrder(func(
@@ -808,6 +958,9 @@ func (n *localNode) CheckOrder(
 		return state.err
 	})
 	_, chainErr := chain.Run(ctx, eng.AsyncEngine()).Await(context.Background())
+	if errors.Is(state.err, errDuplicateOrderRejected) && errors.Is(chainErr, errDuplicateOrderRejected) {
+		return state.result, nil
+	}
 	if state.err != nil {
 		return domain.CheckResult{}, state.err
 	}
@@ -820,6 +973,7 @@ func (n *localNode) CheckOrder(
 // Close stops the engine and closes the store. It is idempotent: the engine's
 // Stop and the store's Close are both idempotent.
 func (n *localNode) Close() error {
+	n.stopAccountBlockObserver()
 	var schedulerErr error
 	if n.pnlResetOwner != nil {
 		schedulerErr = n.pnlResetOwner.Close()

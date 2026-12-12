@@ -20,6 +20,7 @@ package marketdata
 import (
 	"go.openpit.dev/officer/framework/domain"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
+	"reflect"
 )
 
 // FirstPartyProviders returns the providers the default composition registers,
@@ -32,6 +33,7 @@ func FirstPartyProviders() []fwmarketdata.Provider {
 		CoinbaseProvider(),
 		AlpacaProvider(),
 		OKXProvider(),
+		BitgetProvider(),
 		BybitProvider(),
 		OANDAProvider(),
 		FinnhubProvider(),
@@ -44,9 +46,10 @@ func FirstPartyProviders() []fwmarketdata.Provider {
 // IBProvider describes the Interactive Brokers connector.
 func IBProvider() fwmarketdata.Provider {
 	return fwmarketdata.Provider{
-		Type:            domain.MarketDataProviderIB,
-		Title:           "Interactive Brokers",
-		SearchesSymbols: true,
+		ValidateSettings: func(raw string) error { return checkSettingNames([]byte(raw), reflect.TypeFor[ibCredentialJSON]()) },
+		Type:             domain.MarketDataProviderIB,
+		Title:            "Interactive Brokers",
+		SearchesSymbols:  true,
 		Build: func(instance domain.MarketDataInstance) (fwmarketdata.Connector, error) {
 			connector := NewIBConnector(instance.ExternalID.String(), instance.Credentials)
 			if connector.configErr != nil {
@@ -124,10 +127,11 @@ func OKXProvider() fwmarketdata.Provider {
 // BybitProvider describes the Bybit connector.
 func BybitProvider() fwmarketdata.Provider {
 	return fwmarketdata.Provider{
-		Type:            domain.MarketDataProviderBybit,
-		Title:           "Bybit",
-		VerifiesSymbols: true,
-		SearchesSymbols: true,
+		ValidateSettings: func(raw string) error { return checkSettingNames([]byte(raw), reflect.TypeFor[bybitCredentials]()) },
+		Type:             domain.MarketDataProviderBybit,
+		Title:            "Bybit",
+		VerifiesSymbols:  true,
+		SearchesSymbols:  true,
 		Build: func(instance domain.MarketDataInstance) (fwmarketdata.Connector, error) {
 			return NewBybitConnector(instance.Credentials)
 		},
@@ -137,8 +141,9 @@ func BybitProvider() fwmarketdata.Provider {
 // OANDAProvider describes the OANDA connector.
 func OANDAProvider() fwmarketdata.Provider {
 	return fwmarketdata.Provider{
-		Type:  domain.MarketDataProviderOANDA,
-		Title: "OANDA",
+		ValidateSettings: func(raw string) error { return checkSettingNames([]byte(raw), reflect.TypeFor[oandaSettings]()) },
+		Type:             domain.MarketDataProviderOANDA,
+		Title:            "OANDA",
 		Build: func(instance domain.MarketDataInstance) (fwmarketdata.Connector, error) {
 			return NewOANDAConnector(instance)
 		},
@@ -148,10 +153,11 @@ func OANDAProvider() fwmarketdata.Provider {
 // FinnhubProvider describes the Finnhub connector.
 func FinnhubProvider() fwmarketdata.Provider {
 	return fwmarketdata.Provider{
-		Type:            domain.MarketDataProviderFinnhub,
-		Title:           "Finnhub",
-		VerifiesSymbols: true,
-		SearchesSymbols: true,
+		ValidateSettings: func(raw string) error { return checkSettingNames([]byte(raw), reflect.TypeFor[finnhubSettings]()) },
+		Type:             domain.MarketDataProviderFinnhub,
+		Title:            "Finnhub",
+		VerifiesSymbols:  true,
+		SearchesSymbols:  true,
 		Build: func(instance domain.MarketDataInstance) (fwmarketdata.Connector, error) {
 			return NewFinnhubConnector(instance)
 		},

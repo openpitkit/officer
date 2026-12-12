@@ -32,6 +32,7 @@ import (
 	"go.openpit.dev/openpit/asyncengine"
 	"go.openpit.dev/openpit/configure"
 	"go.openpit.dev/openpit/param"
+	"go.openpit.dev/openpit/pkg/optional"
 	"go.openpit.dev/openpit/pretrade"
 	"go.openpit.dev/openpit/reject"
 )
@@ -124,6 +125,24 @@ func TestConfigurePolicy_RateSDKValidation(t *testing.T) {
 		Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "1"}
 	assertCountingLimitOrder(t, eng, order, domain.VerdictAccept, limit.Mode, nameRateLimit, "rate_limit_exceeded")
 	assertCountingLimitOrder(t, eng, order, domain.VerdictReject, limit.Mode, nameRateLimit, "rate_limit_exceeded")
+}
+
+func TestBuildRefusesUnknownStoredPnlAxis(t *testing.T) {
+	for _, axis := range []domain.SpotFundsPnlAxis{"", "future"} {
+		snap := pnlModeSnapshot("-5")
+		limit := pnlModeLimit(domain.RuleModeReject, domain.ScopeAccount, "-3")
+		limit.Axis = axis
+		snap.SpotFundsPnlBoundsLimits = []domain.LimitSpotFundsPnlBounds{limit}
+		eng, err := newTestOpenPitEngineBuildFunc(t)(snap)
+		if err == nil {
+			eng.Stop()
+			t.Fatalf("built an engine with axis %q", axis)
+		}
+		if !strings.Contains(err.Error(), fmt.Sprintf("unknown axis %q", axis)) ||
+			!strings.Contains(err.Error(), string(limit.Account)) {
+			t.Fatalf("missing barrier identity: %v", err)
+		}
+	}
 }
 
 func TestConfigurePolicy_SpotFundsPnlBoundsSDKValidation(t *testing.T) {
@@ -304,7 +323,9 @@ func TestOrderModelHeldFlags(t *testing.T) {
 	if _, err := e.OrderModel(testOrder(), fwengine.ReviewFlags{AlreadyHeld: true}); err == nil || !strings.Contains(err.Error(), "requires Confirmed") {
 		t.Fatalf("AlreadyHeld without Confirmed error = %v, want explicit error", err)
 	}
-	order, err := e.OrderModel(testOrder(), fwengine.ReviewFlags{Confirmed: true, AlreadyHeld: true})
+	held := testOrder()
+	held.Lock = storedExecutionReportLock(t)
+	order, err := e.OrderModel(held, fwengine.ReviewFlags{Confirmed: true, AlreadyHeld: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,10 +333,12 @@ func TestOrderModelHeldFlags(t *testing.T) {
 	if !ok {
 		t.Fatal("confirmed already-held order has no review group")
 	}
-	confirmed, confirmedSet := review.Confirmed().Get()
-	held, heldSet := review.AlreadyHeld().Get()
-	if !confirmedSet || !confirmed || !heldSet || !held {
-		t.Fatalf("review flags = %+v, want Confirmed and AlreadyHeld", review.Values())
+	values, err := review.Values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values.Confirmed != optional.True || values.AlreadyHeld != optional.True {
+		t.Fatalf("review flags = %+v, want Confirmed and AlreadyHeld", values)
 	}
 }
 
@@ -347,7 +370,7 @@ func TestForcedHeldReservationValidation(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("forced hold error = %v, want %q", err, tc.want)
 			}
-			_, err = e.PrepareForcedHeldImmediate(testOrder(), tc.held)
+			_, err = e.PrepareHeldImmediate(testOrder(), tc.held)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("forced immediate error = %v, want %q", err, tc.want)
 			}
@@ -390,9 +413,11 @@ func TestHeldReservationValidation(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("ReservedHeldOrder error = %v, want %q", err, tc.want)
 			}
-			_, err = e.PrepareImmediateHeldReservation(testOrder(), tc.result, tc.held)
+			if _, err = e.PrepareHeldImmediate(testOrder(), tc.held); err == nil {
+				err = e.ValidateHeldRerun(tc.result)
+			}
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("PrepareImmediateHeldReservation error = %v, want %q", err, tc.want)
+				t.Fatalf("immediate held rerun error = %v, want %q", err, tc.want)
 			}
 		})
 	}
@@ -416,6 +441,28 @@ func (r reviewOperationResult) AccountAdjustments() ([]accountadjustment.Outcome
 	}
 	r.t.Fatal("review verdict read AccountAdjustments")
 	return nil, nil
+}
+
+func TestReservationsRequireOneSpotFundsPrice(t *testing.T) {
+	e := newTestEngine(t)
+	order := testOrder()
+	for _, lock := range []pretrade.Lock{pretrade.NewLock(), lockFromPrices(t, "1", "2")} {
+		op := heldOperationResult{lock: lock}
+		if result, err := e.ReservedOrder(order, op); err == nil || result.Verdict != "" {
+			t.Fatalf("ReservedOrder = %+v, %v", result, err)
+		}
+		if result, err := e.PrepareImmediateReservation(order, op); err == nil || result.Verdict != "" {
+			t.Fatalf("PrepareImmediateReservation = %+v, %v", result, err)
+		}
+		blob, err := lock.MarshalMsgpack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		held := fwengine.HeldReservation{Lock: blob, Quantity: testQty}
+		if result, err := e.PrepareHeldImmediate(order, held); err == nil || result.Verdict != "" {
+			t.Fatalf("PrepareHeldImmediate = %+v, %v", result, err)
+		}
+	}
 }
 
 func TestReservedOrderReview(t *testing.T) {
@@ -457,7 +504,7 @@ func TestReservedOrderReview(t *testing.T) {
 			}
 			operation := reviewOperationResult{t: t, marks: marks}
 			if tc.held {
-				operation.output = &heldOperationResult{lock: pretrade.NewLock()}
+				operation.output = &heldOperationResult{lock: lockFromPrices(t, "123.45")}
 			}
 			result, err := e.ReservedOrder(testOrder(), operation)
 			if tc.err != "" {
@@ -474,7 +521,8 @@ func TestReservedOrderReview(t *testing.T) {
 				expected.Held = true
 				expected.Outcomes = []fwengine.BalanceOutcome{}
 				expected.Blocks = []domain.AccountBlock{}
-				expected.Lock, _, err = capturePreTradeOutput(operation.output.lock, testOrder())
+				expected.SettlementLockPrice = "123.45"
+				expected.Lock, err = operation.output.lock.MarshalMsgpack()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -514,6 +562,36 @@ type reviewCheckResult struct {
 }
 
 func (r reviewCheckResult) Reviews() ([]reject.Reject, error) { return r.marks, nil }
+
+func TestCheckedOrderVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		modes   []domain.RuleMode
+		verdict domain.Verdict
+		held    bool
+	}{
+		{"accept", nil, domain.VerdictAccept, false},
+		{"review with hold", []domain.RuleMode{domain.RuleModeReviewWithHold}, domain.VerdictReview, true},
+		{"review without hold", []domain.RuleMode{domain.RuleModeReviewWithoutHold}, domain.VerdictReview, false},
+		{"mixed review", []domain.RuleMode{domain.RuleModeReviewWithHold, domain.RuleModeReviewWithoutHold}, domain.VerdictReview, false},
+		{"reject", []domain.RuleMode{domain.RuleModeReject}, domain.VerdictReject, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEngine(t, tc.modes...)
+			probe := checkProbe(testAccount, domain.OrderSideBuy, testQty, testLimit)
+			got, err := materializeCheckedOrder(e, probe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if wantPrice := tc.verdict == domain.VerdictAccept || tc.held; (got.WouldLockPrice != "") != wantPrice {
+				t.Fatalf("WouldLockPrice = %q, want price present: %t", got.WouldLockPrice, wantPrice)
+			}
+			if got.Verdict != tc.verdict || got.Held != tc.held || got.Passed != (tc.verdict != domain.VerdictReject) {
+				t.Fatalf("CheckedOrder = %+v, want %s, held %t", got, tc.verdict, tc.held)
+			}
+		})
+	}
+}
 
 func TestCheckedOrderReview(t *testing.T) {
 	e := newTestEngine(t)

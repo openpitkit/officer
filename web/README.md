@@ -173,7 +173,10 @@ import { DisplayPreferencesProvider } from "@openpit/officer-web";
 Its defaults are `compact` density and `tape` trade style, persisted under
 `pit-officer-density` and `pit-officer-trade-style`. Hosts can pass
 `defaultDensity`, `defaultTradeStyle`, `densityStorageKey`, and
-`tradeStyleStorageKey`. Keep the host's API, auth, and startup providers too.
+`tradeStyleStorageKey`. The provider also holds the decimals the operator
+chooses to see in tables, persisted under `pit-officer-decimal-places` and
+`pit-officer-trailing-zeros`; at first tables show every digit. Keep the host's
+API, auth, and startup providers too.
 
 `react`, `react-dom`, `react-router-dom`, `i18next`,
 `i18next-browser-languagedetector` and `react-i18next` are peer dependencies:
@@ -213,15 +216,59 @@ scope vocabulary uses `registerPolicy`, `registerScope`, `unregisterPolicy`,
 and `unregisterScope`; locale namespaces use `registerLocaleResources` or
 `registerLocaleResourceMap`. Re-registering the same id replaces an entry,
 unregistering removes it, and permission fields hide rendered routes, nav
-entries, pages, and row actions without removing them.
+entries, pages, row actions, and widgets. A direct visit to a registered
+route with insufficient permission displays an access-denied message.
 
 Authorization is supplied by `AuthProvider`. It is required above every
 component or hook that reads authorization (`Sidebar`, `AppRoutes`,
-`RegistryRowActions`, `useAuth`, `useUser`, `useHasPermission`), which throw
-without it. Mounted without props it grants every permission; the app mounts it
-that way, while a host application can pass a custom `hasPermission` predicate
-or a complete `AuthContextValue`; renderers consume it through
-`useHasPermission`.
+`DashboardWidgets`, `RegistryRowActions`, `AssetCodeField`, `useAuth`,
+`useUser`, `useHasPermission`, `useCan`) and above the built-in panel pages.
+Supply a complete `AuthContextValue` as `value` or supply all four convenience
+props `user`, `hasPermission`, `can` and `visibility`. The standalone panel
+explicitly supplies `allowAllAuth`, which grants every permission, allows
+every route and gives unrestricted visibility to an anonymous user.
+
+`AuthContextValue.can(routeId)` reports whether the caller may call an Officer
+HTTP route. Route ids are the ids the Officer server registers, for example
+`orders.cancel.post`. Built-in pages hide an element whose route is denied and
+do not send a page's own request to a denied route.
+
+`AuthContextValue.visibility` is required and has the shape
+`{ all, accounts, accountGroups }`. The framework reads `all` for its
+visibility checks and passes the value to each mounted widget as `visibility`,
+with the account and group lists as supplied. Declare `accountScope: "all"`
+on a widget that needs desk-wide data. The dashboard polls the overview when a
+permitted overview widget needs it and can display the status cards
+independently when neither overview widget is available.
+
+Routes, navigation entries, page overrides, widgets and row actions can
+declare `permission` to require one right and `anyPermission` to require at
+least one listed right. Both checks apply if both fields are supplied.
+
+Supply a complete set of host switches through `ReferencePageContext.Provider`
+above the built-in reference pages and any composition that renders `Page`
+(which reads `maintenanceNotices`). The switches are `forceDelete`, `trading`,
+`csv`, `settings`, `maintenanceNotices` and `resetPnl`. Each accepts
+`permission`, `anyPermission` and `accountScope`, or `false` to omit the
+feature. The standalone panel explicitly supplies `openReferencePageFeatures`,
+an empty rule for every switch. Every read and action on these pages checks
+the route it calls through `can`, so a switch never replaces a route right:
+`trading`, `csv`, `settings` and `resetPnl` apply together with the route
+rights of the elements they show. `AssetCodeField` needs `AuthProvider` but no
+`ReferencePageContext`. Links to other pages follow the registered routes and
+their permissions.
+
+Mount `GlobalAccountFilterProvider` inside `AuthProvider` above the built-in
+panel routes that use the global account filter. Its optional `persist` prop
+restores and saves the pin under `pit-officer-global-account-filter` while
+visibility is unrestricted, as in the standalone panel. Limited scopes
+never persist because a saved code cannot be checked against their
+server-scoped account list. With limited visibility, a draft can be pinned
+only if it is the current pin or a server-listed suggestion. Local filter
+text is free-form. A change to the identity of `user`, `hasPermission` or
+`can`, or to the content of `visibility`, clears the pin and remounts the
+provider's children. Keep the user and predicate references stable while the
+caller and rights stay the same.
 
 The reference composition under `src/examples/customhost` imports only
 `@openpit/officer-web` for registry and auth surfaces. It adds a private page,

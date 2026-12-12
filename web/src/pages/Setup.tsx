@@ -55,6 +55,7 @@ import {
   FullScreenLoading,
   LoadingStatus,
 } from "@/components/PageStates";
+import { StarOfficerLink } from "@/components/ProductLinks";
 import {
   SigningKeysPanel,
   useSigningKeysPanel,
@@ -213,6 +214,7 @@ function Wizard({ pass }: { pass: WizardPass }) {
   const { t } = useTranslation("setup");
   const { t: tc } = useTranslation();
   const { t: ts } = useTranslation("service");
+  const { t: tp } = useTranslation("policies");
   const client = useApiClient();
   const { restartService, putLimit } = useOfficerApi();
   const admit = useStartupAdmit();
@@ -444,7 +446,9 @@ function Wizard({ pass }: { pass: WizardPass }) {
       case "accounts":
         return accounts?.mode ? ts(`accountMode.modes.${accounts.mode}`) : null;
       case "funds":
-        return fundsShown === null ? null : t(`funds.rail.${fundsShown}`);
+        return fundsShown === null
+          ? null
+          : tp(`spotFundsMode.modes.${fundsShown}.title`);
       case "encryption":
         if (ahead(index)) {
           return null;
@@ -537,12 +541,17 @@ function Wizard({ pass }: { pass: WizardPass }) {
             <div className="flex flex-col gap-y-4">
               <VideoLink video="whyBalances" />
               {funds !== null && (
-                <SpotFundsModeCards
-                  label={t("funds.title")}
-                  value={fundsChoice}
-                  onChange={setFundsPick}
-                  disabled={moving || review}
-                />
+                <>
+                  <VideoLink video="fundsModes" />
+                  <VideoLink video="orderReviewWaits" />
+                  <SpotFundsModeCards
+                    label={t("funds.title")}
+                    value={fundsChoice}
+                    stored={funds.stored ? funds.mode : null}
+                    onChange={setFundsPick}
+                    disabled={moving || review}
+                  />
+                </>
               )}
               {fundsPoll.load.state === "loading" && <LoadingStatus />}
               {fundsPoll.load.state === "error" && (
@@ -572,6 +581,7 @@ function Wizard({ pass }: { pass: WizardPass }) {
                           asset: "",
                           values: { mode: pick },
                         },
+                        "reject",
                         "reject",
                       );
                       fundsPoll.reload();
@@ -718,6 +728,8 @@ function Wizard({ pass }: { pass: WizardPass }) {
                 accessMode={accessMode}
                 places={places}
               />
+              <VideoLink video="ownAccount" />
+              {!review && <StarOfficerLink className="self-start" />}
               <WelcomeQuickStart />
             </>
           ),

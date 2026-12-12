@@ -26,6 +26,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -34,7 +35,24 @@ import (
 	"unicode/utf8"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/openpit/param"
 )
+
+func TestBalanceJSONPreservesCurrencyAndExactAmounts(t *testing.T) {
+	t.Parallel()
+	want := domain.Balance{
+		Account: "desk", Asset: "BTC", AccountCurrency: "EUR",
+		RealizedPnl: "-0.00000000000000000000000001", AverageEntryPrice: "9007199254740993.99",
+	}
+	data, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got domain.Balance
+	if err := json.Unmarshal(data, &got); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("balance round trip: %+v, %v", got, err)
+	}
+}
 
 func TestExecutionReportRequestFromInputOmitsInternalSettlementContext(t *testing.T) {
 	t.Parallel()
@@ -1384,6 +1402,55 @@ func TestOrderStatusTerminal(t *testing.T) {
 	}
 }
 
+func TestAddEngineAmountsNilParser(t *testing.T) {
+	if _, err := domain.AddEngineAmounts[param.PositionSize]("1", "2", nil); err == nil || !strings.Contains(err.Error(), "missing amount parser") {
+		t.Fatalf("want missing amount parser error, got %v", err)
+	}
+}
+
+func TestAddEngineAmountsErrors(t *testing.T) {
+	for _, tc := range []struct{ base, delta, step string }{
+		{"1e2", "1", "base"},
+		{"bad", "1", "base"},
+		{"1", "1e2", "delta"},
+		{"1", "bad", "delta"},
+		{"79228162514264337593543950335", "1", "sum"},
+	} {
+		_, err := domain.AddEngineAmounts(tc.base, tc.delta, param.NewPositionSizeFromString)
+		checkInternalAmountError(t, tc.base, tc.delta, tc.step, err)
+	}
+}
+
+func TestApplyReservationDeltaInvalidStoredQuantity(t *testing.T) {
+	_, err := domain.ApplyReservationDelta("1e3", "")
+	if err == nil || errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("stored reservation = %v, want internal error", err)
+	}
+}
+
+func TestReservationUpdateErrors(t *testing.T) {
+	for _, tc := range []struct{ stored, delta, want string }{
+		{"-1", "1", "stored reservation"},
+		{"2", "bad", "reservation delta"},
+		{"2", "1e2", "reservation delta"},
+		{"79228162514264337593543950335", "1", "update reservation"},
+	} {
+		_, err := domain.ApplyReservationDelta(tc.stored, tc.delta)
+		checkInternalAmountError(t, tc.stored, tc.delta, tc.want, err)
+	}
+}
+
+func checkInternalAmountError(t *testing.T, base, delta, step string, err error) {
+	t.Helper()
+	if err == nil || !strings.HasPrefix(err.Error(), step+":") {
+		t.Errorf("%s + %s: got %v, want %s error", base, delta, err, step)
+	} else if errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("%s + %s: got %v, want no caller fault", base, delta, err)
+	} else if errors.Unwrap(err) != nil {
+		t.Errorf("%s + %s: got %v, want internal error", base, delta, err)
+	}
+}
+
 // TestParseOpenQuantity pins the source split: one syntax check serves caller
 // input and Officer's own stored state, and only the caller-facing wrapper
 // blames the caller with ErrInvalid.
@@ -1601,44 +1668,86 @@ func TestLimitPositionValidate(t *testing.T) {
 	base := domain.LimitPosition{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeAccountAsset, Account: "acc-1", Asset: "AAPL", MaxPosition: "100",
 	}
-	for _, value := range []string{"100", "10.00000001", "0", "0.1234567890123456789012345678"} {
-		t.Run("valid/"+value, func(t *testing.T) {
+	// Each ceiling is judged alone and beside a valid other one.
+	forms := []struct {
+		name, pointer, field string
+		with                 func(value string) domain.LimitPosition
+	}{
+		{"max position only", "/maxPosition", "max_position", func(value string) domain.LimitPosition {
 			limit := base
 			limit.MaxPosition = value
-			if err := limit.Validate(); err != nil {
-				t.Fatalf("Validate(%q): %v", value, err)
-			}
-		})
-	}
-	for _, tc := range []struct {
-		name, value, constraint string
-	}{
-		{"missing", "", "required"},
-		{"negative", "-0.01", "range"},
-		{"negative zero", "-0", "range"},
-		{"negative fractional zero", "-0.00", "range"},
-		{"not decimal", "no", "decimal"},
-		{"too precise", "0.12345678901234567890123456789", "decimal"},
-		{"out of range", "79228162514264337593543950336", "decimal"},
-		{"exponent", "1e3", "decimal"},
-		{"signed exponent", "1E+2", "decimal"},
-		{"excess fractional zeros", "1.00000000000000000000000000000000", "decimal"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+			return limit
+		}},
+		{"max short only", "/maxShort", "max_short", func(value string) domain.LimitPosition {
 			limit := base
-			limit.MaxPosition = tc.value
-			err := limit.Validate()
-			if !errors.Is(err, domain.ErrInvalid) {
-				t.Fatalf("Validate(%q) = %v, want ErrInvalid", tc.value, err)
-			}
-			if got := domain.ValidationPointer(err); got != "/maxPosition" {
-				t.Fatalf("pointer = %q, want /maxPosition", got)
-			}
-			if got := domain.ValidationConstraint(err); got != tc.constraint {
-				t.Fatalf("constraint = %q, want %q", got, tc.constraint)
-			}
-		})
+			limit.MaxPosition, limit.MaxShort = "", value
+			return limit
+		}},
+		{"max position beside max short", "/maxPosition", "max_position", func(value string) domain.LimitPosition {
+			limit := base
+			limit.MaxPosition, limit.MaxShort = value, "10"
+			return limit
+		}},
+		{"max short beside max position", "/maxShort", "max_short", func(value string) domain.LimitPosition {
+			limit := base
+			limit.MaxShort = value
+			return limit
+		}},
 	}
+	for _, form := range forms {
+		for _, value := range []string{
+			"100", "10.00000001", "0", "0.1234567890123456789012345678", "+010.50",
+		} {
+			t.Run("valid/"+form.name+"/"+value, func(t *testing.T) {
+				if err := form.with(value).Validate(); err != nil {
+					t.Fatalf("Validate(%q): %v", value, err)
+				}
+			})
+		}
+		for _, tc := range []struct {
+			name, value, constraint string
+		}{
+			{"negative", "-0.01", "range"},
+			{"negative zero", "-0", "range"},
+			{"negative fractional zero", "-0.00", "range"},
+			{"not decimal", "no", "decimal"},
+			{"leading space", " 1", "decimal"},
+			{"trailing space", "1 ", "decimal"},
+			{"too precise", "0.12345678901234567890123456789", "decimal"},
+			{"out of range", "79228162514264337593543950336", "decimal"},
+			{"exponent", "1e3", "decimal"},
+			{"signed exponent", "1E+2", "decimal"},
+			{"excess fractional zeros", "1.00000000000000000000000000000000", "decimal"},
+		} {
+			t.Run(form.name+"/"+tc.name, func(t *testing.T) {
+				err := form.with(tc.value).Validate()
+				if !errors.Is(err, domain.ErrInvalid) {
+					t.Fatalf("Validate(%q) = %v, want ErrInvalid", tc.value, err)
+				}
+				if got := domain.ValidationPointer(err); got != form.pointer {
+					t.Fatalf("pointer = %q, want %s", got, form.pointer)
+				}
+				if got := domain.ValidationConstraint(err); got != tc.constraint {
+					t.Fatalf("constraint = %q, want %q", got, tc.constraint)
+				}
+				if !strings.HasPrefix(err.Error(), form.field) {
+					t.Fatalf("message = %q, want it to name %s", err, form.field)
+				}
+			})
+		}
+	}
+	t.Run("neither ceiling", func(t *testing.T) {
+		limit := base
+		limit.MaxPosition = ""
+		err := limit.Validate()
+		if !errors.Is(err, domain.ErrInvalid) ||
+			err.Error() != "position_limit requires at least max_position or max_short: invalid" {
+			t.Fatalf("Validate = %v, want the both-unset refusal", err)
+		}
+		if pointer, constraint := domain.ValidationPointer(err), domain.ValidationConstraint(err); pointer != "" || constraint != "" {
+			t.Fatalf("pointer %q, constraint %q; want neither ceiling blamed", pointer, constraint)
+		}
+	})
 	for _, scope := range []domain.LimitScope{
 		"", domain.ScopeBroker, domain.ScopeGlobal, domain.ScopeAccount, domain.ScopeAsset,
 		domain.ScopeAccountGroup, domain.ScopeUnderlyingAsset, domain.ScopeSettlementAsset,
@@ -1891,7 +2000,7 @@ func TestLimitSpotFundsPnlBounds_ValidateRefusesHugeExponent(t *testing.T) {
 
 // TestLimitSpotFundsPnlBounds_ValidateTakesEngineWritingsOnly accepts, as
 // either bound, a decimal written the way the engine's exact parser reads it,
-// and refuses one that parser does not take though ParseEngineDecimal does -
+// and refuses one that parser does not take -
 // in exponent notation, with a sign after its point, with more than 28 digits
 // after its point, or with digits that, read as one integer, do not fit in 96
 // bits, also when trailing zeros alone take it past a limit - as a decimal
@@ -1942,8 +2051,8 @@ func TestLimitSpotFundsPnlBounds_ValidateTakesEngineWritingsOnly(t *testing.T) {
 					}
 					return
 				}
-				if _, parseErr := domain.ParseEngineDecimal(tc.value); parseErr != nil {
-					t.Fatalf("ParseEngineDecimal(%q) = %v, want it accepted", tc.value, parseErr)
+				if _, parseErr := domain.ParseEngineDecimal(tc.value); parseErr == nil {
+					t.Fatalf("ParseEngineDecimal(%q) = %v, want an error", tc.value, parseErr)
 				}
 				if !errors.Is(err, domain.ErrInvalid) ||
 					domain.ValidationPointer(err) != bound.pointer ||
@@ -1966,6 +2075,10 @@ func TestAuditAction_Category(t *testing.T) {
 		domain.AuditActionConfirmOrderReview: domain.AuditCategoryControl,
 		domain.AuditActionCancelOrderReview:  domain.AuditCategoryControl,
 		domain.AuditActionForceOrderReview:   domain.AuditCategoryControl,
+		domain.AuditActionSaveRole:           domain.AuditCategoryControl,
+		domain.AuditActionSetPrincipalAccess: domain.AuditCategoryControl,
+		domain.AuditActionSetPrincipalState:  domain.AuditCategoryControl,
+		domain.AuditActionRemovePrincipal:    domain.AuditCategoryControl,
 	}
 	for _, action := range domain.AllAuditActions() {
 		want := domain.AuditCategoryControl
@@ -2064,42 +2177,60 @@ func TestValidateMarketDataMark(t *testing.T) {
 
 // --- ParseEngineDecimal ---
 
+func FuzzParseEngineDecimal(f *testing.F) {
+	for _, value := range []string{
+		"1e3", "1E-2", "0e2147483648", "-0e3", "5.e1", "1_0e3", "e5",
+		"+5", ".5", "5.", "-0.00", "0005", "100.50", "1_000", "1__2",
+		"1_.2", ".5_", "1._2", "", "abc", strings.Repeat("e", 65),
+	} {
+		f.Add(value)
+	}
+	f.Fuzz(func(t *testing.T, value string) {
+		got, err := domain.ParseEngineDecimal(value)
+		switch {
+		case utf8.RuneCountInString(value) > 64:
+			if !errors.Is(err, domain.ErrInvalid) || strings.Contains(err.Error(), value) {
+				t.Fatalf("oversized decimal = %v, want refusal without echo", err)
+			}
+		case strings.ContainsAny(value, "eE"):
+			if !errors.Is(err, domain.ErrInvalid) || !errors.Is(err, param.ErrInvalidFormat) {
+				t.Fatalf("exponent %q = %v, want ErrInvalid and ErrInvalidFormat", value, err)
+			}
+		default:
+			want, sdkErr := param.NewPnlFromString(value)
+			if (err == nil) != (sdkErr == nil) || err == nil && !got.Equal(want.Decimal()) {
+				t.Fatalf("decimal %q = %v, %v, SDK = %v, %v", value, got, err, want, sdkErr)
+			}
+		}
+	})
+}
+
+func TestSDKRejectsLeadingFractionSeparator(t *testing.T) {
+	const value = "1._2"
+	if err := domain.ValidateDecimalText(value); err != nil {
+		t.Fatalf("Officer precheck: %v", err)
+	}
+	if _, err := domain.ParseEngineDecimal(value); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("SDK fractional separator = %v, want refusal", err)
+	}
+}
+
 func TestParseEngineDecimal(t *testing.T) {
 	t.Parallel()
 
 	const largest = "79228162514264337593543950335" // 2^96 - 1
 	ok := []struct {
-		value    string
-		want     string
-		exponent int32
+		value string
+		want  string
 	}{
-		{"0", "0", 0},
-		{"-0", "0", 0},
-		{"0.000", "0", 0},
-		{"42", "42", 0},
-		{"+42", "42", 0},
-		{"-1.5", "-1.5", -1},
-		{"100.50", "100.5", -1},
-		{largest, largest, 0},
-		{"-" + largest, "-" + largest, 0},
-		{largest + ".000", largest, 0},
-		{"7.9228162514264337593543950335", "7.9228162514264337593543950335", -28},
-		{"0.0000000000000000000000000001", "0.0000000000000000000000000001", -28},
-		{"0.00000000000000000000000000010", "0.0000000000000000000000000001", -28},
-		{"1e28", "10000000000000000000000000000", 0},
-		{"7.9E28", "79000000000000000000000000000", 0},
-		{"100e-30", "0.0000000000000000000000000001", -28},
-		{"1000000000000000000000000000000e-30", "1", 0},
-		{"0.00", "0", 0},
-		// A zero takes the exponents a passing non-zero value can be written
-		// with, from -(28 + 64) to 28: 29 fractional zeros pass as they do
-		// after a 1.
-		{"0." + strings.Repeat("0", 29), "0", 0},
-		{"1." + strings.Repeat("0", 29), "1", 0},
-		{"0e28", "0", 0},
-		{"0e-92", "0", 0},
-		// The value 1 at the length limit, 64 characters.
-		{"1." + strings.Repeat("0", 62), "1", 0},
+		{"0", "0"}, {"-0", "0"}, {"0.000", "0"},
+		{"+5", "5"}, {".5", "0.5"}, {"5.", "5"}, {"-0.00", "0"}, {"0005", "5"},
+		{"1_000", "1000"}, {"1__2", "12"}, {"1_.2", "1.2"}, {".5_", "0.5"},
+		{"42", "42"}, {"+42", "42"}, {"-1.5", "-1.5"}, {"100.50", "100.5"},
+		{largest, largest}, {"-" + largest, "-" + largest},
+		{"7.9228162514264337593543950335", "7.9228162514264337593543950335"},
+		{"0.0000000000000000000000000001", "0.0000000000000000000000000001"},
+		{strings.Repeat("0", 63) + "1", "1"},
 	}
 	for _, tc := range ok {
 		t.Run("ok/"+tc.value, func(t *testing.T) {
@@ -2110,9 +2241,6 @@ func TestParseEngineDecimal(t *testing.T) {
 			}
 			// The exponent comes first: printing a decimal at a huge exponent
 			// would itself build the number this function must never build.
-			if got.Exponent() != tc.exponent {
-				t.Fatalf("ParseEngineDecimal(%q) exponent = %d, want %d", tc.value, got.Exponent(), tc.exponent)
-			}
 			if got.String() != tc.want {
 				t.Fatalf("ParseEngineDecimal(%q) = %s, want %s", tc.value, got, tc.want)
 			}
@@ -2120,66 +2248,35 @@ func TestParseEngineDecimal(t *testing.T) {
 	}
 
 	// The length limit counts characters, so 64 two-byte runes reach the parse.
-	notDecimal := []string{
-		"", "abc", "1.2.3", "1,5", "NaN", "Inf", "1e", "--1", "1.5e-2147483648", strings.Repeat("é", 64),
-	}
-	for _, value := range notDecimal {
-		t.Run("not-decimal/"+value, func(t *testing.T) {
-			t.Parallel()
-			_, err := domain.ParseEngineDecimal(value)
-			want := fmt.Sprintf("%q is not a valid decimal: invalid", value)
-			if !errors.Is(err, domain.ErrInvalid) || err.Error() != want {
-				t.Fatalf("ParseEngineDecimal(%q) = %v, want %q wrapping ErrInvalid", value, err, want)
-			}
-		})
-	}
-
-	outside := []string{
+	sdkRejected := []string{
+		"", "abc", "1.2.3", "1,5", "NaN", "Inf", "--1", strings.Repeat("é", 64),
+		largest + ".0", "0." + strings.Repeat("0", 29),
+		"0.00000000000000000000000000010",
 		"79228162514264337593543950336",
 		"-79228162514264337593543950336",
 		"7.9228162514264337593543950336",
 		"0.00000000000000000000000000001",
 		"0.00000000000000000000000000011",
-		"16e-29",
-		"100e-31",
-		"1e29",
-		"8e28",
-		"1e2147483647",
-		"1e-2147483648",
 	}
-	for _, value := range outside {
-		t.Run("outside/"+value, func(t *testing.T) {
+	checkRefusal := func(value string, reason error) {
+		t.Run("invalid/"+value, func(t *testing.T) {
 			t.Parallel()
 			_, err := domain.ParseEngineDecimal(value)
-			want := fmt.Sprintf("%q is outside the engine decimal range: invalid", value)
+			want := fmt.Sprintf("%q is not a valid decimal: %v: invalid", value, reason)
 			if !errors.Is(err, domain.ErrInvalid) || err.Error() != want {
 				t.Fatalf("ParseEngineDecimal(%q) = %v, want %q wrapping ErrInvalid", value, err, want)
 			}
 		})
 	}
-
-	// A zero fits at any exponent, but is held as written to exponents from
-	// -(28 + 64) to 28; its written exponent is the e-part less the fractional
-	// digits.
-	zeroOutside := []struct {
-		value    string
-		exponent int32
-	}{
-		{"0e29", 29},
-		{"0e-93", -93},
-		{"0.0e-92", -93},
-		{"0e2147483647", 2147483647},
-		{"0e-2147483648", -2147483648},
+	for _, value := range sdkRejected {
+		_, reason := param.NewPnlFromString(value)
+		checkRefusal(value, reason)
 	}
-	for _, tc := range zeroOutside {
-		t.Run("zero-outside/"+tc.value, func(t *testing.T) {
-			t.Parallel()
-			_, err := domain.ParseEngineDecimal(tc.value)
-			want := fmt.Sprintf("%q has written exponent %d, outside [-92, 28]: invalid", tc.value, tc.exponent)
-			if !errors.Is(err, domain.ErrInvalid) || err.Error() != want {
-				t.Fatalf("ParseEngineDecimal(%q) = %v, want %q wrapping ErrInvalid", tc.value, err, want)
-			}
-		})
+	for _, value := range []string{
+		"1e", "1.5e-2147483648", "1e28", "0e28", "-1e-2", "0e-93", "0e2147483647",
+		"16e-29", "100e-31", "1e29", "8e28", "1e2147483647", "1e-2147483648",
+	} {
+		checkRefusal(value, param.ErrInvalidFormat)
 	}
 
 	// The length is checked before the parse, and its error does not repeat
@@ -2298,6 +2395,7 @@ func TestEveryDomainSentinelIsRegistered(t *testing.T) {
 		"ErrInvalidRecoveryCode":        domain.ErrInvalidRecoveryCode,
 		"ErrLoosening":                  domain.ErrLoosening,
 		"ErrLimitExists":                domain.ErrLimitExists,
+		"ErrMarketDataNotConfigured":    domain.ErrMarketDataNotConfigured,
 		"ErrNoChange":                   domain.ErrNoChange,
 		"ErrNoDestination":              domain.ErrNoDestination,
 		"ErrNonReleaseArchive":          domain.ErrNonReleaseArchive,
@@ -2312,6 +2410,7 @@ func TestEveryDomainSentinelIsRegistered(t *testing.T) {
 		"ErrTerminalOrder":              domain.ErrTerminalOrder,
 		"ErrTooLarge":                   domain.ErrTooLarge,
 		"ErrTooManyAttempts":            domain.ErrTooManyAttempts,
+		"ErrTradingMappingPending":      domain.ErrTradingMappingPending,
 		"ErrTradingModeMismatch":        domain.ErrTradingModeMismatch,
 		"ErrTradingProviderUnavailable": domain.ErrTradingProviderUnavailable,
 		"ErrTradingAccessNotification":  domain.ErrTradingAccessNotification,
@@ -2449,5 +2548,219 @@ func TestAssetMissingErrorMatching(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), `"USDT"`) {
 		t.Fatalf("message %q does not name the asset", err)
+	}
+}
+
+func TestDecimalErrorSource(t *testing.T) {
+	good := domain.LimitPosition{MaxPosition: "1"}
+	bad := domain.LimitPosition{MaxPosition: "1e3"}
+	if err := bad.NoLooserThan(good); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("new bound = %v, want invalid", err)
+	}
+	if err := good.NoLooserThan(bad); err == nil || errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("stored bound = %v, want internal", err)
+	}
+	reason := param.ErrInvalidFormat
+	_, open := domain.ParseOpenQuantity("1e3")
+	_, decimalErr := domain.ParseEngineDecimal("1e3")
+	if open == nil || open.Error() != decimalErr.Error() {
+		t.Errorf("open = %v, want %v", open, decimalErr)
+	}
+	_, base := domain.AddDecimals("1e3", "")
+	_, delta := domain.AddDecimals("", "1e3")
+	for name, err := range map[string]error{"open": open, "base": base, "delta": delta, "quantity": orderSize("1e3", "").Validate()} {
+		if err == nil || !strings.Contains(err.Error(), reason.Error()) || errors.Is(err, domain.ErrInvalid) != (name != "open") {
+			t.Errorf("%s = %v, want decimal reason %v and source class", name, err, reason)
+		}
+	}
+}
+
+func TestOversizedManualPriceWithSpace(t *testing.T) {
+	price := " " + strings.Repeat("0", 63) + "1"
+	err := domain.ValidateMarketDataInstrument(domain.MarketDataInstrument{
+		Instance:       "manual",
+		ExternalSymbol: "AAPL",
+		BaseAsset:      "AAPL",
+		QuoteAsset:     "USD",
+		ManualPrice:    price,
+	})
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "at most 64") || strings.Contains(err.Error(), price) {
+		t.Errorf("oversized manual price = %v", err)
+	}
+}
+
+func TestReportLengthsBeforeRegistration(t *testing.T) {
+	for _, size := range []int{64, 65} {
+		value := strings.Repeat("0", size-1) + "1"
+		for name, in := range map[string]domain.ExecutionReportInput{
+			"commission": {OrderStatus: domain.OrderStatusCancelled, Commission: &domain.Commission{Currency: "USD", Amount: value}},
+			"leaves":     {OrderStatus: domain.OrderStatusPartiallyFilled, FillQuantity: "1", FillPrice: "1", LeavesQuantity: value},
+			"fill":       {OrderStatus: domain.OrderStatusFilled, FillQuantity: value, FillPrice: "1", LeavesQuantity: "0"},
+			"price":      {OrderStatus: domain.OrderStatusFilled, FillQuantity: "1", FillPrice: value, LeavesQuantity: "0"},
+		} {
+			_, err := domain.ExecutionReportRequiresEngine(in)
+			if size == 64 && err != nil || size == 65 && (!errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "at most 64") || strings.Contains(err.Error(), value)) {
+				t.Errorf("%s length %d = %v", name, size, err)
+			}
+		}
+	}
+}
+
+func TestValidateShortProceeds(t *testing.T) {
+	for _, entries := range [][]domain.ShortProceeds{
+		{},
+		{{Currency: "USD", Amount: "1"}, {Currency: "EUR", Amount: "2"}},
+	} {
+		if err := domain.ValidateShortProceeds(entries); err != nil {
+			t.Errorf("valid snapshot %+v: %v", entries, err)
+		}
+	}
+	for _, entries := range [][]domain.ShortProceeds{
+		{{Amount: "1"}},
+		{{Currency: "USD", Amount: "1"}, {Currency: "USD", Amount: "2"}},
+		{{Currency: "USD", Amount: "0"}},
+		{{Currency: "USD", Amount: "-1"}},
+		{{Currency: "USD", Amount: "bad"}},
+	} {
+		if err := domain.ValidateShortProceeds(entries); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("snapshot %+v: got %v, want invalid", entries, err)
+		}
+	}
+}
+
+func TestValidateProceedsChanges(t *testing.T) {
+	leg := func(currency, delta, absolute string) domain.BalanceSettlement {
+		return domain.BalanceSettlement{Asset: "AAPL", Outcome: domain.AdjustmentOutcomeAccepted{
+			ShortProceeds: []domain.ShortProceedsOutcome{{Currency: currency, Delta: delta, Absolute: absolute}},
+		}}
+	}
+	multi := leg("USD", "-1", "0")
+	multi.Outcome.ShortProceeds = append(multi.Outcome.ShortProceeds,
+		domain.ShortProceedsOutcome{Currency: "EUR", Delta: "0", Absolute: "2"})
+	other := leg("USD", "1", "1")
+	other.Asset = "MSFT"
+	for _, changes := range [][]domain.BalanceSettlement{
+		{},
+		{multi},
+		{leg("USD", "-1", "2")},
+		{leg("USD", "0", "1")},
+		{leg("USD", "-1", "0")},
+		{leg("USD", "1", "1"), other},
+	} {
+		if err := domain.ValidateProceedsChanges(changes); err != nil {
+			t.Errorf("valid changes %+v: %v", changes, err)
+		}
+	}
+	multi.Outcome.ShortProceeds[1].Currency = "USD"
+	for _, changes := range [][]domain.BalanceSettlement{
+		{multi},
+		{leg("", "1", "1")},
+		{leg("USD", "1", "1"), leg("USD", "-1", "0")},
+		{leg("USD", "-2", "-1")},
+		{leg("USD", "bad", "1")},
+		{leg("USD", "1", "bad")},
+	} {
+		if err := domain.ValidateProceedsChanges(changes); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("changes %+v: got %v, want invalid", changes, err)
+		}
+	}
+}
+
+func TestAdjustmentAgentFields(t *testing.T) {
+	decisions := map[string]string{
+		"Asset": "account currency", "Type": "reason",
+		"Balance": "lower", "Held": "lower", "Incoming": "lower",
+		"BalanceBounds": "constraint", "HeldBounds": "constraint", "IncomingBounds": "constraint",
+		"AverageEntryPrice": "unchanged", "RealizedPnl": "unchanged", "RealizedPnlHaltReason": "internal",
+		"ShortProceeds": "refuse",
+	}
+	for _, f := range reflect.VisibleFields(reflect.TypeOf(domain.AdjustmentRequest{})) {
+		if f.IsExported() && decisions[f.Name] == "" {
+			t.Errorf("no agent decision for %s", f.Name)
+		}
+	}
+	current := domain.Balance{Available: "-5", Held: "0", Incoming: "0", ShortProceeds: []domain.ShortProceeds{{Currency: "EUR", Amount: "10"}}}
+	for _, tc := range []struct{ currency, mode, value string }{
+		{"GBP", "absolute", "1"}, {"EUR", "delta", "1"}, {"EUR", "delta", "-1"}, {"EUR", "absolute", "0"}, {"EUR", "delta", "0"}, {"EUR", "absolute", "10"},
+	} {
+		r := domain.AdjustmentRequest{Asset: "USD", ShortProceeds: &domain.ShortProceedsAdjustment{Currency: tc.currency, Amount: domain.AdjustmentAmount{Mode: domain.AdjustmentAmountMode(tc.mode), Value: tc.value}}}
+		for _, b := range []*domain.AdjustmentAmount{nil, {Mode: domain.AdjustmentModeDelta, Value: "-1"}} {
+			r.Balance = b
+			if err := r.NoLooserThan("USD", current); !errors.Is(err, domain.ErrLoosening) {
+				t.Fatalf("agent proceeds %+v: %v", tc, err)
+			}
+		}
+	}
+}
+
+func TestAdjustmentProceedsDecimalParity(t *testing.T) {
+	for _, v := range []string{"", "-0", "0", "+5", "-5.0", ".5", "5.", "1_000", "abc", " 1", "1e5", "1.00000000000000000000000000001", strings.Repeat("9", 65)} {
+		_, sdkErr := param.NewPositionSizeFromString(v)
+		_, err := domain.ParseEngineDecimal(v)
+		if (err == nil) != (sdkErr == nil && domain.ValidateDecimalText(v) == nil) {
+			t.Errorf("decimal %q: domain %v SDK %v", v, err, sdkErr)
+		}
+	}
+}
+
+func TestAverageDropped(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		out      domain.AdjustmentOutcomeAccepted
+		reported bool
+		want     bool
+	}{
+		{"reserved", domain.AdjustmentOutcomeAccepted{
+			BalanceDelta: "-3.3333333333333333333333333333", HeldDelta: "3.3333333333333333333333333333",
+		}, false, false},
+		{"released", domain.AdjustmentOutcomeAccepted{BalanceDelta: "2", HeldDelta: "-2.0"}, false, false},
+		{"expected more", domain.AdjustmentOutcomeAccepted{IncomingDelta: "2"}, false, false},
+		{"took a fee into its P&L", domain.AdjustmentOutcomeAccepted{RealizedPnlDelta: "-1", RealizedPnlResult: "-1"}, false, false},
+		{"filled from held", domain.AdjustmentOutcomeAccepted{HeldDelta: "-2"}, false, true},
+		{"filled at a price", domain.AdjustmentOutcomeAccepted{BalanceDelta: "2", AverageEntryPrice: "50"}, true, false},
+		// A fee in the bought asset takes back all of it.
+		{"bought for its fee", domain.AdjustmentOutcomeAccepted{IncomingDelta: "-1"}, true, true},
+	} {
+		got, err := domain.BalanceSettlement{Outcome: tc.out, AverageReported: tc.reported}.AverageDropped()
+		if err != nil || got != tc.want {
+			t.Errorf("%s: %v %v, want %v", tc.name, got, err, tc.want)
+		}
+	}
+	for _, out := range []domain.AdjustmentOutcomeAccepted{{BalanceDelta: "bad"}, {HeldDelta: "bad"}} {
+		if _, err := (domain.BalanceSettlement{Outcome: out}).AverageDropped(); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("bad delta %+v: %v", out, err)
+		}
+	}
+}
+
+func TestProceedsCostValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, amount, cost string
+		valid                    bool
+	}{
+		{"absolute zero", "absolute", "0", "1", false},
+		{"absolute scaled zero", "absolute", "0.00", "0", false},
+		{"absolute signed zero", "absolute", "-0", "-1", false},
+		{"malformed", "delta", "0", "oops", false},
+		{"exponent", "delta", "0", "1e2", false},
+		{"overflow", "delta", "0", "79228162514264337593543950336", false},
+		{"delta zero", "delta", "0", "0", true},
+		{"negative cost", "absolute", "2", "-1", true},
+		{"unknown", "absolute", "0", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var req domain.AdjustmentRequest
+			wire := `{"asset":"AAPL","short_proceeds":{"currency":"EUR","amount":{"mode":"` + tc.mode + `","value":"` + tc.amount + `"},"cost_basis":"` + tc.cost + `"}}`
+			if err := json.Unmarshal([]byte(wire), &req); err != nil {
+				t.Fatal(err)
+			}
+			err := req.ValidateProceeds()
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%v error=%v", tc.valid, err)
+			}
+			if !tc.valid && domain.ValidationPointer(err) != "/shortProceeds/costBasis" {
+				t.Fatalf("pointer=%q", domain.ValidationPointer(err))
+			}
+		})
 	}
 }

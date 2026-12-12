@@ -21,13 +21,14 @@ import { useTranslation } from "react-i18next";
 
 import { SelectionTile } from "@/components/SelectionTile";
 import { Button } from "@/components/ui/button";
-import { PolicyWikiLink } from "@/components/PolicyWikiLink";
+import { DetailsLink } from "@/components/DetailsLink";
 import { PolicyVideoButton } from "@/components/PolicyVideoButton";
 import {
   getPolicies,
   getPolicyCatalogEntry,
   policyCatalogDescription,
   policyCatalogLabel,
+  policyDetailsHref,
   type Policy,
 } from "@/api/vocabulary";
 import type { PolicyGroup } from "@/framework/registries/vocabulary";
@@ -38,19 +39,32 @@ const GROUPS = [
   { id: "approval", icon: UserCheck },
 ] satisfies { id: PolicyGroup; icon: typeof Gauge }[];
 
-/** Selects a policy by semantic group without an intermediate confirmation. */
+/** Selects a policy by semantic group without an intermediate confirmation.
+ *  Only policies `allowed` returns true for are offered; a group whose
+ *  policies are all denied is not rendered (a group that never had a policy
+ *  stays, as an ordinary empty group). */
 export function PolicyPicker({
+  allowed,
   onSelect,
 }: {
+  allowed: (policy: Policy) => boolean;
   onSelect: (policy: Policy) => void;
 }) {
-  const { t } = useTranslation("policies");
+  const { t, i18n } = useTranslation("policies");
   const [group, setGroup] = useState<PolicyGroup | null>(null);
+  const policies = getPolicies();
+  const offered = policies.filter(allowed);
+  const inGroup = (list: Policy[], id: PolicyGroup) =>
+    list.filter((policy) => getPolicyCatalogEntry(policy)?.group === id);
 
   if (group === null) {
     return (
       <div className="grid gap-3 sm:grid-cols-3">
-        {GROUPS.map(({ id, icon: Icon }) => (
+        {GROUPS.filter(
+          ({ id }) =>
+            inGroup(policies, id).length === 0 ||
+            inGroup(offered, id).length > 0,
+        ).map(({ id, icon: Icon }) => (
           <SelectionTile
             key={id}
             title={t(`picker.groups.${id}.title`)}
@@ -78,7 +92,7 @@ export function PolicyPicker({
         </span>
       </nav>
       <div className="grid min-h-32 gap-3 sm:grid-cols-2">
-        {getPolicies().map((policy) => {
+        {offered.map((policy) => {
           const entry = getPolicyCatalogEntry(policy);
           if (entry?.group !== group) {
             return null;
@@ -91,7 +105,7 @@ export function PolicyPicker({
               onSelect={() => onSelect(policy)}
             >
               <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2">
-                <PolicyWikiLink entry={entry} />
+                <DetailsLink href={policyDetailsHref(entry, i18n.language)} />
                 <PolicyVideoButton policy={policy} size="link" />
               </div>
             </SelectionTile>

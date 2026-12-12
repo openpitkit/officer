@@ -40,6 +40,19 @@ rules:
         exact: true
       - pattern: '($CREDENTIALS : Credentials)'
         exact: true
+      - patterns:
+          - pattern-either:
+              - pattern: append(..., <... $VALUE ...>, ...)
+              - pattern: any(<... $VALUE ...>)
+          - metavariable-pattern:
+              metavariable: $VALUE
+              pattern-either:
+                - pattern: '($K : *ecdsa.PrivateKey)'
+                - pattern: $K.PrivateKey
+                - pattern: '($C : apikey.CDPCredentials)'
+                - pattern: '($C : CDPCredentials)'
+                - pattern: '($C : Credentials)'
+        exact: true
     pattern-sanitizers:
       - patterns:
           - pattern: $X.$FIELD

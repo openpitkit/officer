@@ -25,6 +25,7 @@ import { SidebarProvider } from "@/components/SidebarContext";
 import { registerNav, resetNav } from "@/framework/registries/nav";
 import { Sidebar } from "./Sidebar";
 import { AuthProvider } from "./auth/AuthProvider";
+import { allowAllAuth } from "./auth/defaultAuth";
 
 beforeEach(() => {
   resetNav();
@@ -49,7 +50,7 @@ beforeEach(() => {
 function mount() {
   render(
     <MemoryRouter initialEntries={["/orders"]}>
-      <AuthProvider>
+      <AuthProvider value={allowAllAuth}>
         <SidebarProvider>
           <Sidebar />
         </SidebarProvider>

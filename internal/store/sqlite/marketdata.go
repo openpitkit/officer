@@ -32,6 +32,7 @@ import (
 	"fmt"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // --- Market-data instances --------------------------------------------------
@@ -224,7 +225,7 @@ func (r *realmStore) DeleteMarketDataInstance(
 	}
 	defer rollbackTransaction(ctx, &err, tx)
 
-	instanceID, err := resolveInstanceID(ctx, tx, id)
+	instanceID, err := relational.ResolveInstanceID(ctx, tx, id)
 	if err != nil {
 		return err
 	}
@@ -273,26 +274,6 @@ func scanMDInstance(scanner sqlScanner, store *sqliteStore) (domain.MarketDataIn
 	return inst, nil
 }
 
-// resolveInstanceID resolves an instance external id to its surrogate id. A
-// missing instance is reported as domain.ErrNotFound.
-func resolveInstanceID(
-	ctx context.Context, q sqlQueryer, id domain.ExternalID,
-) (int64, error) {
-	var sid int64
-	err := q.QueryRowContext(
-		ctx,
-		`SELECT id FROM market_data_instance WHERE external_id = ?`,
-		id.Bytes(),
-	).Scan(&sid)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("market data instance %q: %w", id.String(), domain.ErrNotFound)
-	}
-	if err != nil {
-		return 0, fmt.Errorf("store: resolve instance %q: %w", id.String(), err)
-	}
-	return sid, nil
-}
-
 // --- Market-data instruments ------------------------------------------------
 
 // mdInstrumentSelect is the shared projection for instrument reads. The
@@ -317,15 +298,15 @@ func (r *realmStore) UpsertMarketDataInstrument(
 	if err != nil {
 		return err
 	}
-	instanceID, err := resolveInstanceID(ctx, db, instrument.Instance)
+	instanceID, err := relational.ResolveInstanceID(ctx, db, instrument.Instance)
 	if err != nil {
 		return err
 	}
-	baseID, err := resolveAssetID(ctx, db, instrument.BaseAsset)
+	baseID, err := relational.ResolveAssetID(ctx, db, instrument.BaseAsset)
 	if err != nil {
 		return err
 	}
-	quoteID, err := resolveAssetID(ctx, db, instrument.QuoteAsset)
+	quoteID, err := relational.ResolveAssetID(ctx, db, instrument.QuoteAsset)
 	if err != nil {
 		return err
 	}

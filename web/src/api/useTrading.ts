@@ -22,11 +22,11 @@ import { usePolling, type PollingResult } from "@/api/usePolling";
 import { useOfficerApi } from "@/framework";
 
 /** Poll GET /trading. */
-export function useTrading(): PollingResult<TradingSnapshot> {
+export function useTrading(enabled = true): PollingResult<TradingSnapshot> {
   const api = useOfficerApi();
   const fetcher = useCallback(
     (signal: AbortSignal) => api.fetchTrading(signal),
     [api],
   );
-  return usePolling(fetcher);
+  return usePolling(fetcher, undefined, undefined, enabled);
 }

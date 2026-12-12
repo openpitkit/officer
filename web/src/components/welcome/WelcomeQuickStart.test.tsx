@@ -54,9 +54,9 @@ const updateAssetClassMock = vi.fn();
 const fetchPoliciesPageMock = vi.fn();
 
 const PRE_TRADE_ACCOUNTS =
-  "For allow-or-deny pre-trade control, create accounts, assign positions or cash balances, then define policy barriers. If buying-power control is not needed, accounts and balances can stay empty.";
+  "Create accounts with balances, then add policy barriers. Orders without enough funds are refused or wait for your decision, except in the Accounting without blocking mode.";
 const PRE_TRADE_ACCOUNT =
-  "For allow-or-deny pre-trade control, assign positions or cash balances to the account, then define policy barriers. If buying-power control is not needed, the account can stay empty.";
+  "Set the account's balances, then add policy barriers. Orders without enough funds are refused or wait for your decision, except in the Accounting without blocking mode.";
 
 function byoInstance(
   overrides: Partial<MarketDataInstance> = {},
@@ -221,8 +221,29 @@ describe("WelcomeQuickStart", () => {
     await user.click(
       screen.getByRole("button", { name: /Add starter policy barriers/i }),
     );
-
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+      "BTC, USD",
+    );
+    expect(putLimitMock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(putLimitMock).not.toHaveBeenCalled();
+    await user.click(
+      screen.getByRole("button", { name: /Add starter policy barriers/i }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Create missing assets" }),
+    );
     await waitFor(() => expect(putLimitMock).toHaveBeenCalledTimes(3));
+    expect(
+      putLimitMock.mock.calls.map(([limit, , policy]) => [limit.asset, policy]),
+    ).toEqual([
+      ["", "reject"],
+      ["BTC", "create"],
+      ["USD", "create"],
+    ]);
+    expect(updateAssetMock).not.toHaveBeenCalled();
+    expect(createAssetMock).not.toHaveBeenCalled();
+
     for (const call of putLimitMock.mock.calls) {
       expect(call[1]).toBe("create");
     }
@@ -237,6 +258,7 @@ describe("WelcomeQuickStart", () => {
         values: { max_quantity: "2" },
       },
       "create",
+      "create",
     );
     expect(putLimitMock).toHaveBeenCalledWith(
       {
@@ -249,7 +271,31 @@ describe("WelcomeQuickStart", () => {
         values: { max_notional: "150000" },
       },
       "create",
+      "create",
     );
+  });
+
+  it("asks only for missing preset codes and keeps existing metadata", async () => {
+    const user = userEvent.setup();
+    fetchAssetsMock.mockResolvedValue([
+      asset({ code: "BTC", title: "Desk", assetClass: "custom" }),
+    ]);
+    renderQuickStart();
+    await user.click(
+      screen.getByRole("button", { name: /Add starter policy barriers/i }),
+    );
+    const consent = await screen.findByRole("alertdialog");
+    expect(consent).toHaveTextContent("USD");
+    expect(consent).not.toHaveTextContent("BTC");
+    await user.click(screen.getByRole("button", { name: "Create asset" }));
+    await waitFor(() => expect(putLimitMock).toHaveBeenCalledTimes(3));
+    expect(putLimitMock.mock.calls.map((call) => call[2])).toEqual([
+      "reject",
+      "reject",
+      "create",
+    ]);
+    expect(updateAssetMock).not.toHaveBeenCalled();
+    expect(createAssetMock).not.toHaveBeenCalled();
   });
 
   it("applies static market-data preset", async () => {
@@ -279,19 +325,14 @@ describe("WelcomeQuickStart", () => {
         "Stablecoins",
         "Tokenized cash-equivalent settlement assets used by crypto venues.",
       );
-      expect(createAssetClassMock).toHaveBeenCalledWith(
-        "crypto",
-        "Crypto assets",
-        "Native crypto assets used for demo balances and crypto venue risk checks.",
-      );
+      expect(createAssetClassMock).toHaveBeenCalledTimes(2);
+      expect(createAssetMock).toHaveBeenCalledTimes(6);
       expect(createAssetMock).toHaveBeenCalledWith(
         "USD",
         "US Dollar",
         "currency",
       );
       expect(createAssetMock).toHaveBeenCalledWith("EUR", "Euro", "currency");
-      expect(createAssetMock).toHaveBeenCalledWith("BTC", "Bitcoin", "crypto");
-      expect(createAssetMock).toHaveBeenCalledWith("ETH", "Ethereum", "crypto");
       expect(createAssetMock).toHaveBeenCalledWith(
         "USDT",
         "Tether USD",
@@ -317,18 +358,22 @@ describe("WelcomeQuickStart", () => {
       expect(upsertMarketDataInstrumentMock).not.toHaveBeenCalledWith(
         expect.any(String),
         expect.objectContaining({ baseAsset: "SOL" }),
+        "reject",
       );
       expect(upsertMarketDataInstrumentMock).not.toHaveBeenCalledWith(
         expect.any(String),
         expect.objectContaining({ baseAsset: "GBP" }),
+        "reject",
       );
       expect(upsertMarketDataInstrumentMock).not.toHaveBeenCalledWith(
         expect.any(String),
         expect.objectContaining({ quoteAsset: "JPY" }),
+        "reject",
       );
       expect(upsertMarketDataInstrumentMock).not.toHaveBeenCalledWith(
         expect.any(String),
         expect.objectContaining({ externalSymbol: "EUR/USD" }),
+        "reject",
       );
       expect(upsertMarketDataInstrumentMock).toHaveBeenCalledWith(
         "byo-1",
@@ -337,6 +382,7 @@ describe("WelcomeQuickStart", () => {
           baseAsset: "USDC",
           quoteAsset: "USD",
         }),
+        "reject",
       );
       expect(upsertMarketDataInstrumentMock).toHaveBeenCalledWith(
         "byo-1",
@@ -345,6 +391,7 @@ describe("WelcomeQuickStart", () => {
           baseAsset: "EURI",
           quoteAsset: "EUR",
         }),
+        "reject",
       );
       expect(upsertMarketDataInstrumentMock).toHaveBeenCalledWith(
         "byo-1",
@@ -353,6 +400,7 @@ describe("WelcomeQuickStart", () => {
           baseAsset: "EURI",
           quoteAsset: "AEUR",
         }),
+        "reject",
       );
     });
   });
@@ -373,7 +421,7 @@ describe("WelcomeQuickStart", () => {
     await waitFor(() => {
       expect(
         screen.getByText(
-          /Install FX and crypto static prices partially applied: 19 rows updated before failure: provider refused/i,
+          /Install FX and crypto static prices partially applied: 10 rows updated before failure: provider refused/i,
         ),
       ).toBeDefined();
     });
@@ -439,15 +487,35 @@ describe("WelcomeQuickStart", () => {
         "Tether USD",
         "stablecoin",
       );
-      expect(updateAssetMock).toHaveBeenCalledWith(
-        "BTC",
-        "BTC",
-        "Bitcoin",
-        "crypto",
-      );
+      expect(updateAssetMock.mock.calls.map(([code]) => code).sort()).toEqual([
+        "AEUR",
+        "EUR",
+        "EURI",
+        "USD",
+        "USDC",
+        "USDT",
+      ]);
       expect(createAssetMock).not.toHaveBeenCalled();
       expect(upsertMarketDataInstrumentMock).toHaveBeenCalledTimes(6);
     });
+  });
+
+  it("keeps an operator's currency class without creating an unused one", async () => {
+    fetchAssetsMock.mockResolvedValue([
+      asset({ code: "USD", assetClass: "cash" }),
+      asset({ code: "EUR", assetClass: "cash" }),
+    ]);
+    renderQuickStart();
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: /Install FX and crypto static prices/i,
+      }),
+    );
+    await waitFor(() => expect(restartMarketDataMock).toHaveBeenCalledOnce());
+    expect(createAssetClassMock.mock.calls.map(([code]) => code)).toEqual([
+      "stablecoin",
+    ]);
+    expect(updateAssetMock).not.toHaveBeenCalled();
   });
 
   it("seeds demo account assets with explicit classes before positions", async () => {
@@ -461,8 +529,17 @@ describe("WelcomeQuickStart", () => {
     );
 
     await waitFor(() => {
-      expect(createAccountMock).toHaveBeenCalledWith("demo-main", "", "USD");
-      expect(setAccountCurrencyMock).toHaveBeenCalledWith("demo-main", "USD");
+      expect(createAccountMock).toHaveBeenCalledWith(
+        "demo-main",
+        "",
+        "USD",
+        "reject",
+      );
+      expect(setAccountCurrencyMock).toHaveBeenCalledWith(
+        "demo-main",
+        "USD",
+        "reject",
+      );
       expect(createAssetClassMock).toHaveBeenCalledWith(
         "crypto",
         "Crypto assets",
@@ -480,33 +557,9 @@ describe("WelcomeQuickStart", () => {
         "Tether USD",
         "stablecoin",
       );
-      expect(createAssetClassMock).toHaveBeenCalledWith(
-        "equity",
-        "Equities",
-        "Company shares and private-market equity positions used in demo portfolios.",
-      );
-      expect(createAssetMock).toHaveBeenCalledWith(
-        "AAPL",
-        "Apple Inc.",
-        "equity",
-      );
-      expect(createAssetMock).toHaveBeenCalledWith(
-        "NVDA",
-        "NVIDIA Corp.",
-        "equity",
-      );
-      expect(createAssetMock).toHaveBeenCalledWith("SPCX", "SpaceX", "equity");
-      expect(createAssetMock).toHaveBeenCalledWith(
-        "META",
-        "Facebook / Meta Platforms",
-        "equity",
-      );
-      expect(createAssetMock).toHaveBeenCalledWith(
-        "KO",
-        "The Coca-Cola Company",
-        "equity",
-      );
-      expect(createAdjustmentMock).toHaveBeenCalledTimes(9);
+      expect(createAssetClassMock).toHaveBeenCalledTimes(3);
+      expect(createAssetMock).toHaveBeenCalledTimes(4);
+      expect(createAdjustmentMock).toHaveBeenCalledTimes(4);
       for (const [, body] of createAdjustmentMock.mock.calls) {
         expect(body).toMatchObject({ type: "deposit" });
       }
@@ -519,57 +572,11 @@ describe("WelcomeQuickStart", () => {
           averageEntryPrice: "1",
         },
         "reject",
-      );
-      expect(createAdjustmentMock).toHaveBeenCalledWith(
-        "demo-main",
-        {
-          type: "deposit",
-          asset: "AAPL",
-          balance: { mode: "absolute", value: "100" },
-          averageEntryPrice: "200",
-        },
         "reject",
       );
-      expect(createAdjustmentMock).toHaveBeenCalledWith(
-        "demo-main",
-        {
-          type: "deposit",
-          asset: "NVDA",
-          balance: { mode: "absolute", value: "50" },
-          averageEntryPrice: "150",
-        },
-        "reject",
-      );
-      expect(createAdjustmentMock).toHaveBeenCalledWith(
-        "demo-main",
-        {
-          type: "deposit",
-          asset: "SPCX",
-          balance: { mode: "absolute", value: "10" },
-          averageEntryPrice: "300",
-        },
-        "reject",
-      );
-      expect(createAdjustmentMock).toHaveBeenCalledWith(
-        "demo-main",
-        {
-          type: "deposit",
-          asset: "META",
-          balance: { mode: "absolute", value: "25" },
-          averageEntryPrice: "500",
-        },
-        "reject",
-      );
-      expect(createAdjustmentMock).toHaveBeenCalledWith(
-        "demo-main",
-        {
-          type: "deposit",
-          asset: "KO",
-          balance: { mode: "absolute", value: "100" },
-          averageEntryPrice: "70",
-        },
-        "reject",
-      );
+      expect(
+        createAdjustmentMock.mock.calls.map(([, body]) => body.asset).sort(),
+      ).toEqual(["BTC", "ETH", "USD", "USDT"]);
     });
     expect(createAssetMock.mock.invocationCallOrder[0]).toBeLessThan(
       createAdjustmentMock.mock.invocationCallOrder[0],
@@ -596,6 +603,16 @@ describe("WelcomeQuickStart", () => {
         credentials: "",
         enabled: true,
       });
+      expect(
+        createAssetClassMock.mock.calls.map(([code]) => code).sort(),
+      ).toEqual(["currency", "stablecoin"]);
+      expect(createAssetMock.mock.calls.map(([code]) => code).sort()).toEqual([
+        "EUR",
+        "EURI",
+        "USD",
+        "USDC",
+        "USDT",
+      ]);
       expect(upsertMarketDataInstrumentMock).toHaveBeenCalledTimes(7);
       expect(restartMarketDataMock).toHaveBeenCalledTimes(1);
       expect(upsertMarketDataInstrumentMock).toHaveBeenCalledWith(
@@ -606,6 +623,7 @@ describe("WelcomeQuickStart", () => {
           quoteAsset: "USDT",
           manualPrice: "",
         }),
+        "reject",
       );
       expect(upsertMarketDataInstrumentMock).toHaveBeenCalledWith(
         "binance-1",
@@ -615,6 +633,7 @@ describe("WelcomeQuickStart", () => {
           quoteAsset: "USDC",
           manualPrice: "",
         }),
+        "reject",
       );
       expect(upsertMarketDataInstrumentMock).toHaveBeenCalledWith(
         "binance-1",
@@ -624,10 +643,12 @@ describe("WelcomeQuickStart", () => {
           quoteAsset: "EURI",
           manualPrice: "",
         }),
+        "reject",
       );
       expect(upsertMarketDataInstrumentMock).not.toHaveBeenCalledWith(
         expect.any(String),
         expect.objectContaining({ baseAsset: "GBP" }),
+        "reject",
       );
       expect(upsertMarketDataInstrumentMock).toHaveBeenCalledWith(
         "binance-1",
@@ -637,6 +658,7 @@ describe("WelcomeQuickStart", () => {
           quoteAsset: "USDT",
           manualPrice: "",
         }),
+        "reject",
       );
       expect(upsertMarketDataInstrumentMock).toHaveBeenCalledWith(
         "binance-1",
@@ -646,6 +668,7 @@ describe("WelcomeQuickStart", () => {
           quoteAsset: "USD",
           manualPrice: "",
         }),
+        "reject",
       );
       expect(upsertMarketDataInstrumentMock).toHaveBeenCalledWith(
         "binance-1",
@@ -655,6 +678,7 @@ describe("WelcomeQuickStart", () => {
           quoteAsset: "USDT",
           manualPrice: "",
         }),
+        "reject",
       );
       expect(upsertMarketDataInstrumentMock).toHaveBeenCalledWith(
         "binance-1",
@@ -664,6 +688,7 @@ describe("WelcomeQuickStart", () => {
           quoteAsset: "USD",
           manualPrice: "",
         }),
+        "reject",
       );
     });
   });
@@ -684,6 +709,20 @@ describe("WelcomeQuickStart", () => {
         "Created from the first-run guide. Replace with the real account identifier before production use.",
       ),
     );
+  });
+
+  it("links each section to its article", () => {
+    renderQuickStart();
+
+    expect(
+      screen
+        .getAllByRole("link", { name: /^Details / })
+        .map((link) => link.getAttribute("href")),
+    ).toEqual([
+      "https://officer.openpit.dev/how-it-works/balances/?officer#own-record",
+      "https://officer.openpit.dev/how-it-works/prices/?officer#what-for",
+      "https://officer.openpit.dev/how-it-works/drop-copy/?officer#start-and-correct",
+    ]);
   });
 
   it("links the accounts page under its several-accounts label", () => {
@@ -707,13 +746,49 @@ describe("WelcomeQuickStart", () => {
       }),
     );
     await screen.findByText(/^Create demo account and positions applied:/);
+    fetchAssetsMock.mockResolvedValue([
+      asset({ code: "BTC" }),
+      asset({ code: "USD" }),
+    ]);
     await user.click(
       screen.getByRole("button", { name: /Add starter policy barriers/i }),
     );
 
     await waitFor(() => expect(putLimitMock).toHaveBeenCalledTimes(3));
-    expect(fetchAccountsMock).toHaveBeenCalledExactlyOnceWith();
+    expect(fetchAccountsMock).toHaveBeenCalledExactlyOnceWith({
+      code: "demo-main",
+      codeMatch: "exact",
+    });
     expect(fetchPoliciesPageMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses to reset the P&L its own account already has", async () => {
+    const user = userEvent.setup();
+    fetchAccountsMock.mockResolvedValue([
+      accountRow("aaa", { title: "demo-main" }),
+      accountRow("demo-main", { effectiveCurrency: "EUR", pnl: "-12" }),
+    ]);
+    renderQuickStart();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: /Create demo account and positions/i,
+      }),
+    );
+
+    expect(
+      await screen.findByText(
+        /failed: The realized P&L of the account demo-main is non-zero/,
+      ),
+    ).toBeInTheDocument();
+    for (const write of [
+      createAssetMock,
+      createAccountMock,
+      setAccountCurrencyMock,
+      createAdjustmentMock,
+    ]) {
+      expect(write).not.toHaveBeenCalled();
+    }
   });
 });
 
@@ -760,15 +835,15 @@ describe("WelcomeQuickStart while accounts are hidden", () => {
     expect(fetchAccountsMock).toHaveBeenCalledExactlyOnceWith({
       code: "main",
       codeMatch: "exact",
-      limit: 1,
     });
     expect(createAccountMock).not.toHaveBeenCalled();
     expect(setAccountNotesMock).not.toHaveBeenCalled();
     expect(setAccountCurrencyMock).toHaveBeenCalledExactlyOnceWith(
       "main",
       "USD",
+      "reject",
     );
-    expect(createAdjustmentMock).toHaveBeenCalledTimes(9);
+    expect(createAdjustmentMock).toHaveBeenCalledTimes(4);
     for (const [account] of createAdjustmentMock.mock.calls) {
       expect(account).toBe("main");
     }
@@ -781,9 +856,30 @@ describe("WelcomeQuickStart while accounts are hidden", () => {
     await user.click(
       screen.getByRole("button", { name: /Add starter policy barriers/i }),
     );
-
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+      "BTC, USD",
+    );
+    expect(putLimitMock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(putLimitMock).not.toHaveBeenCalled();
+    await user.click(
+      screen.getByRole("button", { name: /Add starter policy barriers/i }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Create missing assets" }),
+    );
     await waitFor(() => expect(putLimitMock).toHaveBeenCalledTimes(3));
-    expect(fetchPoliciesPageMock).toHaveBeenCalledExactlyOnceWith({
+    expect(
+      putLimitMock.mock.calls.map(([limit, , policy]) => [limit.asset, policy]),
+    ).toEqual([
+      ["", "reject"],
+      ["BTC", "create"],
+      ["USD", "create"],
+    ]);
+    expect(updateAssetMock).not.toHaveBeenCalled();
+    expect(createAssetMock).not.toHaveBeenCalled();
+
+    expect(fetchPoliciesPageMock).toHaveBeenCalledWith({
       account: "main",
       limit: 1000,
     });
@@ -824,6 +920,62 @@ describe("WelcomeQuickStart while accounts are hidden", () => {
     }
   });
 
+  it.each([
+    { pnl: "-12", pnlHaltReason: "" },
+    { pnl: "0", pnlHaltReason: "missing_account_currency" },
+  ])(
+    "refuses a currency edit that would reset the P&L of the account: %o",
+    async (pnl) => {
+      const user = userEvent.setup();
+      fetchAccountsMock.mockResolvedValue([
+        accountRow("main", {
+          positionCount: 0,
+          effectiveCurrency: "EUR",
+          ...pnl,
+        }),
+      ]);
+      renderQuickStart();
+
+      await user.click(
+        screen.getByRole("button", { name: "Add demo positions" }),
+      );
+
+      expect(
+        await screen.findByText(
+          "Add demo positions failed: The realized P&L of the account main is non-zero or its calculation has stopped. The demo sets the currency USD, which would reset it.",
+        ),
+      ).toBeInTheDocument();
+      for (const write of [
+        createAssetClassMock,
+        createAssetMock,
+        setAccountCurrencyMock,
+        createAdjustmentMock,
+      ]) {
+        expect(write).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("funds an account whose P&L is already counted in USD", async () => {
+    const user = userEvent.setup();
+    fetchAccountsMock.mockResolvedValue([
+      accountRow("main", {
+        positionCount: 0,
+        effectiveCurrency: "USD",
+        pnl: "-12",
+      }),
+    ]);
+    renderQuickStart();
+
+    await user.click(
+      screen.getByRole("button", { name: "Add demo positions" }),
+    );
+
+    expect(
+      await screen.findByText(/^Add demo positions applied:/),
+    ).toBeInTheDocument();
+  });
+
   it("allows the starter reject barriers when the demo target has a review barrier", async () => {
     const user = userEvent.setup();
     fetchPoliciesPageMock.mockResolvedValue({
@@ -841,6 +993,10 @@ describe("WelcomeQuickStart while accounts are hidden", () => {
     });
     renderQuickStart();
 
+    fetchAssetsMock.mockResolvedValue([
+      asset({ code: "BTC" }),
+      asset({ code: "USD" }),
+    ]);
     await user.click(
       screen.getByRole("button", { name: /Add starter policy barriers/i }),
     );
@@ -857,6 +1013,7 @@ describe("WelcomeQuickStart while accounts are hidden", () => {
         values: { max_quantity: "2" },
       },
       "create",
+      "reject",
     );
   });
 

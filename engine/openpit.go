@@ -384,9 +384,11 @@ func buildOpenPitEngine(
 	if err := hydrateCurrencies(eng, snap.Accounts, snap.Groups, res); err != nil {
 		return releaseOnErr(err)
 	}
+	// Registered accounts need a lane regardless of the host CPU count.
 	async, err = asyncengine.NewBuilder(eng).
 		WithStopUnderlying(eng.Stop).
 		Dynamic().
+		MaxQueues(0).
 		Build()
 	if err != nil {
 		return releaseOnErr(fmt.Errorf("engine: build async account dispatcher: %w", err))
@@ -468,18 +470,60 @@ func (e *openPitEngine) ResolveGroup(
 // ExecutionReportModel maps an Officer report to the SDK chain input.
 func (e *openPitEngine) ExecutionReportModel(
 	in domain.ExecutionReportInput,
-	reservationRemainder string,
+	detail domain.OrderDetail,
 ) (model.ExecutionReport, error) {
-	return executionReportFrom(in, reservationRemainder, e.res)
+	lock, price, err := executionReportLock(in.Lock, detail.Order)
+	if err != nil {
+		return model.ExecutionReport{}, err
+	}
+	amount, err := reservedAmountBefore(detail, price, len(in.Lock) != 0)
+	if err != nil {
+		return model.ExecutionReport{}, err
+	}
+	report, err := executionReportWithLock(in, lock, amount, e.res)
+	if err != nil || !amount.IsQuantity() {
+		return report, err
+	}
+	// A rounded quantity can release a neighbour's hold on a later report.
+	// Volume has a separate upper bound from replaying the budget.
+	fill, ok := report.Fill().Get()
+	if !ok {
+		return model.ExecutionReport{}, domain.Internal(fmt.Errorf(
+			"order %s execution report has no fill context", detail.Order.ExternalID))
+	}
+	if trade, ok := fill.LastTrade().Get(); ok {
+		remaining := amount.MustQuantity().Decimal().Sub(trade.Quantity().Decimal())
+		if remaining.IsPositive() {
+			// The SDK counts trailing zeros against the 96-bit coefficient.
+			text := remaining.String()
+			err := domain.ValidateDecimalText(text)
+			if err == nil {
+				_, err = param.NewQuantityFromString(text)
+			}
+			if err != nil {
+				// The SDK's format error repeats the rejected value.
+				if errors.Is(err, param.ErrInvalidFormat) {
+					err = param.ErrInvalidFormat
+				}
+				return model.ExecutionReport{}, domain.Internal(fmt.Errorf(
+					"order %s post-fill reservation %s: %w", detail.Order.ExternalID, text, err))
+			}
+		}
+	}
+	return report, nil
 }
 
 // AccountAdjustmentModels maps Officer adjustment requests to one SDK batch.
 func (e *openPitEngine) AccountAdjustmentModels(
 	reqs []domain.AdjustmentRequest,
 ) ([]model.AccountAdjustment, error) {
+	return accountAdjustmentModels(reqs, e.res)
+}
+
+func accountAdjustmentModels(reqs []domain.AdjustmentRequest, res idResolver) ([]model.AccountAdjustment, error) {
 	adjustments := make([]model.AccountAdjustment, 0, len(reqs))
 	for _, req := range reqs {
-		adjustment, err := accountAdjustmentFromRequest(req, e.res)
+		adjustment, err := accountAdjustmentFromRequest(req, res)
 		if err != nil {
 			return nil, err
 		}
@@ -535,13 +579,28 @@ func (e *openPitEngine) OrderModel(
 	if flags.AlreadyHeld && !flags.Confirmed {
 		return model.Order{}, fmt.Errorf("engine: AlreadyHeld requires Confirmed")
 	}
+	mappingError := func(err error) error {
+		if flags.Confirmed {
+			return domain.Internal(fmt.Errorf("order %s: %w", o.ExternalID, err))
+		}
+		return err
+	}
+	if flags.AlreadyHeld {
+		lock, err := unmarshalLock(o.Lock)
+		if err == nil && o.AmountKind == domain.OrderAmountKindVolume {
+			_, err = reservationPrice(lock)
+		}
+		if err != nil {
+			return model.Order{}, mappingError(fmt.Errorf("held lock: %w", err))
+		}
+	}
 	accountID, err := e.res.account(o.Account)
 	if err != nil {
-		return model.Order{}, err
+		return model.Order{}, mappingError(err)
 	}
 	order, err := orderModelFromAccount(o, accountID, e.res)
 	if err != nil {
-		return model.Order{}, err
+		return model.Order{}, mappingError(err)
 	}
 	if flags.Confirmed {
 		review := order.EnsureReviewView()
@@ -734,8 +793,8 @@ func (e *openPitEngine) configureOrderSizeLocked(limits []domain.LimitOrderSize)
 }
 
 // configurePositionLimits validates and resolves the whole set before SDK calls,
-// pins new or changed (account, asset, mode) entries, and clears applied entries
-// absent from the set.
+// then sets and clears the two ceilings of every (account, asset, mode) entry
+// independently, clearing applied entries absent from the set.
 // It updates applied after each successful SDK call, matching partial failures.
 func configurePositionLimits(
 	configurator configure.Configurator,
@@ -748,28 +807,49 @@ func configurePositionLimits(
 		return domain.Internal(err)
 	}
 	for key, value := range desired {
-		if current, exists := applied[key]; exists && current.maxPosition == value.maxPosition {
-			continue
-		}
-		if err := configurator.SpotFundsPositionLimit(
-			nameSpotFunds, key.account, value.asset,
-			key.mode, optional.Some(value.quantity),
-		); err != nil {
+		if err := configurePositionLimit(configurator, key, value, applied); err != nil {
 			return fmt.Errorf("engine: configure position_limit: %w", err)
 		}
-		applied[key] = value
 	}
 	for key, value := range applied {
 		if _, exists := desired[key]; exists {
 			continue
 		}
-		if err := configurator.SpotFundsPositionLimit(
-			nameSpotFunds, key.account, value.asset,
-			key.mode, optional.None[param.Quantity](),
+		if err := configurePositionLimit(
+			configurator, key, positionLimitValue{asset: value.asset}, applied,
 		); err != nil {
 			return fmt.Errorf("engine: clear position_limit: %w", err)
 		}
 		delete(applied, key)
+	}
+	return nil
+}
+
+func configurePositionLimit(
+	configurator configure.Configurator,
+	key accountAssetKey,
+	value positionLimitValue,
+	applied map[accountAssetKey]positionLimitValue,
+) error {
+	current := applied[key]
+	current.asset = value.asset
+	if current.maxPosition.text != value.maxPosition.text {
+		if err := configurator.SpotFundsPositionLimit(
+			nameSpotFunds, key.account, value.asset, key.mode, value.maxPosition.quantity,
+		); err != nil {
+			return fmt.Errorf("max_position: %w", err)
+		}
+		current.maxPosition = value.maxPosition
+		applied[key] = current
+	}
+	if current.maxShort.text != value.maxShort.text {
+		if err := configurator.SpotFundsShortLimit(
+			nameSpotFunds, key.account, value.asset, key.mode, value.maxShort.quantity,
+		); err != nil {
+			return fmt.Errorf("max_short: %w", err)
+		}
+		current.maxShort = value.maxShort
+		applied[key] = current
 	}
 	return nil
 }
@@ -925,23 +1005,8 @@ func (e *openPitEngine) AppliedAccountAdjustmentBatch(
 	if err != nil {
 		return nil, nil, err
 	}
-	outcomes := batch.Outcomes
-	if len(outcomes) == 0 && len(blocks) == 0 {
-		return nil, nil, nil
-	}
-	results := make([]fwengine.AdjustmentResult, 0, len(reqs))
-	for _, req := range reqs {
-		result := fwengine.AdjustmentResult{AccountBlocks: blocks}
-		accepted, ok, err := outcomeAcceptedFromList(outcomes, req.Asset, e.res)
-		if err != nil {
-			return nil, nil, err
-		}
-		if ok {
-			result.Accepted = &accepted
-		}
-		results = append(results, result)
-	}
-	return results, nil, nil
+	results, err := adjustmentOutcomes(reqs, batch.Outcomes, blocks, e.res)
+	return results, nil, err
 }
 
 // RejectedOrder materializes the rejected branch of an SDK order chain.
@@ -1000,7 +1065,7 @@ func (e *openPitEngine) reservationReviews(result asyncengine.OperationResult) (
 func (e *openPitEngine) ReservedHeldOrder(
 	o domain.Order, result asyncengine.OperationResult, held fwengine.HeldReservation,
 ) (fwengine.OrderResult, error) {
-	if err := validateHeldRerun(result); err != nil {
+	if err := e.ValidateHeldRerun(result); err != nil {
 		return fwengine.OrderResult{}, err
 	}
 	return e.ForcedHeldOrder(o, held)
@@ -1009,7 +1074,7 @@ func (e *openPitEngine) ReservedHeldOrder(
 func (e *openPitEngine) ForcedHeldOrder(
 	o domain.Order, held fwengine.HeldReservation,
 ) (fwengine.OrderResult, error) {
-	settlement, err := heldSettlementPrice(o, held)
+	_, settlement, err := heldSettlementPrice(o, held)
 	if err != nil {
 		return fwengine.OrderResult{}, err
 	}
@@ -1020,21 +1085,30 @@ func (e *openPitEngine) ForcedHeldOrder(
 
 func heldSettlementPrice(
 	o domain.Order, held fwengine.HeldReservation,
-) (string, error) {
+) (pretrade.Lock, string, error) {
 	if len(held.Lock) == 0 {
-		return "", fmt.Errorf("engine: held reservation lock is empty")
+		return pretrade.Lock{}, "", fmt.Errorf("engine: held reservation lock is empty")
 	}
 	quantity, err := domain.ParseOpenQuantity(held.Quantity)
 	if err != nil {
-		return "", fmt.Errorf("engine: held reservation quantity is invalid: %w", domain.Internal(err))
+		return pretrade.Lock{}, "", fmt.Errorf("engine: held reservation quantity is invalid: %w", domain.Internal(err))
 	}
 	if quantity.IsZero() {
-		return "", fmt.Errorf("engine: held reservation quantity is zero")
+		return pretrade.Lock{}, "", fmt.Errorf("engine: held reservation quantity is zero")
 	}
-	return LockSettlementPrice(held.Lock, o)
+	lock, err := unmarshalLock(held.Lock)
+	if err != nil {
+		return pretrade.Lock{}, "", err
+	}
+	price, err := orderSettlementPrice(lock, o)
+	if err != nil {
+		return pretrade.Lock{}, "", err
+	}
+	return lock, price, nil
 }
 
-func validateHeldRerun(result asyncengine.OperationResult) error {
+// ValidateHeldRerun rejects new effects on a confirmed first-run hold.
+func (e *openPitEngine) ValidateHeldRerun(result asyncengine.OperationResult) error {
 	marks, err := result.Reviews()
 	if err != nil {
 		return fmt.Errorf("engine: read confirmed already-held reviews: %w", err)
@@ -1091,11 +1165,7 @@ func (e *openPitEngine) materializeOrderResult(
 	if err != nil {
 		return fwengine.OrderResult{}, err
 	}
-	adjustments, err := result.AccountAdjustments()
-	if err != nil {
-		return fwengine.OrderResult{}, err
-	}
-	outcomes, err := balanceOutcomesFromList(adjustments, e.res)
+	outcomes, err := e.reservationOutcomes(o, result)
 	if err != nil {
 		return fwengine.OrderResult{}, err
 	}
@@ -1145,28 +1215,39 @@ func (e *openPitEngine) CheckedOrder(
 			return domain.CheckResult{}, err
 		}
 		return domain.CheckResult{
+			Verdict:    domain.VerdictReject,
 			Passed:     false,
 			Rejects:    rejects,
 			Reviews:    reviews,
 			WouldBlock: wouldBlock,
 		}, nil
 	}
-	lock, err := result.Lock()
+	held, err := domain.ReviewMarksHeld(reviews)
 	if err != nil {
-		return domain.CheckResult{}, fmt.Errorf(
-			"engine: read dry-run lock: %w", err,
-		)
+		return domain.CheckResult{}, err
 	}
-	prices, err := lock.Prices()
-	if err != nil {
-		return domain.CheckResult{}, fmt.Errorf(
-			"engine: read dry-run lock prices: %w", err,
-		)
+	var lockPrice string
+	if len(reviews) == 0 || held {
+		lock, err := result.Lock()
+		if err != nil {
+			return domain.CheckResult{}, fmt.Errorf("engine: read dry-run lock: %w", err)
+		}
+		lockPrice, err = settlementPrice(lock)
+		if err != nil {
+			return domain.CheckResult{}, fmt.Errorf("engine: dry-run for account %s: %w", probe.Account, err)
+		}
 	}
-	lockPrice := settlementPrice(
-		pricesToStrings(prices), "dry-run:"+string(probe.Account),
-	)
-	return domain.CheckResult{Passed: true, Reviews: reviews, WouldLockPrice: lockPrice}, nil
+	verdict := domain.VerdictAccept
+	if len(reviews) > 0 {
+		verdict = domain.VerdictReview
+	}
+	return domain.CheckResult{
+		Verdict:        verdict,
+		Held:           held,
+		Passed:         true,
+		Reviews:        reviews,
+		WouldLockPrice: lockPrice,
+	}, nil
 }
 
 // SettledExecutionReport maps the canonical SDK post-trade result without
@@ -1180,7 +1261,7 @@ func (e *openPitEngine) SettledExecutionReport(
 	if err != nil {
 		return fwengine.ExecutionReportResult{}, err
 	}
-	outcomes, err := balanceOutcomesFromList(result.AccountAdjustments, e.res)
+	outcomes, err := balanceOutcomesFromList(result.AccountAdjustments, in.BaseAsset, in.QuoteAsset, e.res)
 	if err != nil {
 		return fwengine.ExecutionReportResult{}, err
 	}
@@ -1216,6 +1297,69 @@ func (e *openPitEngine) SettledExecutionReport(
 // service. Rebuilds create a current sink and resolver over that service.
 func (e *openPitEngine) MarketDataSink() marketdata.Sink {
 	return e.sink
+}
+
+// AccountingMark reads the same service and resolution as Spot Funds.
+func (e *openPitEngine) AccountingMark(
+	ctx context.Context, account domain.AccountID, base, quote string,
+) (param.Price, bool, error) {
+	// Resolve returns false on a closed handle too. Check the generation
+	// before resolving and after a miss so closure cannot masquerade as missing FX.
+	// The node's lifecycle read gate excludes generation rotation here.
+	if e.marketDataService.isClosed() {
+		return param.Price{}, false, bindmd.ErrServiceClosed
+	}
+	baseAsset, err := e.res.asset(base)
+	if err != nil {
+		return param.Price{}, false, err
+	}
+	quoteAsset, err := e.res.asset(quote)
+	if err != nil {
+		return param.Price{}, false, err
+	}
+	service := e.marketDataService.service
+	id, found := service.Resolve(param.NewInstrument(baseAsset, quoteAsset))
+	if !found {
+		if e.marketDataService.isClosed() {
+			return param.Price{}, false, bindmd.ErrServiceClosed
+		}
+		return param.Price{}, false, nil
+	}
+	async := e.AsyncEngine()
+	if async == nil {
+		return param.Price{}, false, fmt.Errorf("read accounting mark: engine stopped")
+	}
+	// The zero id is never assigned: it reads the quote every account shares.
+	var accountID param.AccountID
+	group := optional.None[param.AccountGroupID]()
+	if account != "" {
+		accountID, err = e.res.account(account)
+		if err != nil {
+			return param.Price{}, false, err
+		}
+		group, err = async.Accounts().GroupOf(ctx, accountID).Await(ctx)
+		if err != nil {
+			return param.Price{}, false, fmt.Errorf("resolve accounting quote group: %w", err)
+		}
+	}
+	resolved, err := service.Get(id, accountID, accountingQuoteAccount{group},
+		bindmd.QuoteResolutionAccountThenGroupThenDefault)
+	if errors.Is(err, bindmd.ErrQuoteUnavailable) || errors.Is(err, bindmd.ErrUnknownInstrument) {
+		return param.Price{}, false, nil
+	}
+	if err != nil && !errors.Is(err, bindmd.ErrQuoteExpired) {
+		return param.Price{}, false, err
+	}
+	mark, found := resolved.Mark().Get()
+	return mark, found, nil
+}
+
+type accountingQuoteAccount struct {
+	group optional.Option[param.AccountGroupID]
+}
+
+func (a accountingQuoteAccount) AccountGroup() optional.Option[param.AccountGroupID] {
+	return a.group
 }
 
 // Stop halts the engine and releases its engine-specific native resources. It
@@ -1291,8 +1435,9 @@ func policyName(policy string) string {
 // across engine rebuilds.
 //
 // The spot-funds policy is always registered and wired to the market-data
-// service via WithMarketOrders(service, defaultMarketOrderSlippageBps): market
-// orders are priced off the mark quote rather than rejected. Instruments
+// service via WithMarketOrders(service, defaultMarketOrderSlippageBps):
+// quantity-sized market buys reserve at the higher of the slipped mark and
+// the ask of the same quote; other market orders use the mark. Instruments
 // without a live quote reject with MarkPriceUnavailable instead of
 // UnsupportedOrderType.
 // Persisted account blocks are applied immediately after Build, before a P&L
@@ -1334,12 +1479,14 @@ func buildEngine(
 	// OrderValidation first, then SpotFunds, then the conditional risk policies.
 	// SpotFunds must be registered for balance seeding and spot holdings to take
 	// effect. WithMarketOrders wires the already-built service so market orders
-	// are priced off the mark quote; runtime slippage config remains future work.
+	// reserve quantity-sized buys at the higher of the slipped mark and the same
+	// quote's ask; other market orders use the mark. Runtime slippage
+	// configuration remains future work.
 	builder := eb.
 		Builtin(policies.BuildOrderValidation()).
 		Builtin(policies.BuildSpotFunds().
 			WithMarketOrders(service, defaultMarketOrderSlippageBps).
-			PolicyGroupID(0))
+			PolicyGroupID(model.DefaultPolicyGroupID))
 
 	// SpotFunds is always registered by the build path above.
 	registered := map[string]struct{}{nameSpotFunds: {}}
@@ -1427,6 +1574,14 @@ func configureStoredSpotFundsPnlAxes(
 	res idResolver,
 	limits []domain.LimitSpotFundsPnlBounds,
 ) ([]domain.AccountBlock, error) {
+	for i, limit := range limits {
+		if limit.Axis.Policy() == "" {
+			return nil, fmt.Errorf(
+				"engine: stored Spot Funds P&L bound %d (scope %q, account %q, group %q) has unknown axis %q",
+				i, limit.Scope, limit.Account, limit.AccountGroup, limit.Axis,
+			)
+		}
+	}
 	var blocks []domain.AccountBlock
 	for _, axis := range domain.SpotFundsPnlAxes {
 		if !slices.ContainsFunc(
@@ -1615,29 +1770,117 @@ func applyCurrencies(
 	return nil
 }
 
-// seedBalances applies each persisted balance as one absolute account
-// adjustment, setting available/held/incoming, average-entry-price, and
-// realized PnL so the spot-funds policy starts from the stored holdings. A
-// reject or error signals corruption of our own persisted values and aborts
-// startup.
+// seedBalances restores stored balances. A rejection or error indicates
+// corrupt stored values and aborts startup.
 func seedBalances(eng *openpit.Engine, balances []domain.Balance, res idResolver) error {
 	for _, balance := range balances {
-		account, err := res.account(balance.Account)
-		if err != nil {
-			return fmt.Errorf("engine: seed balance account %q: %w", balance.Account, domain.Internal(err))
+		if err := seedBalance(eng, balance, res); err != nil {
+			return fmt.Errorf("engine: seed balance %s/%s: %w", balance.Account, balance.Asset, domain.Internal(err))
 		}
-		adjustment, err := balanceSeedAdjustment(balance, res)
-		if err != nil {
-			return domain.Internal(err)
+	}
+	return nil
+}
+
+func seedBalance(eng *openpit.Engine, balance domain.Balance, res idResolver) error {
+	account, err := res.account(balance.Account)
+	if err != nil {
+		return err
+	}
+	if err := domain.ValidateShortProceeds(balance.ShortProceeds); err != nil {
+		return err
+	}
+	reqs := balanceSeedRequests(balance)
+	adjustments, err := accountAdjustmentModels(reqs, res)
+	if err != nil {
+		return err
+	}
+	batch, err := eng.ApplyAccountAdjustment(account, adjustments)
+	if err != nil {
+		return err
+	}
+	if rej, ok := batch.BatchError.Get(); ok {
+		return seedRejectReason(rej, reqs, res)
+	}
+	return verifySeedOutcomes(balance, reqs, batch.Outcomes, res)
+}
+
+func verifySeedOutcomes(
+	balance domain.Balance,
+	reqs []domain.AdjustmentRequest,
+	outcomes []accountadjustment.Outcome,
+	res idResolver,
+) error {
+	results, err := adjustmentOutcomes(reqs, outcomes, nil, res)
+	if err != nil {
+		return err
+	}
+	expected := make(map[string]domain.ShortProceeds, len(balance.ShortProceeds))
+	for _, item := range balance.ShortProceeds {
+		expected[item.Currency] = item
+	}
+	equal := func(left, right string) (bool, error) {
+		if left == "" || right == "" {
+			return left == right, nil
 		}
-		batch, err := eng.ApplyAccountAdjustment(account, []model.AccountAdjustment{adjustment})
+		a, err := domain.ParseEngineDecimal(left)
 		if err != nil {
-			return fmt.Errorf("engine: seed balance %s/%s: %w",
-				balance.Account, balance.Asset, err)
+			return false, err
 		}
-		if rej, ok := batch.BatchError.Get(); ok {
-			return fmt.Errorf("engine: seed balance %s/%s rejected: %s",
-				balance.Account, balance.Asset, seedRejectReason(rej))
+		b, err := domain.ParseEngineDecimal(right)
+		if err != nil {
+			return false, err
+		}
+		return a.Equal(b), nil
+	}
+	var average string
+	for i, result := range results {
+		if reqs[i].Asset != balance.Asset {
+			return fmt.Errorf("seed returned asset %q, want %q", reqs[i].Asset, balance.Asset)
+		}
+		accepted := result.Accepted
+		if accepted == nil {
+			continue
+		}
+		if reqs[i].ReportsAverage() {
+			average = accepted.AverageEntryPrice
+		}
+		for _, proceeds := range accepted.ShortProceeds {
+			want, exists := expected[proceeds.Currency]
+			same, err := equal(want.Amount, proceeds.Absolute)
+			if err != nil {
+				return err
+			}
+			if !exists || !same {
+				return fmt.Errorf("unexpected short proceeds in %q: %s", proceeds.Currency, proceeds.Absolute)
+			}
+			if proceeds.Currency != balance.AccountCurrency {
+				same, err = equal(want.CostBasis, proceeds.CostBasis)
+				if err != nil {
+					return err
+				}
+				if !same {
+					return fmt.Errorf("unexpected short proceeds cost in %q: %q, want %q", proceeds.Currency, proceeds.CostBasis, want.CostBasis)
+				}
+			}
+			delete(expected, proceeds.Currency)
+		}
+	}
+	for currency := range expected {
+		return fmt.Errorf("missing seeded short proceeds in %q", currency)
+	}
+	if balance.AverageEntryPrice != "" {
+		owned, err := domain.AddDecimals(balance.Available, balance.Held)
+		if err != nil {
+			return err
+		}
+		if owned != "0" {
+			same, err := equal(balance.AverageEntryPrice, average)
+			if err != nil {
+				return err
+			}
+			if !same {
+				return fmt.Errorf("unexpected seeded average %q, want %q", average, balance.AverageEntryPrice)
+			}
 		}
 	}
 	return nil
@@ -1720,14 +1963,7 @@ func seedSpotFundsAccountPnls(
 	return blocks, nil
 }
 
-// balanceSeedAdjustment builds the absolute adjustment that seeds one stored
-// balance: available/held/incoming set absolutely when the persisted value is
-// non-empty, left nil when empty. adjustmentAmountValues treats a nil pointer
-// as not set, so the binding never sees an empty string.
-func balanceSeedAdjustment(
-	balance domain.Balance,
-	res idResolver,
-) (model.AccountAdjustment, error) {
+func balanceSeedRequests(balance domain.Balance) []domain.AdjustmentRequest {
 	absField := func(v string) *domain.AdjustmentAmount {
 		if v == "" {
 			return nil
@@ -1743,15 +1979,88 @@ func balanceSeedAdjustment(
 		Held:                  absField(balance.Held),
 		Incoming:              absField(balance.Incoming),
 	}
-	return accountAdjustmentFromRequest(req, res)
+	reqs := []domain.AdjustmentRequest{req}
+	for i, item := range balance.ShortProceeds {
+		if i > 0 {
+			reqs = append(reqs, domain.AdjustmentRequest{Asset: balance.Asset})
+		}
+		reqs[i].ShortProceeds = &domain.ShortProceedsAdjustment{
+			Currency:  item.Currency,
+			CostBasis: item.CostBasis,
+			Amount:    domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: item.Amount},
+		}
+	}
+	return domain.RestoreHaltedAverages(reqs)
 }
 
-// seedRejectReason renders the first reject of a seed batch error for the
-// startup failure message.
-func seedRejectReason(batch reject.AccountAdjustmentBatchError) string {
-	if len(batch.Rejects) == 0 {
-		return "no reject detail"
+// CheckBalanceSeed synchronously seeds an isolated OpenPit instance inside
+// the restore transaction. It uses only these values, never the store or a
+// running engine. SQLite holds its single connection. Balance writes and
+// status changes require this check. Only an SDK refusal is a validation
+// error. Missing capability and execution failures are internal.
+// A direct online restore that changes active short-sale proceeds, or clears
+// the average price or P&L halt of an open position and leaves neither, also
+// requires the check for every remaining active balance, even untouched
+// ones. Status changes require the check even for an empty set.
+func CheckBalanceSeed(balances []domain.Balance, accounts []domain.Account, assets []domain.Asset) error {
+	res, err := newIDResolver(accounts, nil, assets)
+	if err != nil {
+		return domain.Internal(err)
 	}
-	r := batch.Rejects[0]
-	return fmt.Sprintf("%s %s", rejectCodeName(r.Code), sanitizeText(r.Reason))
+	// Adjustments and short proceeds do not consult the funds limit mode.
+	snap := fwengine.Snapshot{SpotFundsLimitMode: domain.SpotFundsLimitModeEnforce}
+	eng, service, _, _, _, err := buildEngine(snap, res, nil)
+	if err != nil {
+		return domain.Internal(err)
+	}
+	defer service.Close()
+	defer eng.Stop()
+	for _, b := range balances {
+		if err := seedBalance(eng, b, res); err != nil {
+			return fmt.Errorf("engine: seed balance %q/%q: %w", b.Account, b.Asset, classifySeedError(err))
+		}
+	}
+	return nil
+}
+
+func classifySeedError(err error) error {
+	var refusal *seedRefusal
+	if errors.As(err, &refusal) {
+		return fmt.Errorf("%w: %w", refusal, domain.ErrInvalid)
+	}
+	return domain.Internal(err)
+}
+
+type seedRefusal struct {
+	rejected domain.AdjustmentOutcomeRejected
+	currency string
+}
+
+func seedOperation(index int, currency string) string {
+	operation := fmt.Sprintf("adjustment %d", index)
+	if currency != "" {
+		operation += fmt.Sprintf(" (%s)", currency)
+	}
+	return operation
+}
+
+func (e *seedRefusal) Error() string {
+	r := e.rejected
+	return fmt.Sprintf("%s rejected: %s %s %s", seedOperation(r.FailedAdjustmentIndex, e.currency), r.Code, r.Reason, r.Details)
+}
+
+func seedRejectReason(batch reject.AccountAdjustmentBatchError, reqs []domain.AdjustmentRequest, res idResolver) error {
+	i := batch.FailedAdjustmentIndex
+	if i < 0 || i >= len(reqs) {
+		return fmt.Errorf("invalid rejected adjustment index %d", i)
+	}
+	var currency string
+	if proceeds := reqs[i].ShortProceeds; proceeds != nil {
+		currency = proceeds.Currency
+	}
+	rejected, err := outcomeRejectedFrom(batch, res)
+	if err != nil {
+		return fmt.Errorf("%s rejected: %w", seedOperation(i, currency), err)
+	}
+	return &seedRefusal{rejected: rejected, currency: currency}
 }

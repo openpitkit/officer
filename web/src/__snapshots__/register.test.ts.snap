@@ -149,6 +149,17 @@ exports[`officer default registration > preserves the complete default registrat
         "$$typeof": Symbol(react.forward_ref),
         "render": [Function],
       },
+      "id": "assets",
+      "labelKey": "nav.assets",
+      "order": 45,
+      "section": "footer",
+      "to": "/assets",
+    },
+    {
+      "icon": {
+        "$$typeof": Symbol(react.forward_ref),
+        "render": [Function],
+      },
       "id": "service",
       "labelKey": "nav.service",
       "order": 50,
@@ -256,17 +267,6 @@ exports[`officer default registration > preserves the complete default registrat
       "order": 40,
       "section": "primary",
       "to": "/orders",
-    },
-    {
-      "icon": {
-        "$$typeof": Symbol(react.forward_ref),
-        "render": [Function],
-      },
-      "id": "assets",
-      "labelKey": "nav.assets",
-      "order": 45,
-      "section": "primary",
-      "to": "/assets",
     },
     {
       "icon": {
@@ -381,6 +381,7 @@ exports[`officer default registration > preserves the complete default registrat
   "widgets": [
     {
       "Component": [Function],
+      "accountScope": "all",
       "id": "counts-row",
       "order": 10,
     },
@@ -401,11 +402,13 @@ exports[`officer default registration > preserves the complete default registrat
     },
     {
       "Component": [Function],
+      "accountScope": "all",
       "id": "activity-columns",
       "order": 40,
     },
     {
       "Component": [Function],
+      "accountScope": "all",
       "id": "audit-strip",
       "order": 50,
     },

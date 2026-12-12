@@ -29,6 +29,7 @@ import { ApiError, useOfficerApi } from "@/framework";
 /** Poll GET /accounts. */
 export function useAccounts(
   filters?: AccountListFilters,
+  enabled = true,
 ): PollingResult<Account[]> {
   const api = useOfficerApi();
   const filterKey = useMemo(() => JSON.stringify(filters ?? {}), [filters]);
@@ -36,12 +37,13 @@ export function useAccounts(
     (signal: AbortSignal) => api.fetchAccounts(filters, signal),
     [api, filters],
   );
-  return usePolling(fetcher, 5000, filterKey);
+  return usePolling(fetcher, 5000, filterKey, enabled);
 }
 
 /** Poll GET /accounts with server-side total. */
 export function useAccountsPage(
   filters?: AccountListFilters,
+  enabled = true,
 ): PollingResult<PagedResult<Account>> {
   const api = useOfficerApi();
   const filterKey = useMemo(() => JSON.stringify(filters ?? {}), [filters]);
@@ -49,13 +51,14 @@ export function useAccountsPage(
     (signal: AbortSignal) => api.fetchAccountsPage(filters, signal),
     [api, filters],
   );
-  return usePolling(fetcher, 5000, filterKey);
+  return usePolling(fetcher, 5000, filterKey, enabled);
 }
 
 /** Poll GET /accounts/{code}. The data is null once the API answers that the
  *  account does not exist (`not_found`); any other error is a failed poll. */
 export function useAccountState(
   code: string,
+  enabled = true,
 ): PollingResult<{ account: Account; limits: Limit[] } | null> {
   const api = useOfficerApi();
   const fetcher = useCallback(
@@ -69,5 +72,5 @@ export function useAccountState(
     },
     [api, code],
   );
-  return usePolling(fetcher, 5000, code);
+  return usePolling(fetcher, 5000, code, enabled);
 }

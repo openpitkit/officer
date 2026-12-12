@@ -30,6 +30,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.openpit.dev/officer/framework/alerts"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/migration"
 	"go.openpit.dev/officer/framework/secret"
@@ -37,6 +38,7 @@ import (
 	"go.openpit.dev/officer/framework/store/schema"
 	"go.openpit.dev/officer/internal/access"
 
+	"go.openpit.dev/officer/internal/store/relational"
 	sqlitedriver "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -55,6 +57,7 @@ var (
 // one realm and rejects any other realm id. Safe for concurrent use: all
 // mutations go through database/sql which pools a single connection.
 type sqliteStore struct {
+	validateAlert         func(alerts.Event) error
 	executionPolicyLookup domain.ExecutionPolicyProviderLookup
 	db                    atomic.Pointer[sql.DB]
 	enumCodes             atomic.Pointer[enumDictionaries]
@@ -62,8 +65,11 @@ type sqliteStore struct {
 	sealer                atomic.Pointer[secret.MasterKey]
 	dialect               sqliteDialect
 	path                  string
+	databaseFile          string
 	realm                 domain.RealmID
 	preMigrationCopy      bool
+	exclusiveAccess       bool
+	ownership             *os.File
 
 	// accessSnapshot is the access state the live database last committed;
 	// Migrate publishes the first one.
@@ -106,6 +112,12 @@ func (s *sqliteStore) executionPolicyProviders() (domain.ExecutionPolicyProvider
 // Option customizes a SQLite store instance.
 type Option func(*sqliteStore)
 
+// WithExclusiveAccess reserves the database for the lifetime of an Officer
+// host. A snapshot reader does not own an engine and needs no such reservation.
+func WithExclusiveAccess() Option {
+	return func(s *sqliteStore) { s.exclusiveAccess = true }
+}
+
 // WithMasterKey records the master key considered by the migration-time secret
 // state machine.
 func WithMasterKey(key secret.MasterKey) Option {
@@ -130,45 +142,108 @@ func WithPreMigrationCopy() Option {
 // stable IDs leave them unavailable until Migrate seeds and verifies them. Codes
 // under wrong IDs or stable IDs held by other codes are errors.
 //
-// The connection opens the path as given; only Path() resolves to an absolute
-// filesystem path so the operator sees the full location. filepath.Abs returns
-// an already-absolute path unchanged and keeps the original string on error.
+// The connection uses the original query. Path preserves the operator's name.
+// Ownership and temporary files use the resolved file without driver options.
 func New(
 	path string, realm domain.RealmID, opts ...Option,
 ) (fwstore.Store, error) {
 	if err := domain.ValidateRealmID(realm); err != nil {
 		return nil, fmt.Errorf("store: bind realm: %w", err)
 	}
-	db, err := openSQLiteDB(path)
+	file, err := DatabaseFilePath(path)
 	if err != nil {
-		return nil, fmt.Errorf("store: open sqlite at %q: %w", path, err)
+		return nil, err
 	}
-
-	displayPath := path
-	if abs, absErr := filepath.Abs(path); absErr == nil {
-		displayPath = abs
+	absolute, err := absoluteDatabasePath(path)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := resolveDatabaseFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensurePrivateDatabaseFile(resolved); err != nil {
+		return nil, fmt.Errorf("store: open sqlite at %q: %w", resolved, err)
 	}
 	s := &sqliteStore{
-		dialect: sqliteDialect{},
-		path:    displayPath,
-		realm:   realm,
+		dialect:      sqliteDialect{},
+		path:         absolute,
+		databaseFile: resolved,
+		realm:        realm,
 	}
-	s.db.Store(db)
 	for _, opt := range opts {
 		opt(s)
 	}
+	if s.exclusiveAccess {
+		s.ownership, err = openOwnershipFile(resolved)
+		if err != nil {
+			return nil, fmt.Errorf("store: open database lock at %q: %w", resolved, err)
+		}
+		if err := lockDatabase(s.ownership); err != nil {
+			return nil, errors.Join(fmt.Errorf("store: %q: %w", resolved, err), s.ownership.Close())
+		}
+	}
+	db, err := connectSQLite(resolved + strings.TrimPrefix(path, file))
+	if err != nil {
+		if s.ownership != nil {
+			err = errors.Join(err, s.ownership.Close())
+		}
+		return nil, fmt.Errorf("store: open sqlite at %q: %w", resolved, err)
+	}
+	s.db.Store(db)
 	if dictionaries, err := loadEnumDictionaries(context.Background(), db); err == nil {
 		s.enumCodes.Store(dictionaries)
 	} else if !isSQLiteMissingTable(err) && !errors.Is(err, errEnumDictionaryCodeMissing) {
-		err = errors.Join(err, db.Close())
+		err = errors.Join(err, s.Close())
 		return nil, fmt.Errorf("store: load enum dictionaries: %w", err)
 	}
 	return s, nil
 }
 
-// databaseFileMode is the only mode a database file the store opens keeps: the
-// database holds credentials, so no other host user may read it.
-const databaseFileMode os.FileMode = 0o600
+// absoluteDatabasePath keeps the operator's name: symlinks stay unresolved.
+// Pre-migration copies carry this name.
+func absoluteDatabasePath(path string) (string, error) {
+	file, err := DatabaseFilePath(path)
+	if err != nil {
+		return "", err
+	}
+	absolute, err := filepath.Abs(file)
+	if err != nil {
+		return "", fmt.Errorf("store: absolute database path: %w", err)
+	}
+	return absolute, nil
+}
+
+func resolveDatabaseFile(path string) (string, error) {
+	file, err := DatabaseFilePath(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(file)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, statErr := os.Lstat(file); errors.Is(statErr, os.ErrNotExist) {
+			parent, base := filepath.Split(file)
+			if parent == "" {
+				parent = "."
+			}
+			parent, err = filepath.EvalSymlinks(parent)
+			if err == nil {
+				resolved = filepath.Join(parent, base)
+			}
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: resolve database path: %w", err)
+	}
+	resolved, err = filepath.Abs(resolved)
+	if err != nil {
+		return "", fmt.Errorf("store: absolute database path: %w", err)
+	}
+	if strings.Contains(resolved, "?") {
+		return "", fmt.Errorf("store: resolved database path %q contains '?': %w", resolved, domain.ErrInvalid)
+	}
+	return resolved, nil
+}
 
 // DatabaseFilePath returns the file SQLite opens for a store path: the path up
 // to a "?" query, which the driver strips before opening it. An empty name, an
@@ -192,6 +267,10 @@ func openSQLiteDB(path string) (*sql.DB, error) {
 	if err := ensurePrivateDatabaseFile(file); err != nil {
 		return nil, err
 	}
+	return connectSQLite(path)
+}
+
+func connectSQLite(path string) (*sql.DB, error) {
 	db, err := sql.Open(driverName, sqliteDSN(path))
 	if err != nil {
 		return nil, err
@@ -207,7 +286,7 @@ func sqliteDSN(path string) string {
 	if strings.Contains(path, "?") {
 		separator = "&"
 	}
-	return path + separator + "_pragma=foreign_keys(1)"
+	return path + separator + "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
 }
 
 // ForRealm returns the data-access handle bound to realm. The single-realm
@@ -300,8 +379,8 @@ func (s *sqliteStore) Migrate(ctx context.Context) error {
 }
 
 // appSchemaSQL creates the tables Pit Officer keeps apart from the shared
-// framework schema. It is the single migration of the application's own set,
-// edited in place.
+// framework schema. It is released: a database that applied it never runs it
+// again, so a change to these tables is a further migration of the set.
 //
 //go:embed app_schema.sql
 var appSchemaSQL string
@@ -437,7 +516,7 @@ func (s *sqliteStore) Ping(ctx context.Context) error {
 // Access writes wait until restore and snapshot publication complete. An
 // error before the restore commits leaves the previous snapshot intact.
 func (s *sqliteStore) Reset(ctx context.Context) (result error) {
-	path := s.path
+	path := s.databaseFile
 	oldDB := s.currentDB()
 	if oldDB == nil {
 		return fmt.Errorf("store: reset sqlite: database is closed")
@@ -487,7 +566,7 @@ func (s *sqliteStore) Reset(ctx context.Context) (result error) {
 	defer func() {
 		result = errors.Join(result, conn.Close())
 	}()
-	if err := refuseRunningSchedulerJobs(ctx, conn); err != nil {
+	if err := relational.RefuseRunningSchedulerJobs(ctx, conn); err != nil {
 		return err
 	}
 	if err := conn.Raw(func(driverConn any) error {
@@ -511,11 +590,6 @@ func (s *sqliteStore) Reset(ctx context.Context) (result error) {
 		return fmt.Errorf("store: reset replace sqlite at %q: %w", path, err)
 	}
 	return nil
-}
-
-// DatabaseFiles returns the database path and its possible SQLite sidecars.
-func DatabaseFiles(path string) []string {
-	return []string{path, path + "-wal", path + "-shm", path + "-journal"}
 }
 
 // RemoveDatabaseFiles removes a database and its sidecars, ignoring absent files.
@@ -600,6 +674,9 @@ func (s *sqliteStore) Close() error {
 	var err error
 	if current != nil {
 		err = errors.Join(err, current.Close())
+		if s.ownership != nil {
+			err = errors.Join(err, s.ownership.Close())
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("store: close: %w", err)
@@ -640,21 +717,9 @@ func (r *realmStore) dictionaries() (*enumDictionaries, error) {
 
 // --- Shared helpers reused by every table group -----------------------------
 
-// storedTimeLayout is the fixed-width form of every stored timestamp: UTC with
-// nine fractional digits, so the text order of a timestamp column is
-// chronological. time.RFC3339Nano trims trailing zeros, which puts
-// 10:00:00.12345Z after 10:00:00.123456Z in text. The parse sites keep
-// time.RFC3339Nano, which accepts this width.
-const storedTimeLayout = "2006-01-02T15:04:05.000000000Z07:00"
-
-// timeStr formats t for a stored timestamp column or a comparison against one.
-func timeStr(t time.Time) string {
-	return t.UTC().Format(storedTimeLayout)
-}
-
 // nowStr returns the current time formatted for a stored timestamp column.
 func nowStr() string {
-	return timeStr(time.Now())
+	return relational.TimeString(time.Now())
 }
 
 // nowStored returns the current time and its stored text. The time is UTC at
@@ -662,17 +727,7 @@ func nowStr() string {
 // the column parses back.
 func nowStored() (time.Time, string) {
 	now := time.Now().UTC().Round(0)
-	return now, timeStr(now)
-}
-
-// parseStoredTime parses the text of a stored timestamp column, naming the
-// column in the error.
-func parseStoredTime(column, text string) (time.Time, error) {
-	parsed, err := time.Parse(time.RFC3339Nano, text)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("store: parse %s %q: %w", column, text, err)
-	}
-	return parsed, nil
+	return now, relational.TimeString(now)
 }
 
 // newExternalID draws 16 crypto/rand bytes and encodes them as a domain external
@@ -721,52 +776,6 @@ type sqlExecer interface {
 type sqlReadWriter interface {
 	sqlQueryer
 	sqlExecer
-}
-
-// resolveAssetID resolves an asset code to its surrogate id for an insert or a
-// query. An unknown code is reported as an error wrapping domain.ErrInvalid so a
-// dangling dictionary reference never silently inserts a bad foreign key.
-func resolveAssetID(ctx context.Context, q sqlQueryer, code string) (int64, error) {
-	return resolveDictID(ctx, q, "asset", "asset", code)
-}
-
-// resolveAccountID resolves an account code to its surrogate id.
-func resolveAccountID(ctx context.Context, q sqlQueryer, code domain.AccountID) (int64, error) {
-	return resolveDictID(ctx, q, "account", "account", code.String())
-}
-
-// resolveGroupID resolves a group code to its surrogate id.
-func resolveGroupID(ctx context.Context, q sqlQueryer, code string) (int64, error) {
-	return resolveDictID(ctx, q, "account_group", "group", code)
-}
-
-// resolveAssetClassID resolves an asset-class code to its surrogate id.
-func resolveAssetClassID(ctx context.Context, q sqlQueryer, code string) (int64, error) {
-	return resolveDictID(ctx, q, "asset_class", "asset class", code)
-}
-
-// resolvePrincipalID resolves a principal code to its surrogate id.
-func resolvePrincipalID(ctx context.Context, q sqlQueryer, code string) (int64, error) {
-	return resolveDictID(ctx, q, "principal", "principal", code)
-}
-
-// resolveDictID resolves a dictionary code in table to its surrogate id. The
-// label names the dictionary in the error. An unknown code wraps
-// domain.ErrInvalid; the table names are internal constants, never user input.
-func resolveDictID(
-	ctx context.Context, q sqlQueryer, table, label, code string,
-) (int64, error) {
-	var id int64
-	err := q.QueryRowContext(
-		ctx, `SELECT id FROM `+table+` WHERE code = ?`, code,
-	).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("unknown %s %q: %w", label, code, domain.ErrInvalid)
-	}
-	if err != nil {
-		return 0, fmt.Errorf("store: resolve %s %q: %w", label, code, err)
-	}
-	return id, nil
 }
 
 const (
@@ -929,53 +938,8 @@ func (d *enumDictionaries) code(table, label string, id int64) (string, error) {
 	return code, nil
 }
 
-// requireSource rejects an empty source with an error wrapping domain.ErrInvalid
-// that names the record kind. Every stored record names the channel it came
-// from; the store never attributes a record to the system on the caller's
-// behalf.
-func requireSource(kind string, source domain.Source) error {
-	if source == "" {
-		return fmt.Errorf("%s source is required: %w", kind, domain.ErrInvalid)
-	}
-	return nil
-}
-
-// requireAt rejects a zero record time with an error that names the record
-// kind. Restore is the write path where the caller supplies the row time; the
-// store never substitutes its own clock for a missing one.
-func requireAt(kind string, at time.Time) error {
-	if at.IsZero() {
-		return fmt.Errorf("%s time is required: %w", kind, domain.ErrInvalid)
-	}
-	return nil
-}
-
-// requireProvenance is requireSource and requireAt for a restored row.
-func requireProvenance(kind string, source domain.Source, at time.Time) error {
-	if err := requireSource(kind, source); err != nil {
-		return err
-	}
-	return requireAt(kind, at)
-}
-
 func isSQLiteMissingTable(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "no such table")
-}
-
-// resolveOptionalPrincipalID resolves an optional principal code: an empty code
-// yields a NULL foreign key (sql.NullInt64{Valid:false}); a non-empty unknown
-// code wraps domain.ErrInvalid.
-func resolveOptionalPrincipalID(
-	ctx context.Context, q sqlQueryer, code string,
-) (sql.NullInt64, error) {
-	if code == "" {
-		return sql.NullInt64{}, nil
-	}
-	id, err := resolvePrincipalID(ctx, q, code)
-	if err != nil {
-		return sql.NullInt64{}, err
-	}
-	return sql.NullInt64{Int64: id, Valid: true}, nil
 }
 
 // isSQLiteUnique returns true when the error is a SQLite UNIQUE constraint

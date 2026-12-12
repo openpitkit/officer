@@ -1,29 +1,42 @@
 {
+  "duplicateOrders": {
+    "title": "Duplicate orders",
+    "scope": "Applies to all accounts.",
+    "off": "Off. Identical orders are not limited.",
+    "active": "Reject from attempt {{threshold}} while the number of earlier matches in the last {{window}} is at least {{previous}}.",
+    "hint": "The same account, instrument, side, amount type, amount and price must match. Rejected orders count.",
+    "threshold": "Reject from attempt",
+    "window": "Window",
+    "disable": "Turn off",
+    "set": "Set limit",
+    "loadError": "Could not read the duplicate order limit"
+  },
   "ruleMode": {
     "label": "Barrier mode",
     "descriptions": {
-      "review_with_hold": "An order this barrier stops waits for operator review with its funds held. Confirming reruns pre-trade checks without a second hold. The order proceeds if it passes and keeps waiting with its hold if it fails. Canceling releases the hold.",
+      "review_with_hold": "An order this barrier stops waits for your decision with its funds held.",
       "reject": "An order this barrier stops is refused.",
-      "review_without_hold": "An order this barrier stops waits for operator review. No funds are held and the order stays unsent until confirmation."
+      "review_without_hold": "An order this barrier stops waits for your decision with no funds held."
     }
   },
   "spotFundsMode": {
+    "returnToEnforceNote": "Balances stay as they are, including negative ones, and orders that need funds against them are refused. Buying back an open short can take available funds below zero.",
     "modes": {
       "enforce": {
         "title": "Check funds",
-        "description": "Refuses an order that needs more funds than the account holds. Switching back to this mode keeps balances as they are, including negative balances, and refuses orders that need funds against them."
+        "description": "An order with insufficient funds is refused."
       },
       "review_with_hold": {
         "title": "Review with hold",
-        "description": "An order with insufficient funds waits for operator review. The full amount is held while the order waits, so available funds can go negative. The hold remains in place after confirmation."
+        "description": "The order waits for your decision with the full amount held, and the hold stays after confirmation. Available funds can go negative."
       },
       "review_without_hold": {
         "title": "Review without hold",
-        "description": "An order with insufficient funds waits for operator review without holding funds. After confirmation, the order is accounted for even if available funds go negative."
+        "description": "The order waits for your decision with nothing held. After confirmation, available funds can go negative."
       },
       "track_only": {
         "title": "Accounting without blocking",
-        "description": "Orders pass from zero and are accounted; only the refusal for insufficient funds is lifted. Balances and positions may go negative. Accounting and every policy you set - P&L bounds, rate and order size - keep working and still stop trading. Accounting starts from zero - only orders through Officer count; venue positions are not imported."
+        "description": "Missing funds do not stop the order, a short sale included, and it is accounted for; other limits still apply. Balances and positions can go negative. Accounting starts from zero: only orders through Officer and what is recorded in it count, and venue positions are not imported."
       }
     },
     "loadError": "Could not load Spot Funds limit mode",
@@ -33,7 +46,7 @@
     }
   },
   "title": "Policies",
-  "intro": "Relational risk-policy barriers persisted in the control plane and applied to the OpenPit engine per policy. Each row is one barrier for a target.",
+  "intro": "Set and review risk barriers for orders, positions, and P&L.",
   "addPolicy": "Add policy",
   "wikiDetails": "Details",
   "picker": {
@@ -55,9 +68,7 @@
   },
   "filter": {
     "account": "Filter by account",
-    "accountPlaceholder": "acc-1",
     "asset": "Filter by asset",
-    "assetPlaceholder": "AAPL",
     "policy": "Filter by policy",
     "allPolicies": "All policies",
     "advancedDescription": "Filter by policy kind and numeric barrier values. Account and asset filters stay online in the filter bar."
@@ -77,12 +88,12 @@
     "values": "Values",
     "actions": "Actions",
     "columnDescriptions": {
-      "policy": "This column shows the risk policy applied by the barrier.",
-      "scope": "This column shows whether the barrier applies globally, to a group, account, asset, or combined target.",
-      "account": "This column shows the account or account group targeted by the barrier when that axis is present.",
-      "asset": "This column shows the asset or account currency targeted by the barrier when that axis is present.",
-      "values": "This column shows the configured numeric or duration values for the policy barrier.",
-      "actions": "This column contains row actions for sharing, editing, and deleting the barrier."
+      "policy": "Risk check this barrier applies, such as a rate limit, an order size limit, or a P&L kill switch.",
+      "scope": "Orders covered by the barrier. A global barrier applies across accounts and assets.",
+      "account": "Account or group covered by the barrier. A dash means the scope names neither.",
+      "asset": "Asset or account currency selected by the scope. A dash means the scope specifies neither.",
+      "values": "Values set for the barrier, such as thresholds, the order-counting window, or the mode.",
+      "actions": "Actions for sharing, editing, and deleting the barrier."
     },
     "edit": "Edit",
     "editAriaLabel": "Edit policy barrier",
@@ -119,12 +130,8 @@
     "policy": "Policy",
     "scope": "Scope",
     "account": "Account",
-    "accountPlaceholder": "acc-1",
     "accountGroup": "Account group",
-    "accountGroupPlaceholder": "desk-a",
     "asset": "Asset",
-    "assetPlaceholder": "AAPL",
-    "currencyPlaceholder": "USD",
     "accountCurrencyHint": "Currency is taken from the account.",
     "accountCurrencyMissingHint": "The account has no currency. Set a currency on the account or its group before adding a P&L bound.",
     "pnlAccountBoundsFootnote": "At least one P&L bound is required.",
@@ -133,8 +140,14 @@
     "atLeastOneFootnote": "At least one value is required.",
     "pnlBoundsFootnote": "Currency and at least one P&L bound are required.",
     "modeFootnote": "A mode is required.",
-    "fxFailSafeNote": "FX fail-safe: an account under P&L control is blocked when a required input is missing, for example an FX quote needed to value realized P&L in the account currency. FX is required only when needed, not for assets already in the account currency and not for accounts outside P&L control.",
-    "positionFailSafeNote": "Price fail-safe: an account under P&L control is blocked when a required input is missing, for example the current price of a held asset or an FX quote needed to value the open position in the account currency. FX is required only when needed, not for assets already in the account currency and not for accounts outside P&L control.",
+    "fxFailSafeTitle": "FX fail-safe:",
+    "fxFailSafeNote": "trades, commissions and short proceeds in an asset other than the account currency need a quote to it. Without the quote the P&L calculation stops and the account can be blocked. Add the quotes under Market data before setting a bound.",
+    "heldWithoutQuoteRealized": "Held assets without a quote now: {{pairs}}. Settling a trade or a commission in one of them, or covering a short position whose proceeds are in one of them, can stop the P&L calculation of the account, and this bound then blocks it. First add the pairs to a source under Market data and restart the feeds.",
+    "heldWithoutQuoteOpen": "Held assets without a quote now: {{pairs}}. While the quote is missing, this bound can block an account with an open position in one of them. A short position whose proceeds are in one of them counts too. First add the pairs to a source under Market data and restart the feeds.",
+    "heldQuotesPartlyChecked": "Only the first {{checked}} of {{total}} balances were checked.",
+    "heldQuotesNotChecked": "Not every held asset was checked for quotes: {{error}}",
+    "positionFailSafeTitle": "Price fail-safe:",
+    "positionFailSafeNote": "an account under P&L control is blocked when a required input is missing, for example the current price of a held asset or an FX quote needed to value the open position in the account currency.",
     "save": "Save"
   },
   "duration": {

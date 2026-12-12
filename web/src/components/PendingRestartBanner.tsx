@@ -23,11 +23,13 @@ import { useMarketData } from "@/api/useMarketData";
 import { Notice } from "@/components/Notice";
 import { CompactStaleState } from "@/components/PageStates";
 import { Button } from "@/components/ui/button";
-import { useOfficerApi } from "@/framework";
+import { useCan, useOfficerApi } from "@/framework";
 
 export function PendingRestartBanner() {
   const { t } = useTranslation("marketData");
-  const { load, reload } = useMarketData();
+  const can = useCan();
+  const canList = can("market-data.list.get");
+  const { load, reload } = useMarketData(canList);
   const { restartMarketData } = useOfficerApi();
   const [busy, setBusy] = useState(false);
 
@@ -51,18 +53,20 @@ export function PendingRestartBanner() {
       icon={Info}
       title={t("restart.requiredTitle")}
       action={
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            void restart();
-          }}
-          disabled={busy}
-        >
-          <RotateCcw />
-          {t("restart.button")}
-        </Button>
+        can("market-data.restart.post") && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void restart();
+            }}
+            disabled={busy}
+          >
+            <RotateCcw />
+            {t("restart.button")}
+          </Button>
+        )
       }
     >
       <p>{t("restart.requiredDetail")}</p>

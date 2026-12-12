@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -424,7 +425,7 @@ func TestDeleteAssetForceRebuildsWithoutCascadedRuntimeRows(t *testing.T) {
 	var rebuilt engine.Snapshot
 	n.build = fakeBuild(next, &rebuilt)
 
-	err = n.DeleteAsset(ctx, asset, false, testCaller)
+	err = n.DeleteAsset(ctx, NewMutationKey(), asset, false, testCaller)
 	if !errors.Is(err, domain.ErrHasDependents) {
 		t.Fatalf("DeleteAsset(no force) = %v, want ErrHasDependents", err)
 	}
@@ -433,7 +434,7 @@ func TestDeleteAssetForceRebuildsWithoutCascadedRuntimeRows(t *testing.T) {
 			n.currentEngine(), old.running)
 	}
 
-	if err := n.DeleteAsset(ctx, asset, true, testCaller); err != nil {
+	if err := n.DeleteAsset(ctx, NewMutationKey(), asset, true, testCaller); err != nil {
 		t.Fatalf("DeleteAsset(force): %v", err)
 	}
 	if _, ok, getErr := n.realm.GetAsset(ctx, asset); getErr != nil || ok {
@@ -507,7 +508,7 @@ func TestDeleteAssetForceFailureKeepsStoreAndOldEngine(t *testing.T) {
 			seedAssetPnlBound(t, n, "AAPL")
 
 			next, want := test.run(n)
-			err := n.DeleteAsset(ctx, "AAPL", true, testCaller)
+			err := n.DeleteAsset(ctx, NewMutationKey(), "AAPL", true, testCaller)
 			if err == nil || (!errors.Is(err, want) &&
 				!strings.Contains(err.Error(), want.Error())) {
 				t.Fatalf("DeleteAsset(force) = %v, want %v", err, want)
@@ -530,6 +531,44 @@ func TestDeleteAssetForceFailureKeepsStoreAndOldEngine(t *testing.T) {
 	}
 }
 
+func TestDeleteProceedsCurrencyBeforeBuild(t *testing.T) {
+	ctx := t.Context()
+	n := newAssetDeleteTestNode(t, newFakeEngine())
+	if _, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "C"}, testCaller); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	n.build = func(engine.Snapshot) (engine.Engine, error) {
+		calls++
+		return nil, errors.New("unexpected build")
+	}
+	for i, code := range []domain.AccountID{"archived", "active"} {
+		account := domain.Account{Code: code, Archived: i == 0}
+		if i == 1 {
+			account.Currency = "C"
+		}
+		if _, err := n.realm.CreateAccount(ctx, account); err != nil {
+			t.Fatal(err)
+		}
+		if err := n.realm.UpsertBalance(ctx, domain.Balance{Account: code, Asset: "C", Available: "-1", Held: "0", Incoming: "0",
+			ShortProceeds: []domain.ShortProceeds{{Currency: "C", Amount: "2"}}}); err != nil {
+			t.Fatal(err)
+		}
+		want := []domain.DependentCount{{Kind: "balance_short_proceeds", Count: i + 1}}
+		if i == 1 {
+			want = append([]domain.DependentCount{{Kind: "account_currency", Count: 1}}, want...)
+		}
+		err := n.DeleteAsset(ctx, NewMutationKey(), "C", true, testCaller)
+		var deps domain.HasDependentsError
+		if !errors.As(err, &deps) || !slices.Equal(deps.Dependents, want) || calls != 0 {
+			t.Fatalf("want %v before build, got %v calls=%d err=%v", want, deps.Dependents, calls, err)
+		}
+		if err := n.DeleteAsset(ctx, NewMutationKey(), "C", true, agentCaller); !errors.Is(err, domain.ErrLoosening) {
+			t.Fatalf("tighten-only force: %v", err)
+		}
+	}
+}
+
 func TestDeleteAssetForceRejectsCurrencyDependentsBeforeBuild(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -543,9 +582,9 @@ func TestDeleteAssetForceRejectsCurrencyDependentsBeforeBuild(t *testing.T) {
 			arrange: func(t *testing.T, n *localNode) {
 				t.Helper()
 				if _, err := n.CreateAccount(
-					context.Background(),
+					context.Background(), NewMutationKey(),
 					domain.Account{Code: "currency-account", Currency: "AAPL"},
-					testCaller,
+					testCaller, domain.MissingAssetCreate,
 				); err != nil {
 					t.Fatalf("CreateAccount: %v", err)
 				}
@@ -557,9 +596,9 @@ func TestDeleteAssetForceRejectsCurrencyDependentsBeforeBuild(t *testing.T) {
 			arrange: func(t *testing.T, n *localNode) {
 				t.Helper()
 				if _, err := n.CreateGroup(
-					context.Background(),
+					context.Background(), NewMutationKey(),
 					domain.AccountGroup{Code: "currency-group", Currency: "AAPL"},
-					testCaller,
+					testCaller, domain.MissingAssetCreate,
 				); err != nil {
 					t.Fatalf("CreateGroup: %v", err)
 				}
@@ -571,7 +610,7 @@ func TestDeleteAssetForceRejectsCurrencyDependentsBeforeBuild(t *testing.T) {
 			arrange: func(t *testing.T, n *localNode) {
 				t.Helper()
 				if err := n.SetDefaultGroupCurrency(
-					context.Background(), "AAPL", testCaller,
+					context.Background(), NewMutationKey(), "AAPL", testCaller, domain.MissingAssetCreate,
 				); err != nil {
 					t.Fatalf("SetDefaultGroupCurrency: %v", err)
 				}
@@ -589,7 +628,7 @@ func TestDeleteAssetForceRejectsCurrencyDependentsBeforeBuild(t *testing.T) {
 				return nil, errors.New("asset delete build must not run")
 			}
 
-			err := n.DeleteAsset(ctx, "AAPL", true, testCaller)
+			err := n.DeleteAsset(ctx, NewMutationKey(), "AAPL", true, testCaller)
 			var dependentErr domain.HasDependentsError
 			if !errors.Is(err, domain.ErrHasDependents) ||
 				!errors.As(err, &dependentErr) {
@@ -627,11 +666,11 @@ func TestLocalNode_DeleteAssetRemovesLiveResolver(t *testing.T) {
 		quote   string           = "USD"
 	)
 
-	if _, err := n.CreateAccount(ctx, testAccount(account), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(account), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	if err := n.DeleteAsset(ctx, asset, false, testCaller); err != nil {
+	if err := n.DeleteAsset(ctx, NewMutationKey(), asset, false, testCaller); err != nil {
 		t.Fatalf("DeleteAsset: %v", err)
 	}
 	_, err := n.CheckOrder(ctx, domain.OrderProbe{
@@ -657,7 +696,7 @@ func TestLocalNode_CreateAssetResolverFailureRollbackIsUnclassified(
 	fatalCalls := 0
 	n.fatal = func(error) { fatalCalls++ }
 
-	_, err := n.CreateAsset(ctx, domain.Asset{Code: "GOLD"}, testCaller)
+	_, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 	assertInternalAssetFailureUnclassified(
 		t,
 		err,
@@ -706,7 +745,7 @@ func TestLocalNode_CreateAssetResolverFailureReconciliationIsUnclassified(
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
 
-	_, err := n.CreateAsset(ctx, domain.Asset{Code: "GOLD"}, testCaller)
+	_, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 	assertInternalAssetFailureUnclassified(
 		t,
 		err,
@@ -743,7 +782,7 @@ func TestLocalNode_RenameAssetResolverFailureRollbackIsUnclassified(
 	eng := newFakeEngine()
 	n, st := newTestNode(t, eng)
 	if _, err := n.CreateAsset(
-		ctx,
+		ctx, NewMutationKey(),
 		domain.Asset{Code: "GOLD"},
 		testCaller,
 	); err != nil {
@@ -758,7 +797,7 @@ func TestLocalNode_RenameAssetResolverFailureRollbackIsUnclassified(
 	fatalCalls := 0
 	n.fatal = func(error) { fatalCalls++ }
 	_, err := n.UpdateAsset(
-		ctx,
+		ctx, NewMutationKey(),
 		"GOLD",
 		domain.Asset{Code: "GOLDX"},
 		testCaller,
@@ -799,7 +838,7 @@ func TestLocalNode_RenameAssetResolverFailureReconciliationIsUnclassified(
 	eng := newFakeEngine()
 	n := newTestNodeWithStore(t, st, eng, failOnFatal(t))
 	if _, err := n.CreateAsset(
-		ctx,
+		ctx, NewMutationKey(),
 		domain.Asset{Code: "GOLD"},
 		testCaller,
 	); err != nil {
@@ -819,7 +858,7 @@ func TestLocalNode_RenameAssetResolverFailureReconciliationIsUnclassified(
 	n.fatal = func(err error) { fatalErr = err }
 
 	_, err := n.UpdateAsset(
-		ctx,
+		ctx, NewMutationKey(),
 		"GOLD",
 		domain.Asset{Code: "GOLDX"},
 		testCaller,
@@ -856,12 +895,12 @@ func TestLocalNode_CommittedAssetDeleteResolverFailureReconciles(t *testing.T) {
 	current := newFakeEngine()
 	current.enforceResolver = true
 	n := newAssetDeleteTestNode(t, current)
-	deleted, err := n.CreateAsset(ctx, domain.Asset{Code: "GOLD"}, testCaller)
+	deleted, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset(GOLD): %v", err)
 	}
 	surviving, err := n.CreateAsset(
-		ctx,
+		ctx, NewMutationKey(),
 		domain.Asset{Code: "SILVER"},
 		testCaller,
 	)
@@ -878,7 +917,7 @@ func TestLocalNode_CommittedAssetDeleteResolverFailureReconciles(t *testing.T) {
 	n.build = fakeBuild(next, &snapshot)
 	fatalCalls := 0
 	n.fatal = func(error) { fatalCalls++ }
-	err = n.DeleteAsset(ctx, deleted.Code, false, testCaller)
+	err = n.DeleteAsset(ctx, NewMutationKey(), deleted.Code, false, testCaller)
 	if err == nil || !strings.Contains(err.Error(), "resolver removal failed:") {
 		t.Fatalf("DeleteAsset = %v, want resolver removal failure", err)
 	}
@@ -987,7 +1026,7 @@ func TestLocalNode_CommittedAssetDeleteResolverFailureRebuildFailureFatals(t *te
 	current := newFakeEngine()
 	current.enforceResolver = true
 	n := newAssetDeleteTestNode(t, current)
-	deleted, err := n.CreateAsset(ctx, domain.Asset{Code: "GOLD"}, testCaller)
+	deleted, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset: %v", err)
 	}
@@ -1007,7 +1046,7 @@ func TestLocalNode_CommittedAssetDeleteResolverFailureRebuildFailureFatals(t *te
 		fatalErr = err
 	}
 
-	err = n.DeleteAsset(ctx, deleted.Code, false, testCaller)
+	err = n.DeleteAsset(ctx, NewMutationKey(), deleted.Code, false, testCaller)
 	if err == nil || !strings.Contains(err.Error(), "rebuild engine from current store:") {
 		t.Fatalf("DeleteAsset = %v, want rebuild failure", err)
 	}
@@ -1105,12 +1144,12 @@ func TestLocalNode_CommittedAssetDeleteResolverFailureAuditFailureReconcilesBefo
 	current := newFakeEngine()
 	current.enforceResolver = true
 	n := newTestNodeWithStore(t, st, current, failOnFatal(t))
-	deleted, err := n.CreateAsset(ctx, domain.Asset{Code: "GOLD"}, testCaller)
+	deleted, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset(GOLD): %v", err)
 	}
 	surviving, err := n.CreateAsset(
-		ctx,
+		ctx, NewMutationKey(),
 		domain.Asset{Code: "SILVER"},
 		testCaller,
 	)
@@ -1132,7 +1171,7 @@ func TestLocalNode_CommittedAssetDeleteResolverFailureAuditFailureReconcilesBefo
 		fatalErr = err
 	}
 
-	err = n.DeleteAsset(ctx, deleted.Code, false, testCaller)
+	err = n.DeleteAsset(ctx, NewMutationKey(), deleted.Code, false, testCaller)
 	if !errors.Is(err, auditErr) {
 		t.Fatalf("DeleteAsset = %v, want audit failure", err)
 	}
@@ -1225,12 +1264,12 @@ func TestLocalNode_CommittedAssetDeleteResolverFailureReconciledAuditFailureIsRe
 	current := newFakeEngine()
 	current.enforceResolver = true
 	n := newTestNodeWithStore(t, st, current, failOnFatal(t))
-	deleted, err := n.CreateAsset(ctx, domain.Asset{Code: "GOLD"}, testCaller)
+	deleted, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset(GOLD): %v", err)
 	}
 	surviving, err := n.CreateAsset(
-		ctx,
+		ctx, NewMutationKey(),
 		domain.Asset{Code: "SILVER"},
 		testCaller,
 	)
@@ -1250,7 +1289,7 @@ func TestLocalNode_CommittedAssetDeleteResolverFailureReconciledAuditFailureIsRe
 		fatalCalls++
 	}
 
-	err = n.DeleteAsset(ctx, deleted.Code, false, testCaller)
+	err = n.DeleteAsset(ctx, NewMutationKey(), deleted.Code, false, testCaller)
 	if err == nil ||
 		!strings.Contains(err.Error(), "engine resolver was reconciled") {
 		t.Fatalf("DeleteAsset = %v, want successful reconciliation diagnostic", err)
@@ -1363,7 +1402,7 @@ func TestLocalNode_CommittedAssetDeleteResolverAndAuditRebuildFailureFatalsOnce(
 	current := newFakeEngine()
 	current.enforceResolver = true
 	n := newTestNodeWithStore(t, st, current, failOnFatal(t))
-	deleted, err := n.CreateAsset(ctx, domain.Asset{Code: "GOLD"}, testCaller)
+	deleted, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset: %v", err)
 	}
@@ -1382,7 +1421,7 @@ func TestLocalNode_CommittedAssetDeleteResolverAndAuditRebuildFailureFatalsOnce(
 		fatalErr = err
 	}
 
-	err = n.DeleteAsset(ctx, deleted.Code, false, testCaller)
+	err = n.DeleteAsset(ctx, NewMutationKey(), deleted.Code, false, testCaller)
 	if !errors.Is(err, auditErr) {
 		t.Fatalf("DeleteAsset = %v, want audit failure", err)
 	}
@@ -1432,7 +1471,7 @@ func TestLocalNode_DeleteAssetAuditSurvivesRequestCancellation(t *testing.T) {
 		return probe
 	})
 	n := newTestNodeWithStore(t, st, eng, failOnFatal(t))
-	asset, err := n.CreateAsset(context.Background(), domain.Asset{Code: "GOLD"}, testCaller)
+	asset, err := n.CreateAsset(context.Background(), NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset: %v", err)
 	}
@@ -1442,7 +1481,7 @@ func TestLocalNode_DeleteAssetAuditSurvivesRequestCancellation(t *testing.T) {
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
 
-	if err := n.DeleteAsset(ctx, asset.Code, false, testCaller); err != nil {
+	if err := n.DeleteAsset(ctx, NewMutationKey(), asset.Code, false, testCaller); err != nil {
 		t.Fatalf("DeleteAsset after request cancellation: %v", err)
 	}
 	if ctx.Err() == nil {
@@ -1491,13 +1530,13 @@ func TestLocalNode_DeleteAssetAuditFailureFatals(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 
 	n := newTestNodeWithStore(t, st, newFakeEngine(), failOnFatal(t))
-	asset, err := n.CreateAsset(ctx, domain.Asset{Code: "GOLD"}, testCaller)
+	asset, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset: %v", err)
 	}
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
-	if err := n.DeleteAsset(ctx, asset.Code, false, testCaller); !errors.Is(err, auditErr) {
+	if err := n.DeleteAsset(ctx, NewMutationKey(), asset.Code, false, testCaller); !errors.Is(err, auditErr) {
 		t.Fatalf("DeleteAsset = %v, want audit failure", err)
 	}
 	if !errors.Is(fatalErr, auditErr) {
@@ -1516,14 +1555,14 @@ func TestLocalNode_DeleteAssetAllowsRecreationWithNewEngineID(t *testing.T) {
 	eng.enforceResolver = true
 	n := newAssetDeleteTestNode(t, eng)
 
-	deleted, err := n.CreateAsset(ctx, domain.Asset{Code: "GOLD"}, testCaller)
+	deleted, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset: %v", err)
 	}
-	if err := n.DeleteAsset(ctx, deleted.Code, false, testCaller); err != nil {
+	if err := n.DeleteAsset(ctx, NewMutationKey(), deleted.Code, false, testCaller); err != nil {
 		t.Fatalf("DeleteAsset: %v", err)
 	}
-	recreated, err := n.CreateAsset(ctx, domain.Asset{Code: deleted.Code}, testCaller)
+	recreated, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: deleted.Code}, testCaller)
 	if err != nil {
 		t.Fatalf("recreate asset: %v", err)
 	}
@@ -1542,23 +1581,23 @@ func TestLocalNode_DeleteAssetAllowsOrderAutoCreation(t *testing.T) {
 	eng.enforceResolver = true
 	n := newAssetDeleteTestNode(t, eng)
 	const account domain.AccountID = "asset-autocreate-account"
-	deleted, err := n.CreateAsset(ctx, domain.Asset{Code: "GOLD"}, testCaller)
+	deleted, err := n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 	if err != nil {
 		t.Fatalf("CreateAsset(GOLD): %v", err)
 	}
 
-	if _, err := n.CreateAccount(ctx, testAccount(account), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(account), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	if err := n.DeleteAsset(ctx, deleted.Code, false, testCaller); err != nil {
+	if err := n.DeleteAsset(ctx, NewMutationKey(), deleted.Code, false, testCaller); err != nil {
 		t.Fatalf("DeleteAsset: %v", err)
 	}
 
-	order, err := n.SubmitOrder(ctx, domain.Order{
+	order, err := n.SubmitOrder(ctx, NewMutationKey(), domain.Order{
 		Account:   account,
 		BaseAsset: "GOLD", QuoteAsset: "USD", Side: domain.OrderSideBuy,
 		AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "1",
-	}, domain.MissingAccountReject, testCaller)
+	}, domain.MissingAccountReject, testCaller, nil)
 	if err != nil {
 		t.Fatalf("SubmitOrder: %v", err)
 	}
@@ -1600,7 +1639,7 @@ func TestLocalNode_RefusedAssetDeleteDoesNotTouchLiveResolver(t *testing.T) {
 		asset   string           = "EUR"
 	)
 
-	if _, err := n.CreateAccount(ctx, testAccount(account), testCaller); err != nil {
+	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(account), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	if err := n.realm.UpsertBalance(ctx, domain.Balance{
@@ -1619,7 +1658,7 @@ func TestLocalNode_RefusedAssetDeleteDoesNotTouchLiveResolver(t *testing.T) {
 	deleteDone := make(chan struct{})
 	go func() {
 		defer close(deleteDone)
-		deleteResult <- n.DeleteAsset(ctx, asset, false, testCaller)
+		deleteResult <- n.DeleteAsset(ctx, NewMutationKey(), asset, false, testCaller)
 	}()
 	released := false
 	defer func() {
@@ -1745,7 +1784,7 @@ func TestLocalNode_RefusedAssetDeleteKeepsConcurrentQuoteConsistent(t *testing.T
 	deleteDone := make(chan struct{})
 	go func() {
 		defer close(deleteDone)
-		deleteResult <- n.DeleteAsset(ctx, instrument.BaseAsset, false, testCaller)
+		deleteResult <- n.DeleteAsset(ctx, NewMutationKey(), instrument.BaseAsset, false, testCaller)
 	}()
 	released := false
 	defer func() {

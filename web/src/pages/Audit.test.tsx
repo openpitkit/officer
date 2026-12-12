@@ -17,11 +17,16 @@
 
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithApi as render } from "@/test/apiClient";
+import {
+  limitedAccountVisibility,
+  renderWithApi as render,
+  type RenderWithApiOptions,
+} from "@/test/apiClient";
 import {
   filterSetShare,
   shareLinkParams,
   skeletonColumns,
+  reopenFilterLink,
 } from "@/test/pageHelpers";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
@@ -117,8 +122,11 @@ function lastAuditFilter(): AuditFilter | undefined {
   return calls[calls.length - 1]?.[0];
 }
 
-function renderAudit(initialEntry = "/audit") {
-  render(
+function renderAudit(
+  initialEntry = "/audit",
+  options: RenderWithApiOptions = {},
+) {
+  return render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
         <DisplayPreferencesProvider
@@ -133,6 +141,7 @@ function renderAudit(initialEntry = "/audit") {
         </DisplayPreferencesProvider>
       </ThemeProvider>
     </I18nextProvider>,
+    options,
   );
 }
 
@@ -245,6 +254,15 @@ describe("Audit share filter set", () => {
       value: { writeText },
     });
     renderAudit();
+    expect(
+      screen.getByRole("link", {
+        name: "Video guide on YouTube: who changed what and why",
+      }).nextElementSibling,
+    ).toBe(
+      screen.getByRole("button", {
+        name: /copy a link to the current filter set/i,
+      }),
+    );
 
     await user.type(
       screen.getByPlaceholderText(/filter by account/i),
@@ -325,6 +343,43 @@ describe("Audit empty state", () => {
   });
 });
 
+it("applies the menu above the table to the decimals of a detail", async () => {
+  const user = userEvent.setup();
+  useAuditPageMock.mockReturnValue(
+    auditPage([
+      {
+        ...sampleEntry,
+        action: "execution_report",
+        detail: {
+          text: "",
+          code: "execution_report",
+          params: {
+            order: "ord-1.2345",
+            account: "desk-alpha",
+            base: "BTC",
+            quote: "USD",
+            qty: "1.98765",
+            leavesQty: "0.5",
+            status: "partially_filled",
+            blocks: "0",
+          },
+          fields: [{ name: "preReportReserveQty", value: "2.98765" }],
+        },
+      },
+    ]),
+  );
+  renderAudit();
+  await user.click(
+    await screen.findByRole("button", { name: "Decimals: all" }),
+  );
+  await user.click(screen.getByRole("menuitemradio", { name: "2" }));
+  expect(
+    screen.getByText(
+      "Execution report for order ord-1.2345, account desk-alpha, BTC/USD: qty 1.98, remaining 0.50, Partially filled, blocks: 0 pre-report reserve=2.98",
+    ),
+  ).toBeVisible();
+});
+
 describe("Audit action tones", () => {
   it("marks drop-copy submissions as dangerous", async () => {
     useAuditPageMock.mockReturnValue(
@@ -349,6 +404,23 @@ describe("Audit action tones", () => {
     );
   });
 });
+
+it.each([
+  ["panel", "Panel"],
+  ["mcp", "MCP"],
+] as const)(
+  "uses a neutral badge for the %s audit source",
+  async (source, label) => {
+    useAuditPageMock.mockReturnValue(auditPage([{ ...sampleEntry, source }]));
+    renderAudit();
+
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText(label)).toHaveClass(
+      badgeVariants({ variant: "neutral" }),
+      { exact: true },
+    );
+  },
+);
 
 /** The account and group surfaces of the page, each null when absent. */
 async function accountSurfaces(accountTitle: string) {
@@ -375,6 +447,41 @@ function loadingSkeletonColumns(): number {
 }
 
 describe("Audit with accounts shown", () => {
+  it("keeps an unlisted account local and accepts a server-listed account", async () => {
+    const fetchAccounts = vi.fn().mockResolvedValue([{ code: "desk-alpha" }]);
+    renderAudit("/audit", {
+      auth: { visibility: limitedAccountVisibility },
+      api: { fetchAccounts },
+    });
+
+    const input = screen.getByPlaceholderText("Filter by account…");
+    const pin = screen.getByRole("button", { name: /global account filter/i });
+    fireEvent.change(input, { target: { value: "desk-a" } });
+
+    await waitFor(() => expect(lastAuditFilter()?.account).toBe("desk-a"));
+    expect(fetchAccounts).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "desk-a" }),
+      expect.any(AbortSignal),
+    );
+    expect(pin).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "desk-alpha" } });
+    expect(pin).toBeEnabled();
+    fireEvent.click(pin);
+    expect(pin).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("does not fetch account suggestions for an unrestricted draft", async () => {
+    const fetchAccounts = vi.fn().mockResolvedValue([]);
+    renderAudit("/audit", { api: { fetchAccounts } });
+    fireEvent.change(screen.getByPlaceholderText("Filter by account…"), {
+      target: { value: "desk-a" },
+    });
+
+    await waitFor(() => expect(lastAuditFilter()?.account).toBe("desk-a"));
+    expect(fetchAccounts).not.toHaveBeenCalled();
+  });
+
   it("shows the account column, account and group filters and global toggle", async () => {
     renderAudit();
 
@@ -458,4 +565,211 @@ describe("Audit with accounts hidden", () => {
   it("loads with a skeleton column per visible column", () => {
     expect(loadingSkeletonColumns()).toBe(6);
   });
+});
+
+describe("Audit under split rights", () => {
+  const loading = {
+    load: { state: "loading", data: null, error: null },
+    reload: vi.fn(),
+  } as const;
+
+  it("sends no list request and shows no table, filters, pager or refresh while the list route is denied", () => {
+    renderAudit("/audit", { auth: { can: (id) => id !== "audit.list.get" } });
+
+    expect(useAuditPageMock.mock.lastCall?.[1]).toBe(false);
+    expect(screen.queryByText("blocked desk-alpha")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Filter by event type" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText("Filter by account…"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "Page size" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Refresh" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("status", { busy: true }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the table without the type filter or a skeleton while only the catalogue is denied", () => {
+    useAuditActionsMock.mockReturnValue(loading);
+    renderAudit("/audit", {
+      auth: { can: (id) => id !== "audit.actions.get" },
+    });
+
+    expect(useAuditActionsMock.mock.lastCall?.[0]).toBe(false);
+    expect(useAuditPageMock.mock.lastCall?.[1]).toBe(true);
+    expect(screen.getByText("blocked desk-alpha")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("status", { busy: true }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Filter by event type" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText("Filter by account…"),
+    ).toBeInTheDocument();
+    expect(lastAuditFilter()).toMatchObject({
+      category: "control",
+      actions: undefined,
+    });
+  });
+
+  it("still waits on an allowed catalogue before showing the table", () => {
+    useAuditActionsMock.mockReturnValue(loading);
+    renderAudit();
+
+    expect(screen.queryByText("blocked desk-alpha")).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { busy: true })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Filter by event type" }),
+    ).toBeDisabled();
+  });
+});
+
+it.each(["category=no", "atMode=eq"])(
+  "blocks audit for %s until reset",
+  async (query) => {
+    const user = userEvent.setup();
+    renderAudit("/audit?" + query);
+    expect(
+      await screen.findByText(/Unknown filter in this link/),
+    ).toBeVisible();
+    expect(useAuditPageMock.mock.calls.at(-1)?.[1]).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+    expect(useAuditPageMock.mock.calls.at(-1)?.[1]).toBe(true);
+  },
+);
+
+it("leaves refused category unselected until Control plane is chosen", async () => {
+  const user = userEvent.setup();
+  renderAudit("/audit?category=bad");
+  await user.click(
+    screen.getByRole("button", { name: "Filter by event type" }),
+  );
+  expect(
+    screen.queryAllByRole("menuitemcheckbox", { checked: true }),
+  ).toHaveLength(0);
+  await user.click(
+    screen.getByRole("menuitemcheckbox", { name: "Control plane" }),
+  );
+  await user.keyboard("{Escape}");
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+  expect(lastAuditFilter()?.category).toBe("control");
+});
+
+it("link recovery withholds sharing until reset", async () => {
+  const user = userEvent.setup();
+  renderAudit("/audit?category=bad");
+  const share = () =>
+    screen.queryByRole("button", {
+      name: /copy a link to the current filter set/i,
+    });
+  expect(share()).toBeNull();
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(share()).toBeVisible();
+});
+
+it("keeps audit rows while typing time and clears time immediately", () => {
+  useAuditPageMock.mockImplementation((_, enabled) =>
+    enabled
+      ? auditPage([sampleEntry])
+      : {
+          load: { state: "loading", data: null, error: null },
+          reload: vi.fn(),
+        },
+  );
+  const initial = "2026-01-01T12:00";
+  renderAudit("/audit?atMode=before&atMax=" + initial);
+  const field = screen.getByDisplayValue(initial);
+  fireEvent.change(field, { target: { value: "2026-01-02T12:00" } });
+  expect(screen.getByText("blocked desk-alpha")).toBeVisible();
+  expect(lastAuditFilter()?.atMax).toBe(new Date(initial).toISOString());
+  fireEvent.change(field, { target: { value: "" } });
+  expect(useAuditPageMock.mock.lastCall?.[1]).toBe(true);
+  expect(lastAuditFilter()?.atMax).toBeUndefined();
+  expect(lastAuditFilter()?.atMode).toBeUndefined();
+});
+
+it("link recovery never polls with a refused time operand after reset", async () => {
+  const user = userEvent.setup();
+  renderAudit("/audit?atMode=bad&atMin=2026-01-01T12%3A00");
+  expect(useAuditPageMock.mock.calls.at(-1)?.[1]).toBe(false);
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  await waitFor(() =>
+    expect(useAuditPageMock.mock.calls.at(-1)?.[1]).toBe(true),
+  );
+  const first = useAuditPageMock.mock.calls.find(([, enabled]) => enabled);
+  expect(first?.[0]?.atMode).toBeUndefined();
+  expect(first?.[0]?.atMin).toBeUndefined();
+});
+
+it("lets Audit confirm after for a refused time operator", async () => {
+  const user = userEvent.setup();
+  const min = "2026-01-01T12:00";
+  renderAudit("/audit?atMode=bogus&atMin=" + min);
+  expect(useAuditPageMock.mock.lastCall?.[1]).toBe(false);
+  const operator = screen.getByRole("combobox", { name: "Time" });
+  expect(operator.textContent).toBe("");
+  await user.click(operator);
+  await user.click(screen.getByRole("option", { name: /after/i }));
+  expect(useAuditPageMock.mock.lastCall?.[1]).toBe(true);
+  expect(lastAuditFilter()).toMatchObject({
+    atMode: "after",
+    atMin: new Date(min).toISOString(),
+  });
+});
+
+it.each([
+  "account=desk&actions=block&source=panel",
+  "group=desk-a&actions=block_group",
+  "asset=BTC&category=all&source=system&atMode=between&atMin=2026-01-01T10:00&atMax=2026-01-02T10:00",
+])("reopens the Audit share link for %s", (query) => {
+  reopenFilterLink(renderAudit, "/audit?" + query);
+});
+
+it("clears a refused source by choosing All sources", async () => {
+  const user = userEvent.setup();
+  renderAudit("/audit?source=bad");
+  const poll = useAuditPageMock;
+  expect(poll.mock.lastCall?.[1]).toBe(false);
+  const source = screen.getByRole("combobox", { name: "Source" });
+  expect(source.textContent).toBe("");
+  await user.click(source);
+  await user.click(screen.getByRole("option", { name: "All sources" }));
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+  expect(poll.mock.lastCall?.[1]).toBe(true);
+  expect(poll.mock.lastCall?.[0]?.source).toBeUndefined();
+});
+
+it("clears text before the first enabled audit request", () => {
+  const page = renderAudit(
+    "/audit?account=desk&group=ops&asset=BTC&actor=user&source=bad",
+  );
+  expect(useAuditPageMock.mock.lastCall?.[1]).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: /clear all filters/i }));
+  const first = useAuditPageMock.mock.calls.find(([, enabled]) => enabled);
+  expect(first?.[0]).toMatchObject({
+    account: undefined,
+    group: undefined,
+    asset: undefined,
+    actor: undefined,
+    actorMatch: undefined,
+  });
+  page.unmount();
+});
+
+it("gives the audit table the whole width", () => {
+  renderAudit();
+  expect(screen.getByRole("main").firstElementChild).not.toHaveClass(
+    "max-w-[var(--content-max)]",
+  );
 });

@@ -19,17 +19,20 @@ import { useState, type ComponentProps } from "react";
 
 import { RevealButton } from "@/components/RevealButton";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
 
 /**
  * A masked multiline secret field with a Show/Hide toggle, without autofill or
- * spell checking. It stays a textarea, which keeps the line breaks of a pasted
- * PEM key, and masks the characters with `-webkit-text-security` instead.
+ * spell checking. It stays a textarea, which keeps the line breaks of a pasted PEM key.
  */
 export function SecretTextarea(
   props: Omit<
     ComponentProps<typeof Textarea>,
-    "rows" | "className" | "autoComplete" | "autoCorrect" | "spellCheck"
+    | "masked"
+    | "rows"
+    | "className"
+    | "autoComplete"
+    | "autoCorrect"
+    | "spellCheck"
   >,
 ) {
   const [shown, setShown] = useState(false);
@@ -37,11 +40,9 @@ export function SecretTextarea(
     <div className="flex items-start gap-2">
       <Textarea
         {...props}
+        masked={!shown}
         rows={5}
-        className={cn(
-          "min-w-0 flex-1 resize-none font-mono text-xs",
-          !shown && "[-webkit-text-security:disc]",
-        )}
+        className="min-w-0 flex-1 resize-none font-mono text-xs"
         autoComplete="off"
         autoCorrect="off"
         spellCheck={false}

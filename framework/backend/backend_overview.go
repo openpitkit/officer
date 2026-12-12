@@ -31,7 +31,7 @@ import (
 type Counts struct {
 	// Accounts is the number of accounts.
 	Accounts int
-	// AccountsActive is the number of accounts that are not blocked.
+	// AccountsActive is the number of active accounts with no own or group block.
 	AccountsActive int
 	// Groups is the number of account groups.
 	Groups int
@@ -150,7 +150,7 @@ func (s *Service) Overview(ctx context.Context, since time.Time) (Overview, erro
 	blocks := domain.NewGroupBlockIndex(groups)
 	accountsActive := 0
 	for _, account := range accounts {
-		if !blocks.Resolve(account).Blocked {
+		if !account.Archived && !blocks.Resolve(account).Blocked {
 			accountsActive++
 		}
 	}

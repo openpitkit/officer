@@ -28,6 +28,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.openpit.dev/officer/accountmode"
 	"go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
@@ -36,7 +37,6 @@ import (
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
 	"go.openpit.dev/officer/framework/node"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
-	"go.openpit.dev/officer/internal/accountmode"
 )
 
 type followingLimitWriteSource struct {
@@ -45,14 +45,14 @@ type followingLimitWriteSource struct {
 
 func (s followingLimitWriteSource) PutOrderSizeLimit(
 	ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite,
-	missing domain.MissingAccountPolicy,
+	missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy,
 ) (domain.LimitOrderSize, error) {
-	stored, err := s.Source.PutOrderSizeLimit(ctx, limit, write, missing)
+	stored, err := s.Source.PutOrderSizeLimit(ctx, limit, write, missing, missingAsset)
 	if err != nil {
 		return domain.LimitOrderSize{}, err
 	}
 	limit.MaxQuantity = "5"
-	_, err = s.Source.PutOrderSizeLimit(ctx, limit, domain.LimitWriteChange, missing)
+	_, err = s.Source.PutOrderSizeLimit(ctx, limit, domain.LimitWriteChange, missing, missingAsset)
 	return stored, err
 }
 
@@ -82,10 +82,10 @@ type limitWriteDriver[Limit comparable] struct {
 	body func(Limit) map[string]any
 }
 
-// accepts requires the tool to answer text and the body
-// REST answers for want, which the service stores as the only barrier of the
+// accepts requires the tool to answer text and the body REST answers for want.
+// The service then stores want followed by kept as the only barriers of the
 // kind.
-func (d limitWriteDriver[Limit]) accepts(tool string, in map[string]any, text string, want Limit) {
+func (d limitWriteDriver[Limit]) accepts(tool string, in map[string]any, text string, want Limit, kept ...Limit) {
 	d.t.Helper()
 	res := callTool[map[string]any](d.t, d.src, tool, in)
 	if res.IsError {
@@ -94,8 +94,8 @@ func (d limitWriteDriver[Limit]) accepts(tool string, in map[string]any, text st
 	if got := summaryText(res.Content); got != text {
 		d.t.Fatalf("%s %v text = %q, want %q", tool, in, got, text)
 	}
-	if got := d.stored(); !slices.Equal(got, []Limit{want}) {
-		d.t.Fatalf("%s %v stored %+v, want %+v", tool, in, got, want)
+	if got, all := d.stored(), append([]Limit{want}, kept...); !slices.Equal(got, all) {
+		d.t.Fatalf("%s %v stored %+v, want %+v", tool, in, got, all)
 	}
 	assertResultBody(d.t, res.Wire, d.body(want))
 }
@@ -217,7 +217,7 @@ func TestMCPOrderSizeLimitModes(t *testing.T) {
 	review := domain.LimitOrderSize{
 		Mode: domain.RuleModeReviewWithoutHold, Scope: domain.ScopeBroker, MaxQuantity: "20",
 	}
-	if _, err := service.PutOrderSizeLimit(systemCtx(), review, domain.LimitWriteAdd, domain.MissingAccountReject); err != nil {
+	if _, err := service.PutOrderSizeLimit(systemCtx(), review, domain.LimitWriteAdd, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	driver := orderSizeLimitDriver(t, service, src)
@@ -314,6 +314,7 @@ func TestUpdateLimitRateOnControlPlane(t *testing.T) {
 		"spotFundsPnlBoundsLimits":           []any{},
 		"spotFundsUnrealizedPnlBoundsLimits": []any{},
 		"spotFundsTotalPnlBoundsLimits":      []any{},
+		"duplicateOrders":                    map[string]any{"enabled": false},
 		"spotFundsLimitModes":                []httpx.SpotFundsLimitModeLimitDTO{httpx.ToSpotFundsLimitModeLimitDTO(domain.LimitSpotFundsLimitMode{Scope: domain.ScopeGlobal, Mode: domain.SpotFundsLimitModeEnforce})},
 	}})
 }
@@ -324,7 +325,7 @@ func TestMCPGetLimitsCountingRuleModes(t *testing.T) {
 	t.Parallel()
 	service, src := controlPlaneTools(t)
 	ctx := systemCtx()
-	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk"}); err != nil {
+	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk"}, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.CreateAsset(ctx, domain.Asset{Code: "USD"}); err != nil {
@@ -333,12 +334,12 @@ func TestMCPGetLimitsCountingRuleModes(t *testing.T) {
 	for _, mode := range []domain.RuleMode{domain.RuleModeReject, domain.RuleModeReviewWithHold} {
 		if _, err := service.PutRateLimit(ctx, domain.LimitRate{
 			Mode: mode, Scope: domain.ScopeBroker, Window: time.Minute, MaxOrders: 10,
-		}, domain.LimitWriteAdd, domain.MissingAccountReject); err != nil {
+		}, domain.LimitWriteAdd, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := service.PutPositionLimit(ctx, domain.LimitPosition{
 			Mode: mode, Scope: domain.ScopeAccountAsset, Account: "desk", Asset: "USD", MaxPosition: "10",
-		}, domain.LimitWriteAdd, domain.MissingAccountReject); err != nil {
+		}, domain.LimitWriteAdd, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := service.PutSpotFundsPnlBoundsLimit(ctx, domain.LimitSpotFundsPnlBounds{
@@ -462,7 +463,7 @@ func TestUpdateLimitOrderSizeOnControlPlane(t *testing.T) {
 		if _, err := service.CreateAsset(systemCtx(), domain.Asset{Code: "USD"}); err != nil {
 			t.Fatalf("create asset USD: %v", err)
 		}
-		if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "acc-1", Currency: "USD"}); err != nil {
+		if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "acc-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("create account: %v", err)
 		}
 		size := orderSizeLimitDriver(t, service, src)
@@ -472,19 +473,39 @@ func TestUpdateLimitOrderSizeOnControlPlane(t *testing.T) {
 		}
 		size.accepts("add_limit", map[string]any{
 			"policy": "order_size_limit", "scope": "underlying_asset",
-			"asset": "USD", "maxQuantity": "2",
+			"missingAsset": "create", "asset": "USD", "maxQuantity": "2",
 		}, "order_size_limit underlying_asset added", assetCap)
 		size.refuses("add_limit", map[string]any{
 			"policy": "order_size_limit", "scope": "account_underlying_asset",
-			"account": "acc-1", "asset": "USD", "maxQuantity": "3", "missingAccount": "reject",
+			"account": "acc-1", "missingAsset": "create", "asset": "USD", "maxQuantity": "3", "missingAccount": "reject",
 		}, "loosening_refused", assetCap)
 	})
+}
+
+func TestDuplicateOrdersInAccountReads(t *testing.T) {
+	t.Parallel()
+	service, src := controlPlaneTools(t)
+	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SetSetting(systemCtx(), domain.SettingKeyDuplicateOrders, `{"enabled":true,"threshold":3,"windowMs":500}`); err != nil {
+		t.Fatal(err)
+	}
+	want := domain.DuplicateOrderLimit{Enabled: true, Threshold: 3, WindowMS: 500}
+	for _, name := range []string{"get_limits", "get_account_state"} {
+		result := callTool[struct {
+			Limits httpx.AccountLimitsDTO `json:"limits"`
+		}](t, src, name, map[string]any{"account": "desk"})
+		if got := result.StructuredContent.Limits.DuplicateOrders; result.IsError || got != want {
+			t.Errorf("%s duplicateOrders = %+v, want %+v", name, got, want)
+		}
+	}
 }
 
 func TestUpdateLimitPositionOnControlPlane(t *testing.T) {
 	t.Parallel()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}); err != nil {
+	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.CreateAsset(systemCtx(), domain.Asset{Code: "ETH"}); err != nil {
@@ -500,7 +521,7 @@ func TestUpdateLimitPositionOnControlPlane(t *testing.T) {
 			Scope: domain.ScopeAccountAsset, Account: "desk", Asset: "ETH", MaxPosition: step.ceiling,
 		}
 		position.accepts(step.tool, map[string]any{
-			"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH",
+			"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH", "missingAsset": "create",
 			"maxPosition": step.ceiling, "missingAccount": "reject",
 		}, "position_limit account_asset "+step.verb, stored)
 		assertResultBody(t, callToolOK(t, src, "get_limits", map[string]any{"account": "desk"}),
@@ -517,7 +538,7 @@ func TestUpdateLimitPositionOnControlPlane(t *testing.T) {
 	zero := domain.LimitPosition{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "desk", Asset: "ETH", MaxPosition: "0"}
 	for _, ceiling := range []string{"-1", "not-a-decimal", ""} {
 		position.refuses("update_limit", map[string]any{
-			"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH",
+			"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH", "missingAsset": "create",
 			"maxPosition": ceiling, "missingAccount": "reject",
 		}, "validation", zero)
 	}
@@ -526,7 +547,7 @@ func TestUpdateLimitPositionOnControlPlane(t *testing.T) {
 func TestPositionLimitReadSummaries(t *testing.T) {
 	t.Parallel()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}); err != nil {
+	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.CreateAsset(systemCtx(), domain.Asset{Code: "ETH"}); err != nil {
@@ -534,7 +555,7 @@ func TestPositionLimitReadSummaries(t *testing.T) {
 	}
 	if _, err := service.PutPositionLimit(systemCtx(), domain.LimitPosition{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeAccountAsset, Account: "desk", Asset: "ETH", MaxPosition: "1",
-	}, domain.LimitWriteReplace, domain.MissingAccountReject); err != nil {
+	}, domain.LimitWriteReplace, domain.MissingAccountReject, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	for tool, want := range map[string]string{
@@ -550,17 +571,20 @@ func TestPositionLimitReadSummaries(t *testing.T) {
 func TestUpdateLimitPositionRefusesForeignFields(t *testing.T) {
 	t.Parallel()
 	service, src := controlPlaneTools(t)
-	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}); err != nil {
+	if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "desk"}, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.CreateAsset(systemCtx(), domain.Asset{Code: "ETH"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, in := range []map[string]any{
-		{"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH", "maxPosition": "1", "maxQuantity": "1", "missingAccount": "reject"},
-		{"policy": "position_limit", "scope": "account_asset", "account": "desk", "asset": "ETH", "maxPosition": "1", "maxQuantity": "", "missingAccount": "reject"},
+		{"policy": "position_limit", "scope": "account_asset", "account": "desk", "missingAsset": "create", "asset": "ETH", "maxPosition": "1", "maxQuantity": "1", "missingAccount": "reject"},
+		{"policy": "position_limit", "scope": "account_asset", "account": "desk", "missingAsset": "create", "asset": "ETH", "maxPosition": "1", "maxQuantity": "", "missingAccount": "reject"},
 		{"policy": "order_size_limit", "scope": "broker", "maxQuantity": "1", "maxPosition": "1"},
 		{"policy": "order_size_limit", "scope": "broker", "maxQuantity": "1", "maxPosition": ""},
+		{"policy": "order_size_limit", "scope": "broker", "maxQuantity": "1", "maxShort": "1"},
+		{"policy": "order_size_limit", "scope": "broker", "maxQuantity": "1", "maxShort": ""},
+		{"policy": "order_size_limit", "scope": "broker", "maxQuantity": "1", "maxShort": nil},
 	} {
 		positionLimitDriver(t, service, src).refuses("update_limit", in, "validation")
 		requireNoLimits(t, service)
@@ -652,7 +676,7 @@ func TestUpdateLimitUnrealizedAndTotalPnlBoundsOnControlPlane(t *testing.T) {
 					t.Fatalf("create asset %s: %v", code, err)
 				}
 			}
-			if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "acc-1", Currency: "USD"}); err != nil {
+			if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: "acc-1", Currency: "USD"}, domain.MissingAssetCreate); err != nil {
 				t.Fatalf("create account: %v", err)
 			}
 			realized := domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
@@ -951,6 +975,7 @@ func TestUpdateLimitSpotFundsLimitModeOnControlPlane(t *testing.T) {
 		"spotFundsPnlBoundsLimits":           []any{},
 		"spotFundsUnrealizedPnlBoundsLimits": []any{},
 		"spotFundsTotalPnlBoundsLimits":      []any{},
+		"duplicateOrders":                    map[string]any{"enabled": false},
 		"spotFundsLimitModes":                []httpx.SpotFundsLimitModeLimitDTO{httpx.ToSpotFundsLimitModeLimitDTO(enforce)},
 	}})
 }
@@ -1143,7 +1168,7 @@ func TestAddLimitWithOneAccount(t *testing.T) {
 		Source: domain.SourceAPI, Principal: domain.PrincipalOperator,
 	})
 	positionLimitDriver(t, service, src).accepts("add_limit", map[string]any{
-		"policy": "position_limit", "scope": "account_asset", "asset": "USD", "maxPosition": "0",
+		"policy": "position_limit", "scope": "account_asset", "missingAsset": "create", "asset": "USD", "maxPosition": "0",
 	}, "position_limit account_asset added", domain.LimitPosition{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeAccountAsset, Account: oneAccountFeatures.Account, Asset: "USD", MaxPosition: "0",
 	})
@@ -1199,12 +1224,12 @@ func TestLimitWritesMissingAccountWithOneAccount(t *testing.T) {
 		Scope: domain.ScopeAccountAsset, Account: oneAccountFeatures.Account, Asset: "ETH", MaxPosition: "1",
 	}
 	position.accepts("add_limit", map[string]any{
-		"policy": "position_limit", "scope": "account_asset", "asset": "ETH", "maxPosition": "1",
+		"policy": "position_limit", "scope": "account_asset", "missingAsset": "create", "asset": "ETH", "maxPosition": "1",
 		"missingAccount": "bogus",
 	}, "position_limit account_asset added", positionStored)
 	position.refuses("update_limit", map[string]any{
 		"policy": "position_limit", "scope": "account_asset", "account": string(oneAccountFeatures.Account),
-		"asset": "ETH", "maxPosition": "0", "missingAccount": "bogus",
+		"missingAsset": "create", "asset": "ETH", "maxPosition": "0", "missingAccount": "bogus",
 	}, "validation", positionStored)
 }
 

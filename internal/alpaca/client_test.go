@@ -562,7 +562,7 @@ func TestInvariantSharedClientHasNoTradingDependency(t *testing.T) {
 	}
 }
 
-func testCredentialRedactor(t *testing.T, credentials Credentials) *strings.Replacer {
+func testCredentialRedactor(t *testing.T, credentials Credentials) *secret.Redactor {
 	t.Helper()
 	raw, err := json.Marshal(map[string]string{
 		"apiKey": credentials.APIKey, "apiSecret": credentials.APISecret,

@@ -777,11 +777,11 @@ func TestOKXStreamMissedFillsReconciledOnce(t *testing.T) {
 		}, http.StatusCreated)).Connection
 	id := created.ID
 	path := "/trading/connections/" + id
-	f.rest(http.MethodPut, path+"/instruments", map[string]any{
+	f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{
 		"externalSymbol": "AAPL-USD", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true,
 	}, http.StatusOK)
 	f.rest(http.MethodPut, path+"/access", map[string]any{"account": "desk"}, http.StatusOK)
-	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject", map[string]any{
+	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create", map[string]any{
 		"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 		"balance": map[string]any{"mode": "absolute", "value": "1000"},
 	}, http.StatusCreated)

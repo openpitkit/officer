@@ -26,6 +26,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"go.openpit.dev/officer/framework/node"
 )
 
 type testPolicyNode struct {
@@ -39,7 +41,10 @@ func (n *testPolicyNode) GetTestExecutionPolicy(context.Context, domain.External
 	n.policyReads++
 	return n.state, nil
 }
-func (n *testPolicyNode) ReplaceTestExecutionPolicy(_ context.Context, _ domain.ExternalID, policy domain.TestExecutionPolicy, caller domain.Caller) (domain.TestExecutionPolicyState, error) {
+func (n *testPolicyNode) ReplaceTestExecutionPolicy(
+	_ context.Context, _ node.MutationKey,
+	_ domain.ExternalID, policy domain.TestExecutionPolicy, caller domain.Caller,
+) (domain.TestExecutionPolicyState, error) {
 	n.policyWrites++
 	n.caller = caller
 	n.state.Revision++

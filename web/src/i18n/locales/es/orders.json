@@ -5,7 +5,7 @@
   },
   "tradingLoadFailed": "No se pudieron cargar las conexiones de negociación: {{error}}",
   "title": "Órdenes",
-  "subtitle": "Vista del plano de datos: las órdenes que pasan por Officer, sus eventos del ciclo de vida y las operaciones resultantes. Seleccione una fila de orden para ver su cronología de eventos y sus ejecuciones.",
+  "subtitle": "Consulte las órdenes y operaciones. Seleccione una orden para ver su historial de eventos y las operaciones registradas.",
 
   "tab": {
     "orders": "Órdenes",
@@ -107,21 +107,21 @@
     "displayPrice": "Precio fijado",
     "signedIndicator": "Esta orden tiene al menos un evento firmado.",
     "columnDescriptions": {
-      "venue": "Esta columna muestra la conexión de negociación a la que está vinculada la orden: plataforma, modo y nombre de la conexión.",
-      "externalId": "Esta columna muestra el identificador inmutable proporcionado por quien llama o generado por Officer.",
-      "account": "Esta columna muestra la cuenta que envió la orden o que recibió la operación.",
-      "instrument": "Esta columna muestra los activos base y de cotización negociados en la fila.",
-      "side": "Esta columna muestra si la fila es un flujo de compra o de venta.",
-      "amount": "Esta columna muestra el importe enviado de la orden y su tipo de importe.",
-      "price": "Esta columna muestra el precio límite de la orden o el precio de ejecución de la operación.",
-      "status": "Esta columna muestra el estado actual del ciclo de vida de la orden.",
-      "source": "Esta columna muestra si la fila provino del panel, de REST, de MCP o de otro origen.",
-      "time": "Esta columna muestra cuándo se registró la orden o la operación.",
-      "order": "Esta columna vincula una operación con su orden principal.",
-      "qty": "Esta columna muestra la cantidad ejecutada del activo base.",
-      "lockPrice": "Esta columna muestra el precio fijado de la orden que se usa para inmovilizar fondos cuando difiere del de ejecución.",
-      "commission": "Esta columna muestra los totales de comisión registrados por moneda.",
-      "displayPrice": "Esta columna muestra el precio único restaurado a partir de la inmovilización del motor de riesgo."
+      "venue": "Plataforma, modo simulado o real y nombre de la conexión, si se conocen. En caso contrario, aparece el ID de la conexión. Un guion indica que no hay conexión vinculada.",
+      "externalId": "ID permanente proporcionado por el solicitante o asignado por Officer.",
+      "account": "Cuenta para la que se envió la orden o en la que se registró la operación.",
+      "instrument": "Primero se muestra el activo base y luego el activo de cotización, en el que se expresa su precio.",
+      "side": "La compra o venta se refiere al primer activo del par.",
+      "amount": "Importe indicado al enviar la orden, como cantidad del activo base o valor nocional en el activo de cotización.",
+      "price": "Precio límite de la orden o precio de ejecución de la operación, en unidades del activo de cotización por unidad del activo base. Las órdenes de mercado no tienen precio límite.",
+      "status": "Último estado registrado de la orden, como enviada, ejecutada o cancelada.",
+      "source": "Canal de origen de la orden o la operación, como el panel, la API o MCP.",
+      "time": "Hora de registro de la orden o la operación, en la zona horaria del panel.",
+      "order": "Enlace a la orden principal de la operación.",
+      "qty": "Cantidad ejecutada, en unidades del activo base.",
+      "lockPrice": "Precio utilizado para reservar fondos para la orden cuando difiere del precio de ejecución.",
+      "commission": "La comisión se muestra en el activo en el que se contabilizó. En cada orden, se suma por activo.",
+      "displayPrice": "Precio de la reserva de fondos previa a la operación cuando hay un único precio disponible."
     }
   },
 
@@ -153,7 +153,7 @@
     "added": "Orden añadida",
     "dialog": {
       "title": "Añadir orden",
-      "description": "Añada una orden para evaluarla con el motor de riesgo. Es una emulación: no se envía nada a ningún mercado. Sin precio, se trata como una orden de mercado y puede rechazarse.",
+      "description": "El motor de riesgo comprueba la orden. Es una emulación: no se envía nada a ningún mercado. Sin precio, se trata como una orden de mercado y puede rechazarse.",
       "account": "Cuenta",
       "accountPlaceholder": "p. ej., desk-alpha",
       "baseAsset": "Activo base",
@@ -177,10 +177,12 @@
       "amountPlaceholder": "p. ej., 100",
       "limitPrice": "Precio límite (opcional)",
       "limitPricePlaceholder": "vacío = a mercado",
+      "marketBuyHint": "Sin precio, es una orden de mercado. Una compra a mercado se comprueba y se reserva al precio de valoración más un 15%, o al precio vendedor si este es mayor.",
       "limitPriceDropCopy": "Precio límite (obligatorio para drop-copy)",
       "limitPriceDropCopyPlaceholder": "obligatorio",
       "limitPriceDropCopyHint": "Las órdenes de mercado no pueden enviarse como drop-copy.",
       "limitPriceImmediate": "Precio límite (obligatorio para liquidar)",
+      "limitPriceBitgetHint": "Introduzca un precio límite. Bitget expresa las compras de mercado en la divisa de cotización.",
       "limitPriceImmediateHint": "Las órdenes de mercado no pueden liquidarse en el envío. Use «Enviar y esperar».",
       "submitMode": "Modo de envío",
       "submitModeImmediate": "Enviar y liquidar",
@@ -192,7 +194,7 @@
       "submitModeRequired": "Seleccione un modo de envío.",
       "amountKindRequired": "Seleccione un tipo de importe.",
       "sideRequired": "Seleccione un sentido.",
-      "submitModeVenueHelp": "Ejecutar los controles previos, reservar fondos y enviar la orden aprobada a la conexión de negociación seleccionada. La ejecución se registra según los informes de esa conexión.",
+      "submitModeVenueHelp": "La orden aprobada se envía a la conexión de negociación seleccionada y sus fondos quedan retenidos. La ejecución se registra según los informes de esa conexión.",
       "openApi": "OpenAPI",
       "submitBusy": "Añadiendo…",
       "submit": "Añadir orden",
@@ -239,7 +241,8 @@
         "aboutProducts": "Acerca de los productos",
         "aboutTimeInForce": "Acerca de la validez",
         "unsupportedProvider": "Este panel no admite el envío a {{provider}}.",
-        "quantityHint": "Las órdenes se envían a la plataforma por cantidad.",
+        "quantityHint": "Esta conexión solo admite órdenes por cantidad.",
+        "volumeNeedsTarget": "Elija un destino que admita órdenes por volumen.",
         "submitPaper": "Enviar orden SIMULADA",
         "submitLive": "Enviar orden REAL",
         "submit": "Enviar orden",
@@ -265,6 +268,7 @@
     "wouldPass": "Vista previa: se aprobaría",
     "wouldReject": "Vista previa: se rechazaría",
     "displayPrice": "Precio fijado: {{price}}",
+    "marketBuyShortage": "La orden no tenía precio, por lo que el motor exigió el precio de valoración más un 15%, o el precio vendedor si este es mayor. Con un precio límite, exige fondos a ese precio.",
     "wouldBlock": "Bloquearía la cuenta {{account}}",
     "wouldBlockUnnamed": "Bloquearía la cuenta",
     "wouldBlockReason": "Bloquearía la cuenta {{account}} - {{reason}}",
@@ -298,6 +302,7 @@
       "position_limit_exceeded": "Límite de posición superado",
       "concentration_limit_exceeded": "Límite de concentración superado",
       "leverage_limit_exceeded": "Límite de apalancamiento superado",
+      "duplicate_order": "Se alcanzó el límite de órdenes repetidas",
       "rate_limit_exceeded": "Límite de frecuencia superado",
       "pnl_kill_switch_triggered": "Interruptor de emergencia por P&L activado",
       "account_not_authorized": "Cuenta no autorizada",
@@ -355,12 +360,12 @@
       "statusHelp": {
         "submitted": "Registra la orden como enviada a la plataforma. Los campos de ejecución no están disponibles para este estado; el motor procesa igualmente la comisión indicada.",
         "accepted": "Registra la aceptación de la orden por la plataforma. Los campos de ejecución no están disponibles para este estado; el motor procesa igualmente la comisión indicada.",
-        "rejected": "Cierra la orden como rechazada y libera su inmovilización pre-negociación. La inmovilización liberada es el remanente de la reserva registrada de la propia orden, no la cantidad pendiente informada. Los campos de ejecución no están disponibles para este estado; el motor procesa igualmente la comisión indicada.",
+        "rejected": "Cierra la orden como rechazada y libera el resto de su inmovilización pre-negociación, sea cual sea la cantidad pendiente informada; el motor procesa igualmente la comisión indicada.",
         "committed": "Registra la orden como confirmada. Los campos de ejecución no están disponibles para este estado; el motor procesa igualmente la comisión indicada.",
-        "rolled_back": "Cierra la orden como revertida y libera su inmovilización pre-negociación. La inmovilización liberada es el remanente de la reserva registrada de la propia orden, no la cantidad pendiente informada. Los campos de ejecución no están disponibles para este estado; el motor procesa igualmente la comisión indicada.",
+        "rolled_back": "Cierra la orden como revertida y libera el resto de su inmovilización pre-negociación, sea cual sea la cantidad pendiente informada; el motor procesa igualmente la comisión indicada.",
         "filled": "Registra una ejecución y cierra la orden. La cantidad ejecutada y la cantidad pendiente son obligatorias.",
         "partially_filled": "Registra una ejecución y deja la orden abierta. La cantidad ejecutada y la cantidad pendiente son obligatorias.",
-        "cancelled": "Cierra la orden y libera su inmovilización pre-negociación. La inmovilización liberada es el remanente de la reserva registrada de la propia orden, no la cantidad pendiente informada. Los campos de ejecución no están disponibles para este estado; el motor procesa igualmente la comisión indicada."
+        "cancelled": "Cierra la orden y libera el resto de su inmovilización pre-negociación, sea cual sea la cantidad pendiente informada; el motor procesa igualmente la comisión indicada. Regístrelo solo después de que la plataforma haya confirmado el cierre de la orden."
       },
       "finalFill": "Ejecución final (cierra la orden)",
       "force": "Forzar: omitir la comprobación que impide informes sobre órdenes finalizadas",
@@ -370,8 +375,7 @@
       "reportId": "ID del informe",
       "accountBlocked": "Cuenta {{account}} bloqueada:",
       "accountBlockedUnnamed": "Cuenta bloqueada:",
-      "done": "Listo",
-      "leavesInvalid": "La cantidad pendiente debe ser un decimal simple, sin espacios alrededor."
+      "done": "Listo"
     }
   },
 
@@ -401,7 +405,7 @@
         "force": "Forzar",
         "forceBusy": "Forzando…",
         "forceTitle": "¿Forzar esta orden?",
-        "forceDescription": "La orden continúa sin control pre-negociación. Una orden enviada para esperar los informes de ejecución queda confirmada y después se envía a su conexión de negociación o, si no tiene ninguna, queda aprobada para el solicitante. Una orden enviada para liquidarse de inmediato se ejecuta. Esta decisión no se puede deshacer.",
+        "forceDescription": "La orden continúa tal como se envió, sin control pre-negociación; esta decisión no se puede deshacer.",
         "title": "Revisión de la orden",
         "retry": "Reintentar",
         "lastConfirm": "Última confirmación rechazada",
@@ -413,7 +417,7 @@
       },
       "workflow": {
         "title": "Atajos del flujo",
-        "description": "Officer registró una aprobación pre-negociación al enviarse esta orden, por lo que los atajos pueden confirmarla o cancelarla solo mientras no tenga actividad de informes de ejecución. Después de cualquier informe, envíe en su lugar un informe de ejecución explícito.",
+        "description": "Officer registró una aprobación pre-negociación al enviarse esta orden, por lo que los atajos pueden confirmarla o cancelarla solo mientras no tenga actividad de informes de ejecución. Después de cualquier informe, envíe en su lugar un informe de ejecución explícito. Cancele aquí solo después de que la plataforma haya confirmado la cancelación: Officer no envía nada a la plataforma y libera la reserva de inmediato.",
         "confirm": "Confirmar",
         "confirmBusy": "Confirmando…",
         "cancel": "Cancelar orden",
@@ -480,7 +484,7 @@
 
   "panel": {
     "title": "Reproducir y verificar",
-    "description": "Los artefactos exactos que un robot o un agente recibió para esta solicitud, mostrados literalmente para que pueda copiarlos, verificar la firma o verificar cualquier sobre pegado.",
+    "description": "Verifique un sobre guardado o pegado. La respuesta se reconstruye a partir del evento registrado.",
     "verifyTokenButton": "Verificar sobre",
     "tabReproduction": "Reproducción",
     "tabVerify": "Verificar sobre"
@@ -505,10 +509,10 @@
     "noAttestation": "Este evento no contiene ninguna atestación guardada, por lo que no hay nada que reproducir.",
     "requestTypeLabel": "Tipo de solicitud",
     "tokenLabel": "Sobre",
-    "tokenNote": "El sobre base64url exacto que recibió el robot. Copia principal.",
+    "tokenNote": "El sobre original en base64url guardado con este evento.",
     "requestLabel": "Solicitud firmada y resultado registrado",
     "requestNote": "La solicitud vinculada en la atestación y el resultado que Officer registró para ella.",
-    "responseNote": "La respuesta exacta de la API, reconstruida por el mismo serializador del servidor.",
+    "responseNote": "Respuesta reconstruida a partir del evento registrado. Los informes de ejecución omiten los cambios de saldo por activo.",
     "responseTokenLabel": "Sobre de atestación (literal)",
     "responseSubmit": "Respuesta del envío",
     "responseExecutionReport": "Respuesta del informe de ejecución",
@@ -545,7 +549,6 @@
     "snippetKeyNote": "La clave pública está en formato raw-base64, resuelta por el ID de clave de esta atestación.",
     "pasteEmpty": "Pegue un sobre para verificarlo.",
     "pasteMalformed": "El valor pegado no se pudo decodificar como sobre de atestación.",
-    "pasteNoKeyId": "El sobre no contiene ningún ID de clave, por lo que no se puede resolver su clave pública.",
     "pasteUnknownKey": "No se conoce ninguna clave pública para el ID de clave {{keyId}}."
   },
 

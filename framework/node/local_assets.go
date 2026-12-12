@@ -51,7 +51,7 @@ func (n *localNode) ListAssetRows(
 // CreateAsset persists and publishes a new asset dictionary row, then audits
 // the action.
 func (n *localNode) CreateAsset(
-	ctx context.Context, asset domain.Asset, caller domain.Caller,
+	ctx context.Context, _ MutationKey, asset domain.Asset, caller domain.Caller,
 ) (domain.Asset, error) {
 	if err := n.beginLiveIdentityPublication(); err != nil {
 		return domain.Asset{}, err
@@ -59,6 +59,10 @@ func (n *localNode) CreateAsset(
 	defer n.endLiveIdentityPublication()
 
 	resolver := n.currentEngine()
+	if err := ctx.Err(); err != nil {
+		return domain.Asset{}, err
+	}
+	ctx = context.WithoutCancel(ctx)
 	created, err := n.realm.CreateAsset(ctx, asset)
 	if err != nil {
 		return domain.Asset{}, fmt.Errorf("create asset: %w", err)
@@ -84,7 +88,7 @@ func (n *localNode) CreateAsset(
 			fmt.Errorf("publish asset resolver: %w", err),
 		)
 	}
-	if err := n.audit(context.WithoutCancel(ctx), caller, store.AuditEntry{
+	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action: domain.AuditActionCreateAsset,
 		Asset:  created.Code,
 		Detail: domain.NewAuditDetail(
@@ -107,7 +111,7 @@ func (n *localNode) CreateAsset(
 // references the asset (see guardTightenOnlyAssetRelease); a title or
 // asset-class change alone passes.
 func (n *localNode) UpdateAsset(
-	ctx context.Context, oldCode string, asset domain.Asset, caller domain.Caller,
+	ctx context.Context, _ MutationKey, oldCode string, asset domain.Asset, caller domain.Caller,
 ) (domain.Asset, error) {
 	if oldCode != asset.Code {
 		return n.renameAsset(ctx, oldCode, asset, caller)
@@ -117,6 +121,10 @@ func (n *localNode) UpdateAsset(
 	}
 	defer n.endMutation()
 
+	if err := ctx.Err(); err != nil {
+		return domain.Asset{}, err
+	}
+	ctx = context.WithoutCancel(ctx)
 	updated, err := n.realm.UpdateAsset(ctx, oldCode, asset)
 	if err != nil {
 		return domain.Asset{}, fmt.Errorf("update asset: %w", err)
@@ -223,7 +231,7 @@ func (n *localNode) renameAsset(
 // order naming the code recreates the asset with no balance, so a debt or a
 // position the funds and P&L checks measure would be gone.
 func (n *localNode) DeleteAsset(
-	ctx context.Context, code string, force bool, caller domain.Caller,
+	ctx context.Context, _ MutationKey, code string, force bool, caller domain.Caller,
 ) error {
 	if !force {
 		if err := n.beginLiveIdentityPublication(); err != nil {
@@ -336,13 +344,14 @@ func (n *localNode) DeleteAsset(
 		return fmt.Errorf("asset %q: %w", code, domain.ErrNotFound)
 	}
 
-	snapshot, _, err := n.loadSnapshot(ctx)
+	snapshot, err := n.loadFullSnapshot(ctx)
 	if err != nil {
 		return fmt.Errorf("load snapshot for asset delete: %w", err)
 	}
 	if dependents := snapshotAssetCurrencyDependents(snapshot, code); len(dependents) > 0 {
 		return domain.NewHasDependentsError(dependents)
 	}
+	snapshot = activeSnapshot(snapshot, snapshot.Accounts, "")
 	snapshot = snapshotWithoutAsset(snapshot, code)
 	previousEngine := n.currentEngine()
 	next, err := n.build(snapshot)
@@ -498,7 +507,7 @@ func snapshotAssetCurrencyDependents(
 		}
 	}
 
-	dependents := make([]domain.DependentCount, 0, 2)
+	dependents := make([]domain.DependentCount, 0, 3)
 	if accountCount > 0 {
 		dependents = append(dependents, domain.DependentCount{
 			Kind:  "account_currency",
@@ -511,7 +520,22 @@ func snapshotAssetCurrencyDependents(
 			Count: groupCount,
 		})
 	}
+	if count := proceedsCurrencyCount(snapshot.Balances, asset); count > 0 {
+		dependents = append(dependents, domain.DependentCount{Kind: "balance_short_proceeds", Count: count})
+	}
 	return dependents
+}
+
+func proceedsCurrencyCount(balances []domain.Balance, asset string) int {
+	count := 0
+	for _, b := range balances {
+		for _, p := range b.ShortProceeds {
+			if p.Currency == asset {
+				count++
+			}
+		}
+	}
+	return count
 }
 
 // ListAssetClasses returns every persisted asset class.
@@ -539,7 +563,7 @@ func (n *localNode) ListAssetClassRows(
 // CreateAssetClass persists a new asset-class dictionary row and audits the
 // action. The class is store-only, so there is no engine side-effect.
 func (n *localNode) CreateAssetClass(
-	ctx context.Context, class domain.AssetClass, caller domain.Caller,
+	ctx context.Context, _ MutationKey, class domain.AssetClass, caller domain.Caller,
 ) (domain.AssetClass, error) {
 	if err := n.beginMutation(); err != nil {
 		return domain.AssetClass{}, err
@@ -564,7 +588,7 @@ func (n *localNode) CreateAssetClass(
 // the action. The store cascades the asset link on a code rename; the class is
 // store-only, so there is no engine side-effect.
 func (n *localNode) UpdateAssetClass(
-	ctx context.Context, oldCode string, class domain.AssetClass, caller domain.Caller,
+	ctx context.Context, _ MutationKey, oldCode string, class domain.AssetClass, caller domain.Caller,
 ) (domain.AssetClass, error) {
 	if err := n.beginMutation(); err != nil {
 		return domain.AssetClass{}, err
@@ -591,7 +615,7 @@ func (n *localNode) UpdateAssetClass(
 // and audits the action. The class is store-only, so there is no engine
 // side-effect.
 func (n *localNode) DeleteAssetClass(
-	ctx context.Context, code string, force bool, caller domain.Caller,
+	ctx context.Context, _ MutationKey, code string, force bool, caller domain.Caller,
 ) error {
 	if err := n.beginMutation(); err != nil {
 		return err

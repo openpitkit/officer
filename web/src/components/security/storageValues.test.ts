@@ -45,6 +45,7 @@ function storage(
 
 const ACTIVE_KEY: SigningKey = {
   keyId: "test-key-id-1234",
+  alg: "ed25519",
   fingerprint: "ab:cd:ef:01",
   createdAt: "2026-01-01T00:00:00Z",
   active: true,

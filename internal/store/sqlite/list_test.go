@@ -31,6 +31,7 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 // restrictA restricts a list to account a; restrictAUnowned also keeps the
@@ -979,7 +980,7 @@ func TestCountOrdersAccountRestriction(t *testing.T) {
 		}
 		if _, err := rs.(*realmStore).rawDB().ExecContext(
 			ctx, `UPDATE order_record SET at = ? WHERE external_id = ?`,
-			timeStr(seed.at), created.ExternalID.Bytes(),
+			relational.TimeString(seed.at), created.ExternalID.Bytes(),
 		); err != nil {
 			t.Fatalf("set order time: %v", err)
 		}

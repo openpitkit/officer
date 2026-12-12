@@ -509,7 +509,7 @@ func TestSignedRequiresDependencies(t *testing.T) {
 		client        *Client
 	}{
 		{"http client", "binance: HTTP client is required",
-			NewClient(LiveRESTURL, testCredentials, strings.NewReplacer(), nil)},
+			NewClient(LiveRESTURL, testCredentials, &secret.Redactor{}, nil)},
 		{"redactor", "binance: credential redactor is required",
 			NewClient(LiveRESTURL, testCredentials, nil, &http.Client{})},
 	} {

@@ -48,6 +48,7 @@ describe("venue blocks", () => {
     const brands = [
       ["ib", "#050608"],
       ["binance", "#0b0e11"],
+      ["execution", "#0b0e11"],
       ["kraken", "#fff"],
       ["coinbase", "#0052ff"],
       ["alpaca", "#ffd200"],
@@ -69,6 +70,9 @@ describe("venue blocks", () => {
       expect(svg.querySelector("rect")).toHaveAttribute("fill", fill);
       if (type === "kraken") {
         expect(svg.querySelector("path")).toHaveAttribute("fill", "#5841d8");
+      }
+      if (type === "execution") {
+        expect(svg.querySelector("path")).toHaveAttribute("fill", "#ff7a00");
       }
       if (type === "finnhub") {
         expect(svg.querySelector("path")).toHaveAttribute("fill", "#37b34a");

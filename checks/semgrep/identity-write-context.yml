@@ -1,0 +1,58 @@
+# Copyright The Pit Project Owners. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Please see https://officer.openpit.dev and the OWNERS file for details.
+
+# Identity writes finish publication and audit after accepting the request.
+# This checks direct calls for detachment, not the last ctx.Err() check or
+# later reassignment. CreateAccount is not listed because the store creates an
+# account in one transaction.
+rules:
+  - id: identity-write-context
+    message: >-
+      Check request cancellation before accepting an identity write, then use
+      context.WithoutCancel for its store write, engine publication and audit.
+    severity: ERROR
+    languages: [go]
+    patterns:
+      - pattern-either:
+          - pattern: $N.realm.$WRITE($CTX, ...)
+          - pattern: '($REALM : store.RealmStore).$WRITE($CTX, ...)'
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      $REALM := $N.realm
+                      ...
+                  - pattern-inside: |
+                      $REALM = $N.realm
+                      ...
+              - pattern: $REALM.$WRITE($CTX, ...)
+      - metavariable-regex:
+          metavariable: $WRITE
+          regex: >-
+            ^((Update|Delete)(Account|Group|Asset)|Create(Group|Asset)|SetAccount\w*|SetGroup\w*)$
+      - pattern-not: $RECEIVER.$WRITE(context.WithoutCancel(...), ...)
+      - pattern-not-inside: |
+          $CTX := context.WithoutCancel(...)
+          ...
+      - pattern-not-inside: |
+          $CTX = context.WithoutCancel(...)
+          ...
+    paths:
+      include:
+        - "/framework/node/**"
+      exclude:
+        - "**/*_test.go"
+        - "/checks/semgrep/testdata/**"

@@ -17,11 +17,13 @@
 
 import type { ReactNode } from "react";
 
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { PageFrame } from "@/components/PageFrame";
+import { DisplaySwitches } from "@/components/DisplaySwitches";
+import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { SidebarContext } from "@/components/sidebar-context";
 
 function renderFrame(ui: ReactNode, toggle = vi.fn()) {
@@ -42,6 +44,65 @@ function renderFrame(ui: ReactNode, toggle = vi.fn()) {
 }
 
 describe("PageFrame", () => {
+  it("measures each compact level in both directions and closes open menus on a level change", async () => {
+    let resize: () => void = () => {
+      throw new Error("Missing ResizeObserver");
+    };
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        private readonly notify: () => void;
+        constructor(notify: () => void) {
+          this.notify = notify;
+        }
+        observe(element: Element) {
+          if (element.tagName === "HEADER") resize = this.notify;
+        }
+        disconnect() {}
+      },
+    );
+    try {
+      renderFrame(
+        <DisplayPreferencesProvider>
+          <PageFrame title="Orders" controls={<DisplaySwitches />}>
+            content
+          </PageFrame>
+        </DisplayPreferencesProvider>,
+      );
+      const header = screen.getByRole("banner");
+      const controls = header.querySelector(".topbar-actions")!;
+      let available = 400;
+      Object.defineProperty(controls, "clientWidth", { get: () => available });
+      Object.defineProperty(controls.firstElementChild, "scrollWidth", {
+        get: () =>
+          [400, 300, 200, 100][Number(header.dataset.topbarCompactLevel)],
+      });
+      for (const [width, level] of [
+        [400, 0],
+        [300, 1],
+        [200, 2],
+        [100, 3],
+        [300, 1],
+        [400, 0],
+      ]) {
+        available = width;
+        await act(async () => {
+          resize();
+          await new Promise(requestAnimationFrame);
+        });
+        expect(header.dataset.topbarCompactLevel).toBe(String(level));
+        expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+        if (level === 1) {
+          await userEvent.click(
+            screen.getByRole("button", { name: "Trading style" }),
+          );
+          expect(screen.getByRole("menu")).toBeVisible();
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("keeps an optional status on the existing menu affordance", () => {
     render(
       <SidebarContext.Provider
@@ -95,6 +156,20 @@ describe("PageFrame", () => {
     expect(within(main).queryByRole("button", { name: "Refresh" })).toBeNull();
     expect(within(main).getByText("Order list")).toBeInTheDocument();
     expect(within(topBar).queryByText("Order list")).toBeNull();
+  });
+
+  it("caps the content column unless the page is wide", () => {
+    renderFrame(<PageFrame title="Orders">capped</PageFrame>);
+    renderFrame(
+      <PageFrame title="Orders" wide>
+        whole width
+      </PageFrame>,
+    );
+
+    const cap = "max-w-[var(--content-max)]";
+    expect(screen.getByText("capped")).toHaveClass("w-full", cap);
+    expect(screen.getByText("whole width")).toHaveClass("w-full");
+    expect(screen.getByText("whole width")).not.toHaveClass(cap);
   });
 
   it("renders no control area when no controls are given", () => {

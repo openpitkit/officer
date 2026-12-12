@@ -17,11 +17,21 @@
     "openOrder": "Abrir orden",
     "invalid": "La alerta de revisión de la orden contiene datos no válidos."
   },
+  "accountBlocked": {
+    "title": "Cuenta bloqueada: {{account}}",
+    "detail": "La cuenta {{account}} está bloqueada: Officer rechaza sus órdenes nuevas. La alerta se cerrará cuando se desbloquee la cuenta.",
+    "openAccount": "Ir a la cuenta",
+    "invalid": "La alerta de cuenta bloqueada contiene datos no válidos."
+  },
   "mixedTradingAccess": {
     "title": "Acceso simulado y real: {{account}}",
     "detail": "La cuenta {{account}} ahora tiene acceso a cuentas simuladas y reales de centros de negociación. Se incluyen el acceso del grupo y las conexiones desactivadas. La confirmación registra la toma de conocimiento y no modifica el acceso.",
-    "acknowledge": "Confirmar conocimiento",
     "invalid": "La alerta de acceso mixto contiene datos de cuenta no válidos."
+  },
+  "multipleLiveConnections": {
+    "title": "Varias conexiones en modo real: {{account}}",
+    "detail": "La cuenta {{account}} ahora tiene acceso a más de una conexión en modo real. Todas comparten el saldo y los límites de esta cuenta en Officer. Se incluyen el acceso del grupo y las conexiones desactivadas. La confirmación registra la toma de conocimiento y no modifica el acceso.",
+    "invalid": "La alerta de conexiones en modo real contiene datos de cuenta no válidos."
   },
   "title": "Alertas",
   "description": "Los eventos pendientes permanecen aquí hasta que una decisión se complete. El estado de lectura es personal y se comparte entre sus sesiones.",
@@ -35,5 +45,11 @@
   "unsupportedAction": "Esta acción no está registrada para la alerta.",
   "deliveryFailed": "Error de entrega: {{channel}}. La alerta sigue disponible aquí.",
   "markRead": "Marcar como leída",
-  "markUnread": "Marcar como no leída"
+  "markUnread": "Marcar como no leída",
+  "agentMessage": {
+    "summary": "Agente de IA: {{title}}",
+    "badge": "Agente de IA",
+    "detail": "Un agente de IA escribió este mensaje mediante MCP. Officer no lo ha verificado.",
+    "invalid": "Agente de IA: mensaje no válido"
+  }
 }

@@ -18,6 +18,7 @@
 package trading
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -54,7 +55,7 @@ func parseVenueDecimal(value, field string, positive, signed bool) (decimal.Deci
 			return decimal.Zero, fmt.Errorf("trading: %s must be a plain decimal with an allowed sign", field)
 		}
 	}
-	d, err := decimal.NewFromString(value)
+	d, err := domain.ParseEngineDecimal(value)
 	if err != nil || (positive && !d.IsPositive()) {
 		return decimal.Zero, fmt.Errorf("trading: invalid %s", field)
 	}
@@ -74,7 +75,7 @@ func cumulative(detail domain.OrderDetail) (decimal.Decimal, error) {
 }
 
 func positiveDecimal(value, field string) (decimal.Decimal, error) {
-	d, err := decimal.NewFromString(value)
+	d, err := domain.ParseEngineDecimal(value)
 	if err != nil || !d.IsPositive() {
 		return decimal.Zero, fmt.Errorf("trading: invalid %s", field)
 	}
@@ -137,9 +138,13 @@ func (w *worker) applyFill(link domain.VenueOrder, order domain.Order, fill Fill
 	if fill.Final {
 		status = domain.OrderStatusFilled
 	}
+	identity := "fill:" + cum.String()
+	if fill.VenueTradeID != "" {
+		identity = "trade:" + fill.VenueTradeID
+	}
 	err = w.r.sink(context.WithoutCancel(w.r.ctx), domain.ExecutionReportInput{
 		VenueTradeID: fill.VenueTradeID,
-		ExternalID:   reportID(link.ClientOrderID, "fill:"+cum.String()),
+		ExternalID:   reportID(link.ClientOrderID, identity),
 		Order:        link.Order, OrderStatus: status,
 		FillQuantity: fill.Quantity, FillPrice: fill.Price,
 		LeavesQuantity: fill.LeavesQuantity, Commission: commission,
@@ -147,15 +152,16 @@ func (w *worker) applyFill(link domain.VenueOrder, order domain.Order, fill Fill
 	if err != nil && !errors.Is(err, domain.ErrAlreadyExists) {
 		return err
 	}
-	if fill.Final {
-		return w.releaseOrder(link)
-	}
 	return nil
 }
 
 func (w *worker) handleEvent(event Event) {
 	if event.Kind == EventConnected {
 		w.reconcileAll()
+		// The outage that lost an answer may have lost the stream with it.
+		for coid := range w.late {
+			w.reconcileClientID(coid)
+		}
 		w.intakeFees()
 		return
 	}
@@ -168,18 +174,28 @@ func (w *worker) handleEvent(event Event) {
 		w.r.logger.WarnContext(context.WithoutCancel(w.r.ctx),
 			"ignore venue event without client order id",
 			"connection", w.connection.ExternalID,
-			"venue_order_id", event.Ref.VenueOrderID)
+			"venue_order_id", w.redactor.Replace(event.Ref.VenueOrderID))
 		return
 	}
 	link, found, err := w.r.store.FindVenueOrderByClientID(w.r.ctx, w.connection.ExternalID, coid)
 	if err != nil {
 		w.pending[coid] = struct{}{}
+		w.late[coid] = cmp.Or(event.Ref.VenueOrderID, w.late[coid])
 		w.log(slog.LevelError, coid, "find stream venue order", err)
 		return
 	}
 	if !found {
+		w.releaseUnknownOrder(coid)
 		w.log(slog.LevelDebug, coid, "ignore unknown client order id", nil)
 		return
+	}
+	if link.VenueOrderID == "" {
+		absent, err := w.r.store.ExecutionReportExists(w.r.ctx, absentReportID(coid))
+		if err != nil || absent {
+			w.late[coid] = cmp.Or(event.Ref.VenueOrderID, w.late[coid])
+			w.finishAttempt(coid, errors.Join(err, w.reconcile(link)))
+			return
+		}
 	}
 	if event.Kind == EventOrder {
 		w.trackReconcile(link)
@@ -204,6 +220,24 @@ func (w *worker) handleFill(link domain.VenueOrder, fill Fill) error {
 	if err != nil {
 		return err
 	}
+	if fill.VenueTradeID != "" {
+		for _, trade := range detail.Trades {
+			if trade.VenueTradeID != fill.VenueTradeID {
+				continue
+			}
+			price, priceErr := positiveDecimal(trade.Price, "stored trade price")
+			quantity, qtyErr := positiveDecimal(trade.Quantity, "stored trade quantity")
+			incomingPrice, incomingErr := positiveDecimal(fill.Price, "fill price")
+			if priceErr != nil || qtyErr != nil || incomingErr != nil || !price.Equal(incomingPrice) || !quantity.Equal(qty) {
+				return fmt.Errorf("trading: booked venue trade changed: %w", domain.ErrUpstream)
+			}
+			return nil
+		}
+		if venueCum.LessThanOrEqual(officerCum) {
+			w.trackReconcile(link)
+			return nil
+		}
+	}
 	if venueCum.LessThanOrEqual(officerCum) {
 		return nil
 	}
@@ -215,7 +249,13 @@ func (w *worker) handleFill(link domain.VenueOrder, fill Fill) error {
 		w.trackReconcile(link)
 		return nil
 	}
-	return w.applyFill(link, detail.Order, fill)
+	if err := w.applyFill(link, detail.Order, fill); err != nil {
+		return err
+	}
+	if fill.Final {
+		return w.releaseOrder(link)
+	}
+	return nil
 }
 
 func (w *worker) reconcileAll() {
@@ -240,10 +280,18 @@ func (w *worker) reconcileClientID(coid string) {
 		return
 	}
 	if !found {
-		delete(w.pending, coid)
+		w.releaseUnknownOrder(coid)
 		return
 	}
 	w.trackReconcile(link)
+}
+
+func (w *worker) releaseUnknownOrder(coid string) {
+	delete(w.pending, coid)
+	delete(w.late, coid)
+	if releaser, ok := w.connector.(orderReleaser); ok {
+		releaser.ReleaseOrder(coid)
+	}
 }
 
 func (w *worker) trackReconcile(link domain.VenueOrder) {
@@ -292,6 +340,102 @@ func validateSnapshot(snapshot Snapshot) (decimal.Decimal, error) {
 	return filled, nil
 }
 
+// releaseConfirmedOrder uses the terminal status already read by reconcile.
+func (w *worker) releaseConfirmedOrder(link domain.VenueOrder) {
+	if releaser, ok := w.connector.(orderReleaser); ok {
+		releaser.ReleaseOrder(link.ClientOrderID)
+	}
+}
+
+func (w *worker) lookup(link domain.VenueOrder, order domain.Order) (Snapshot, bool, error) {
+	instrument, mapped, err := w.r.store.FindTradingInstrument(w.r.ctx, w.connection.ExternalID,
+		order.BaseAsset, order.QuoteAsset)
+	if err != nil {
+		return Snapshot{}, false, err
+	}
+	ref := OrderRef{ClientOrderID: link.ClientOrderID, VenueOrderID: link.VenueOrderID,
+		Side: order.Side, CreatedAt: link.CreatedAt}
+	if mapped {
+		ref.Symbol = instrument.ExternalSymbol
+	}
+	ctx, cancel := context.WithTimeout(w.r.ctx, connectorTimeout)
+	defer cancel()
+	return w.connector.Lookup(ctx, ref)
+}
+
+// stopForLateOrder stops the account when the venue has an order that Officer
+// cancelled because the venue did not know it. Its reservation is released and
+// a finished order takes no fills, so Officer's balances no longer match the
+// venue's until an operator corrects them. Storing the venue order ID marks the
+// order as handled.
+func (w *worker) stopForLateOrder(link domain.VenueOrder, detail domain.OrderDetail) error {
+	coid := link.ClientOrderID
+	venueID, late := w.late[coid]
+	if !late {
+		return nil
+	}
+	absent, err := w.r.store.ExecutionReportExists(w.r.ctx, absentReportID(coid))
+	if err != nil {
+		return err
+	}
+	if !absent || link.VenueOrderID != "" {
+		delete(w.late, coid)
+		return nil
+	}
+	link.VenueOrderID = venueID
+	snapshot, found, err := w.lookup(link, detail.Order)
+	if venueID == "" {
+		if err != nil {
+			w.log(slog.LevelWarn, coid, "ask again after the next connection for an order the venue did not know", err)
+			return nil
+		}
+		if !found {
+			delete(w.late, coid)
+			return nil
+		}
+		venueID = snapshot.VenueOrderID
+	}
+	if venueID == "" {
+		return fmt.Errorf("trading: snapshot has no venue order id: %w", domain.ErrUpstream)
+	}
+	// A repeated attempt must not lose the order when the venue then shows none.
+	w.late[coid] = venueID
+	// The report alone proves that the order exists: without a readable state
+	// the account stops too.
+	state := "in an unknown state"
+	if err == nil && found {
+		filled, filledErr := validateSnapshot(snapshot)
+		booked, bookedErr := cumulative(detail)
+		if err := errors.Join(filledErr, bookedErr); err != nil {
+			w.log(slog.LevelWarn, coid, "read the state of a late venue order", err)
+		} else if snapshot.Status == VenueStatusOpen || snapshot.Status == VenueStatusReplaced || filled.GreaterThan(booked) {
+			state = fmt.Sprintf("%s, %s filled there", snapshot.Status, filled)
+		} else {
+			state = ""
+		}
+	}
+	if state != "" {
+		// The label and the venue's ID may hold what a reason may not.
+		reason := domain.NormalizeReason(w.redactor.Replace(fmt.Sprintf(
+			"order %s reached %s after Officer cancelled it as unknown there: venue order %q is %s; "+
+				"Officer holds neither its reservation nor its fills; check it at the venue, correct the balances, then unblock the account",
+			link.Order, w.connection.Label, venueID, state,
+		)))
+		if err := w.r.block(context.WithoutCancel(w.r.ctx), detail.Order.Account, reason); err != nil {
+			return fmt.Errorf("trading: stop account for a late venue order: %w", err)
+		}
+		w.r.logger.ErrorContext(context.WithoutCancel(w.r.ctx), "venue execution after Officer order finished",
+			"connection", w.connection.ExternalID,
+			"client_order_id", w.redactor.Replace(coid),
+			"venue_order_id", w.redactor.Replace(venueID))
+	}
+	if err := w.r.store.SetVenueOrderID(w.r.ctx, link.Order, venueID); err != nil {
+		return err
+	}
+	delete(w.late, coid)
+	return nil
+}
+
 func (w *worker) reconcile(link domain.VenueOrder) error {
 	ctx := w.r.ctx
 	detail, err := w.r.store.GetOrder(ctx, link.Order)
@@ -309,26 +453,19 @@ func (w *worker) reconcile(link domain.VenueOrder) error {
 		if err := eligible(detail, reportID(link.ClientOrderID, "claim")); err != nil {
 			return w.r.store.DeleteVenueOrder(ctx, link.Order)
 		}
-		return w.cancelOrder(link)
+		return w.cancelOrder(link, false)
 	}
 	if domain.OrderStatusTerminal(detail.Order.Status) {
-		return w.releaseOrder(link)
+		if err := w.stopForLateOrder(link, detail); err != nil {
+			return err
+		}
+		w.releaseConfirmedOrder(link)
+		return nil
 	}
-	instrument, mapped, err := w.r.store.FindTradingInstrument(ctx, w.connection.ExternalID,
-		detail.Order.BaseAsset, detail.Order.QuoteAsset)
-	if err != nil {
-		return err
-	}
-	ref := OrderRef{ClientOrderID: link.ClientOrderID, VenueOrderID: link.VenueOrderID,
-		Side: detail.Order.Side, CreatedAt: link.CreatedAt}
-	if mapped {
-		ref.Symbol = instrument.ExternalSymbol
-	}
-	lookupCtx, cancel := context.WithTimeout(ctx, connectorTimeout)
-	snapshot, found, err := w.connector.Lookup(lookupCtx, ref)
-	cancel()
+	delete(w.late, link.ClientOrderID)
+	snapshot, found, err := w.lookup(link, detail.Order)
 	if errors.Is(err, ErrOrderGone) {
-		return w.cancelOrder(link)
+		return w.cancelOrder(link, false)
 	}
 	if err != nil {
 		return fmt.Errorf("trading: venue lookup: %w", err)
@@ -340,7 +477,7 @@ func (w *worker) reconcile(link domain.VenueOrder) error {
 		if time.Since(link.CreatedAt) <= missingOrderGrace {
 			return fmt.Errorf("trading: unacknowledged order missing within send grace: %w", domain.ErrUpstream)
 		}
-		return w.cancelOrder(link)
+		return w.cancelOrder(link, true)
 	}
 	if snapshot.VenueOrderID == "" {
 		return fmt.Errorf("trading: snapshot has no venue order id: %w", domain.ErrUpstream)
@@ -361,7 +498,56 @@ func (w *worker) reconcile(link domain.VenueOrder) error {
 	if err != nil {
 		return err
 	}
-	for _, fill := range snapshot.Fills {
+	fills := snapshot.Fills
+	identified := false
+	for _, fill := range fills {
+		identified = identified || fill.VenueTradeID != ""
+	}
+	for _, trade := range detail.Trades {
+		identified = identified || trade.VenueTradeID != ""
+	}
+	if identified {
+		byID := make(map[string]Fill, len(fills))
+		for _, fill := range fills {
+			if _, duplicate := byID[fill.VenueTradeID]; fill.VenueTradeID == "" || duplicate {
+				return fmt.Errorf("trading: missing or duplicate venue trade id: %w", domain.ErrUpstream)
+			}
+			byID[fill.VenueTradeID] = fill
+		}
+		booked := make(map[string]bool, len(detail.Trades))
+		for _, trade := range detail.Trades {
+			fill, found := byID[trade.VenueTradeID]
+			qty, qtyErr := positiveDecimal(trade.Quantity, "stored trade quantity")
+			price, priceErr := positiveDecimal(trade.Price, "stored trade price")
+			venueQty, venueQtyErr := positiveDecimal(fill.Quantity, "fill quantity")
+			venuePrice, venuePriceErr := positiveDecimal(fill.Price, "fill price")
+			if !found || booked[trade.VenueTradeID] || errors.Join(qtyErr, priceErr, venueQtyErr, venuePriceErr) != nil || !qty.Equal(venueQty) || !price.Equal(venuePrice) {
+				return fmt.Errorf("trading: booked venue trade missing or changed: %w", domain.ErrUpstream)
+			}
+			booked[trade.VenueTradeID] = true
+		}
+		fills = make([]Fill, 0, len(byID)-len(booked))
+		next := officerCum
+		for _, fill := range snapshot.Fills {
+			if booked[fill.VenueTradeID] {
+				continue
+			}
+			qty, cum, err := fillQuantities(fill)
+			if err != nil {
+				return err
+			}
+			leaves, err := parseVenueDecimal(fill.LeavesQuantity, "fill leaves quantity", false, false)
+			if err != nil {
+				return err
+			}
+			next = next.Add(qty)
+			fill.CumQuantity = next.String()
+			fill.LeavesQuantity = leaves.Add(cum).Sub(next).String()
+			fill.Final = snapshot.Fills[len(snapshot.Fills)-1].Final && next.Equal(venueCum)
+			fills = append(fills, fill)
+		}
+	}
+	for _, fill := range fills {
 		qty, cum, err := fillQuantities(fill)
 		if err != nil {
 			return err
@@ -393,16 +579,17 @@ func (w *worker) reconcile(link domain.VenueOrder) error {
 	}
 	switch snapshot.Status {
 	case VenueStatusCancelled:
-		return w.cancelOrder(link)
+		return w.cancelOrder(link, false)
 	case VenueStatusFilled:
-		detail, err = w.r.store.GetOrder(ctx, link.Order)
+		order, err := w.r.store.GetOrderState(ctx, link.Order)
 		if err != nil {
 			return err
 		}
-		if !domain.OrderStatusTerminal(detail.Order.Status) {
+		if !domain.OrderStatusTerminal(order.Status) {
 			return fmt.Errorf("trading: venue filled but Officer order is still open: %w", domain.ErrUpstream)
 		}
-		return w.releaseOrder(link)
+		w.releaseConfirmedOrder(link)
+		return nil
 	case VenueStatusReplaced:
 		w.log(slog.LevelError, link.ClientOrderID,
 			"venue replaced order; Officer does not follow replacements; operator attention required",

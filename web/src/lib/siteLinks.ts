@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { DEFAULT_LOCALE } from "@/i18n/locales";
+
 const SITES = {
   officer: "https://officer.openpit.dev",
   openpit: "https://openpit.dev",
@@ -40,4 +42,47 @@ export function siteLink(
   const marker = suffix.includes("?") ? "&officer" : "?officer";
   const hash = fragment === undefined ? "" : `#${fragment}`;
   return `${SITES[site]}${suffix}${marker}${hash}`;
+}
+
+/**
+ * The "How it works" articles the panel links to, each with the sections it
+ * links to: the anchors of the article's page.
+ */
+interface ArticleSections {
+  balances: "own-record";
+  "drop-copy": "report-a-trade" | "start-and-correct";
+  "fund-check-modes":
+    | "accounting-without-blocking"
+    | "check-funds"
+    | "review-with-hold"
+    | "review-without-hold";
+  "loss-limit": "missing-price" | "three-kinds";
+  "operator-journal": never;
+  "order-review": "ask-or-reject";
+  "order-size-and-rate": "extra-zero" | "too-many";
+  "positions-and-short-sales": "buy-back" | "set-the-limit";
+  "pre-trade-checks": "three-answers" | "who-sends";
+  prices: "what-for" | "where-from";
+  "rest-and-mcp": "ai-agent";
+}
+
+/** An article of the site, or one of its sections. */
+export type Article = {
+  [Slug in keyof ArticleSections]: {
+    slug: Slug;
+    section?: ArticleSections[Slug];
+  };
+}[keyof ArticleSections];
+
+/**
+ * Builds the address of a "How it works" article of the Officer site in
+ * `language`, a panel locale code: the site spells them the same way and
+ * serves the default locale without a prefix.
+ */
+export function articleLink(
+  language: string,
+  { slug, section }: Article,
+): string {
+  const prefix = language === DEFAULT_LOCALE ? "" : `/${language}`;
+  return siteLink("officer", `${prefix}/how-it-works/${slug}/`, section);
 }

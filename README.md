@@ -1,5 +1,7 @@
 # Pit Officer
 
+[简体中文](README.zh-CN.md)
+
 [![CI](https://github.com/openpitkit/officer/actions/workflows/ci.yml/badge.svg)](https://github.com/openpitkit/officer/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/openpitkit/officer)](https://github.com/openpitkit/officer/releases) [![openpitkit/officer MCP server](https://glama.ai/mcp/servers/openpitkit/officer/badges/score.svg)](https://glama.ai/mcp/servers/openpitkit/officer) [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](https://github.com/openpitkit/officer/blob/main/LICENSE)
 
 Website: [officer.openpit.dev](https://officer.openpit.dev)
@@ -10,10 +12,17 @@ Pit Officer lets you manage trading accounts, set risk limits, connect to
 brokers, and send orders from a web panel. The [OpenPit](https://openpit.dev)
 risk engine checks each order before Officer sends it through a trading
 connection. You can also use Officer from trading software or AI agents.
+Watch [What is Pit Officer?](https://youtu.be/AILRFZbGxJs) for a video introduction.
+
+To limit what your AI trading agent can send to your broker, route its orders
+through Pit Officer. For example, a size limit can reject an oversized order
+before it reaches the broker. Keep broker and operator credentials, Officer
+files and other order routes out of the agent’s reach. [Try the Execution
+connection](docs/test_trading.md) or [see how to configure limits](https://officer.openpit.dev/policies).
 
 ## Run
 
-Watch the [video guide](https://officer.openpit.dev/video-guides#guide-quickstart)
+Watch the [video guide](https://officer.openpit.dev/video-guides/#quickstart)
 or follow the steps below. The [quickstart](docs/quickstart.md) covers
 stopping, ports and troubleshooting.
 
@@ -62,23 +71,22 @@ On Windows with PowerShell, set `CGO_ENABLED=1` in your shell, build with
 
 ### Run from source
 
-A locally built binary behaves like `edge`: its first `serve` asks which
-database to use, and it never changes the release database. Make that
-[choice](docs/configuration.md#non-release-builds) before running `mcp`.
+A locally built binary behaves like `edge`. Its first `serve` asks which
+[database to use](docs/configuration.md#non-release-builds) and leaves the release database intact.
 
-Pit Officer is a single binary with four subcommands: `serve`, `mcp`,
-`dashboard`, `healthcheck`. After building it, run from the repository root:
+Pit Officer provides three subcommands. After building it, run these from the
+repository root. Use `healthcheck` to check the running service.
 
 ```bash
 ./pit-officer serve       # serve the dashboard, REST API, and HTTP MCP
 ./pit-officer dashboard   # in another terminal, open the running instance
-./pit-officer mcp         # alternatively, run a local stdio MCP server
 ```
 
 The subcommands, environment variables, flags, and authorization model are
 in the [configuration reference](docs/configuration.md). See the
-[API notes](docs/api.md) for REST and MCP integration.
-Use the [test trading guide](docs/test_trading.md) to trade without a venue.
+[API notes](docs/api.md) for REST and MCP integration, and
+[what Officer does not know](docs/limitations.md) before trading real money.
+Use the [Execution guide](docs/test_trading.md) to trade without a venue.
 
 ### Local container build
 
@@ -104,7 +112,6 @@ just frontend-ci-install  # npm ci in web/ from the lockfile, skipped when alrea
 just build                # build the SPA, then the pit-officer binary
 just run-serve            # build and serve
 just dashboard            # open the running instance in the browser
-just run-mcp              # build and run a local stdio MCP server
 just docker-build         # build the pit-officer:local container image
 just check                # format checks, linters, Semgrep, tests, frontend bundles
 ```
@@ -112,6 +119,14 @@ just check                # format checks, linters, Semgrep, tests, frontend bun
 Composing your own Officer from the importable packages, building against a
 local Pit checkout, and the debug variants are covered in
 the [development notes](docs/development.md).
+
+## Community
+
+Ask questions in [Discussions](https://github.com/openpitkit/officer/discussions)
+or [report a bug](https://github.com/openpitkit/officer/issues).
+[Report vulnerabilities privately](SECURITY.md). See the
+[contribution and review guide](CONTRIBUTING.md) and
+[code of conduct](CODE_OF_CONDUCT.md) before participating.
 
 ## License
 

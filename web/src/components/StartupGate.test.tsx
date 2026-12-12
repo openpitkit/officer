@@ -618,11 +618,11 @@ describe("StartupGate session step", () => {
     await user.type(screen.getByLabelText("Recovery code"), "7KQ4-MZ2P-X9RD");
     await user.type(
       screen.getByLabelText("New password"),
-      "a new panel password",
+      "a-new-panel-password7",
     );
     await user.type(
       screen.getByLabelText("Repeat the new password"),
-      "a new panel password",
+      "a-new-panel-password7",
     );
     await user.click(
       screen.getByRole("button", { name: "Set the new password" }),

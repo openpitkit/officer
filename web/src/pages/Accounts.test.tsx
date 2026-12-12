@@ -15,6 +15,11 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import type * as UseAccountsModule from "@/api/useAccounts";
+import type * as FrameworkModule from "@/framework";
+import type * as TableControlsModule from "@/components/TableControls";
+import type * as BusinessCsvDialogsModule from "@/components/BusinessCsvDialogs";
+import type * as UseGroupsModule from "@/api/useGroups";
 import {
   act,
   fireEvent,
@@ -23,12 +28,25 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithApi as render } from "@/test/apiClient";
-import { useState } from "react";
+import {
+  chooseDialogOption,
+  confirmRefusedSegment,
+  reopenFilterLink,
+  storeDecimals,
+} from "@/test/pageHelpers";
+import {
+  answeringAccountMode,
+  limitedAccountVisibility,
+  renderWithApi as render,
+  type RenderWithApiOptions,
+} from "@/test/apiClient";
+import { registerOfficerDefaults } from "@/register";
+import { type ReactNode, useState } from "react";
 import { I18nextProvider } from "react-i18next";
-import { MemoryRouter } from "react-router-dom";
+import { Link, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { AccountModeState } from "@/api/accountMode";
 import type {
   Account,
   Asset,
@@ -44,16 +62,13 @@ import { useTrading } from "@/api/useTrading";
 import { SidebarProvider } from "@/components/SidebarContext";
 import { ApiError, AUTOCOMPLETE_SUGGESTION_LIMIT } from "@/framework";
 import i18n from "@/i18n";
-import { setGlobalAccountFilter } from "@/lib/globalAccountFilter";
 import { setAccountScope } from "@/lib/accountScope";
 import { Accounts, CreateAccountDialog } from "@/pages/Accounts";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 
 vi.mock("@/api/useAccounts", async () => ({
-  ...(await vi.importActual<typeof import("@/api/useAccounts")>(
-    "@/api/useAccounts",
-  )),
+  ...(await vi.importActual<typeof UseAccountsModule>("@/api/useAccounts")),
   useAccountsPage: vi.fn(),
 }));
 vi.mock("@/api/useGroups", () => ({ useGroupsPage: vi.fn() }));
@@ -82,24 +97,27 @@ vi.mock("@/api/useCredentialStorage", () => ({
 }));
 // The venue select is the library widget, tested on its own.
 vi.mock("@/framework", async () => {
-  const actual =
-    await vi.importActual<typeof import("@/framework")>("@/framework");
+  const actual = await vi.importActual<typeof FrameworkModule>("@/framework");
   const { VenueFilterStandIn } = await import("@/test/venueFilterStandIn");
   return { ...actual, VenueFilter: VenueFilterStandIn };
 });
 vi.mock("@/api/useMarketData", () => ({
   useMarketData: () => ({
-    load: { state: "ready", data: { restartRequired: false }, error: null },
+    load: {
+      state: "ready",
+      data: { restartRequired: false, instances: [] },
+      error: null,
+    },
     reload: () => {},
   }),
 }));
 vi.mock("@/components/TableControls", async () => {
-  const actual = await vi.importActual<
-    typeof import("@/components/TableControls")
-  >("@/components/TableControls");
-  const dialogs = await vi.importActual<
-    typeof import("@/components/BusinessCsvDialogs")
-  >("@/components/BusinessCsvDialogs");
+  const actual = await vi.importActual<typeof TableControlsModule>(
+    "@/components/TableControls",
+  );
+  const dialogs = await vi.importActual<typeof BusinessCsvDialogsModule>(
+    "@/components/BusinessCsvDialogs",
+  );
   return {
     ...actual,
     CsvTransferMenu: ({
@@ -140,8 +158,10 @@ const fetchAuditMock = vi.fn();
 const fetchAssetsMock = vi.fn();
 const fetchAccountsMock = vi.fn();
 const fetchGroupsMock = vi.fn();
+const fetchBalancesPageMock = vi.fn();
 const blockAccountMock = vi.fn();
 const unblockAccountMock = vi.fn();
+const blockGroupMock = vi.fn();
 const unblockGroupMock = vi.fn();
 const useTradingMock = vi.mocked(useTrading);
 const deleteAccountMock = vi.fn();
@@ -203,6 +223,7 @@ function readyPage<T>(
 /** An account fixture without the derived effective-block fields. */
 type AccountFixture = Omit<
   Account,
+  | "status"
   | "blockSource"
   | "accountBlocked"
   | "accountBlockReason"
@@ -216,6 +237,7 @@ type AccountFixture = Omit<
 function accountFixture(account: AccountFixture): Account {
   return {
     ...account,
+    status: "active",
     blockSource: account.blocked ? "account" : "none",
     accountBlocked: account.blocked,
     accountBlockReason: account.blockReason,
@@ -266,7 +288,10 @@ const groups: Group[] = [
   },
 ];
 
-function renderDialog(onCreated = vi.fn()) {
+function renderDialog(
+  onCreated = vi.fn(),
+  options: Pick<RenderWithApiOptions, "auth"> = {},
+) {
   render(
     <I18nextProvider i18n={i18n}>
       <CreateAccountDialog
@@ -275,6 +300,7 @@ function renderDialog(onCreated = vi.fn()) {
       />
     </I18nextProvider>,
     {
+      ...options,
       api: {
         createAccount: createAccountMock,
         setAccountGroup: setAccountGroupMock,
@@ -284,8 +310,12 @@ function renderDialog(onCreated = vi.fn()) {
   return onCreated;
 }
 
-function renderAccounts(initialEntry = "/accounts") {
-  render(
+function renderAccounts(
+  initialEntry = "/accounts",
+  options: RenderWithApiOptions = {},
+  navigation?: ReactNode,
+) {
+  return render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
         <DisplayPreferencesProvider
@@ -293,6 +323,7 @@ function renderAccounts(initialEntry = "/accounts") {
           tradeStyleStorageKey="pit-test-style"
         >
           <MemoryRouter initialEntries={[initialEntry]}>
+            {navigation}
             <SidebarProvider>
               <Accounts />
             </SidebarProvider>
@@ -301,6 +332,7 @@ function renderAccounts(initialEntry = "/accounts") {
       </ThemeProvider>
     </I18nextProvider>,
     {
+      ...options,
       api: {
         createAccount: createAccountMock,
         exportBusinessCsv: exportBusinessCsvMock,
@@ -311,16 +343,19 @@ function renderAccounts(initialEntry = "/accounts") {
         setDefaultGroupCurrency: setDefaultGroupCurrencyMock,
         fetchAudit: fetchAuditMock,
         fetchAssets: fetchAssetsMock,
+        fetchBalancesPage: fetchBalancesPageMock,
         fetchAccounts: fetchAccountsMock,
         fetchGroups: fetchGroupsMock,
         blockAccount: blockAccountMock,
         unblockAccount: unblockAccountMock,
+        blockGroup: blockGroupMock,
         unblockGroup: unblockGroupMock,
         deleteAccount: deleteAccountMock,
         deleteGroup: deleteGroupMock,
         grantTradingAccess: grantTradingAccessMock,
         revokeTradingAccess: revokeTradingAccessMock,
         fetchAccountState: fetchAccountStateMock,
+        ...options.api,
       },
     },
   );
@@ -328,6 +363,7 @@ function renderAccounts(initialEntry = "/accounts") {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  registerOfficerDefaults(["orders", "positions", "policies", "audit"]);
   useTradingMock.mockReturnValue(
     ready({ ...tradingSnapshot, connections: [] }),
   );
@@ -416,6 +452,24 @@ beforeEach(async () => {
     value: vi.fn(),
   });
   HTMLAnchorElement.prototype.click = () => {};
+});
+
+it("keeps notes and block management but hides other edits and reset when archived", async () => {
+  setAccountScope({ accounts: true, account: "", accountPnlReset: true });
+  useAccountsMock.mockReturnValue(
+    readyPage<Account>([{ ...accounts[1], status: "archived" }]),
+  );
+  renderAccounts();
+  const row = within((await screen.findByText("archived")).closest("tr")!);
+  expect(row.getByRole("button", { name: "Block" })).toBeVisible();
+  expect(
+    row.queryByRole("button", {
+      name: /^Edit (account|group)|^Reset realized/,
+    }),
+  ).toBeNull();
+  expect(
+    row.getByRole("button", { name: "Edit reference notes" }),
+  ).toBeVisible();
 });
 
 it("shows reset beside account P&L only for an installed host and requires confirmation", async () => {
@@ -536,7 +590,7 @@ describe("Accounts video guides", () => {
   );
 
   it.each(["accounts", "groups"])(
-    "keeps %s guides hidden while a cleared search is still debouncing",
+    "keeps %s guides hidden when clearing a search before the debounce expires",
     async (tab) => {
       vi.useFakeTimers();
       try {
@@ -566,7 +620,7 @@ describe("Accounts video guides", () => {
         });
         const lastFilters =
           tab === "groups" ? lastGroupFilters : lastAccountFilters;
-        expect(lastFilters()?.code).toBe("zzz");
+        expect(lastFilters()?.code).toBeUndefined();
         expect(
           screen.queryByRole("link", { name: /^Video:/ }),
         ).not.toBeInTheDocument();
@@ -586,18 +640,13 @@ describe("Accounts video guides", () => {
 
   it("hides the blocking guide for a mirrored global account filter", async () => {
     useAccountsMock.mockReturnValue(readyPage<Account>([]));
-    try {
-      await act(async () => {
-        renderAccounts();
-        setGlobalAccountFilter("zzz");
-      });
-      await waitFor(() => expect(lastAccountFilters()?.code).toBe("zzz"));
-      expect(
-        screen.queryByRole("link", { name: /^Video:/ }),
-      ).not.toBeInTheDocument();
-    } finally {
-      act(() => setGlobalAccountFilter(""));
-    }
+    localStorage.setItem("pit-officer-global-account-filter", "zzz");
+    renderAccounts("/accounts", { persistGlobalAccount: true });
+
+    await waitFor(() => expect(lastAccountFilters()?.code).toBe("zzz"));
+    expect(
+      screen.queryByRole("link", { name: /^Video:/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the groups guide when only the pinned Default group exists", async () => {
@@ -676,6 +725,56 @@ describe("Accounts video guides", () => {
     expect(
       screen.queryByRole("link", { name: /^Video:/ }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("Blocked account and group rows", () => {
+  it.each([
+    {
+      block: "its own block",
+      account: accountFixture({
+        ...accounts[1],
+        blocked: true,
+        blockReason: "Trading halt",
+      }),
+    },
+    {
+      block: "an inherited group block",
+      account: {
+        ...accounts[1],
+        blocked: true,
+        blockReason: "Desk halt",
+        blockSource: "group",
+        accountBlocked: false,
+        accountBlockReason: "",
+        groupBlocked: true,
+        groupBlockReason: "Desk halt",
+      } satisfies Account,
+    },
+  ])("uses danger tone for an account with $block", ({ account }) => {
+    useAccountsMock.mockReturnValue(readyPage([accounts[0], account]));
+    renderAccounts();
+
+    expect(screen.getByText("Desk alpha").closest("tr")).toHaveClass(
+      "bg-[var(--danger-wash)]",
+    );
+    expect(screen.getByText("Desk default").closest("tr")).not.toHaveClass(
+      "bg-[var(--danger-wash)]",
+    );
+  });
+
+  it("uses danger tone for a blocked group", () => {
+    useGroupsMock.mockReturnValue(
+      readyPage([groups[0], { ...groups[1], blocked: true }]),
+    );
+    renderAccounts("/accounts?tab=groups");
+
+    expect(screen.getByText("Equity desks").closest("tr")).toHaveClass(
+      "bg-[var(--danger-wash)]",
+    );
+    expect(screen.getByText("Default group").closest("tr")).not.toHaveClass(
+      "bg-[var(--danger-wash)]",
+    );
   });
 });
 
@@ -791,6 +890,7 @@ describe("DeleteAccountConfirm", () => {
 const accessSnapshot: TradingSnapshot = {
   providers: [
     {
+      volumeOrders: false,
       executionPolicy: false,
       type: "alpaca",
       title: "Alpaca",
@@ -801,6 +901,7 @@ const accessSnapshot: TradingSnapshot = {
       liveOnly: false,
     },
     {
+      volumeOrders: false,
       executionPolicy: false,
       type: "mock",
       title: "Mock",
@@ -908,6 +1009,40 @@ describe("Trading connection access", () => {
     expect(
       defaultRow.queryByRole("button", { name: VENUE_ACCESS }),
     ).not.toBeInTheDocument();
+  });
+
+  describe("under a host that denies the dialog's actions", () => {
+    const deniedBoth = (routeId: string) =>
+      routeId !== "trading.access.put" && routeId !== "trading.access.delete";
+
+    it("offers no opener on a group row or an account row when neither grant nor revoke is allowed", () => {
+      renderAccounts("/accounts?tab=groups", { auth: { can: deniedBoth } });
+      expect(
+        screen.getByRole("button", { name: "Delete equity-desks" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: VENUE_ACCESS }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("offers no opener on an account row either", () => {
+      renderAccounts("/accounts", { auth: { can: deniedBoth } });
+      expect(
+        screen.getByRole("button", { name: "Delete desk-alpha" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: VENUE_ACCESS }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps the group opener while revoking is still allowed", () => {
+      renderAccounts("/accounts?tab=groups", {
+        auth: { can: (routeId) => routeId !== "trading.access.put" },
+      });
+      expect(
+        screen.getByRole("button", { name: VENUE_ACCESS }),
+      ).toBeInTheDocument();
+    });
   });
 
   it("shows an account its own access and its group's", async () => {
@@ -1266,7 +1401,7 @@ describe("Trading connection access", () => {
     );
     const stale = within(dialog).getByRole("status", { name: "Stale data" });
     expect(stale).toHaveTextContent(
-      "Refresh failed. Showing the last received data.",
+      "This data may be out of date. Showing the last received data.",
     );
     expect(stale).toHaveTextContent("poll failed");
     expect(
@@ -1895,7 +2030,12 @@ describe("CreateAccountDialog", () => {
     await waitFor(() => {
       expect(createAccountMock).toHaveBeenCalledTimes(1);
     });
-    expect(createAccountMock).toHaveBeenCalledWith("acc-aapl-desk", "", "");
+    expect(createAccountMock).toHaveBeenCalledWith(
+      "acc-aapl-desk",
+      "",
+      "",
+      "reject",
+    );
     expect(setAccountGroupMock).not.toHaveBeenCalled();
     expect(onCreated).toHaveBeenCalledTimes(1);
     await waitFor(() => {
@@ -1942,7 +2082,12 @@ describe("CreateAccountDialog", () => {
     await user.click(screen.getByRole("button", { name: /^create$/i }));
 
     await waitFor(() => {
-      expect(createAccountMock).toHaveBeenCalledWith("acc-spx", "", "");
+      expect(createAccountMock).toHaveBeenCalledWith(
+        "acc-spx",
+        "",
+        "",
+        "reject",
+      );
     });
     expect(setAccountGroupMock).toHaveBeenCalledTimes(1);
     expect(setAccountGroupMock).toHaveBeenCalledWith(
@@ -2076,7 +2221,7 @@ describe("Accounts business CSV", () => {
     );
 
     expect(screen.getByText("Desk alpha")).toBeInTheDocument();
-    expect(useAccountsMock).toHaveBeenLastCalledWith(
+    expect(lastAccountFilters()).toEqual(
       expect.objectContaining({ group: "equity-desks" }),
     );
   });
@@ -2090,7 +2235,7 @@ describe("Accounts business CSV", () => {
     );
 
     await waitFor(() =>
-      expect(useAccountsMock).toHaveBeenLastCalledWith(
+      expect(lastAccountFilters()).toEqual(
         expect.objectContaining({ group: "equity-desks" }),
       ),
     );
@@ -2129,7 +2274,13 @@ describe("Accounts business CSV", () => {
     await user.click(within(dialog).getByRole("button", { name: /^assign$/i }));
 
     await waitFor(() =>
-      expect(createGroupMock).toHaveBeenCalledWith("new-desk", "", ""),
+      expect(createGroupMock).toHaveBeenCalledWith(
+        "new-desk",
+        "",
+        "",
+        "",
+        "reject",
+      ),
     );
     expect(setAccountGroupMock).toHaveBeenCalledWith(
       "desk-default",
@@ -2178,7 +2329,11 @@ describe("Accounts business CSV", () => {
     await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
 
     await waitFor(() =>
-      expect(setAccountCurrencyMock).toHaveBeenCalledWith("desk-alpha", "EUR"),
+      expect(setAccountCurrencyMock).toHaveBeenCalledWith(
+        "desk-alpha",
+        "EUR",
+        "reject",
+      ),
     );
   });
 
@@ -2343,7 +2498,11 @@ describe("Accounts business CSV", () => {
     await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
 
     await waitFor(() =>
-      expect(setAccountCurrencyMock).toHaveBeenCalledWith("desk-alpha", ""),
+      expect(setAccountCurrencyMock).toHaveBeenCalledWith(
+        "desk-alpha",
+        "",
+        "reject",
+      ),
     );
   });
 
@@ -2379,6 +2538,7 @@ describe("Accounts business CSV", () => {
         "FX desks",
         "",
         "EUR",
+        "reject",
       ),
     );
   });
@@ -2390,7 +2550,7 @@ describe("Accounts business CSV", () => {
     await user.click(screen.getByRole("button", { name: /sort by status/i }));
 
     await waitFor(() =>
-      expect(useAccountsMock).toHaveBeenLastCalledWith(
+      expect(lastAccountFilters()).toEqual(
         expect.objectContaining({ sort: "status", order: "asc" }),
       ),
     );
@@ -2435,7 +2595,7 @@ describe("Accounts business CSV", () => {
             group: "",
             effectiveCurrency: "USD",
             notes: "",
-            pnl: "123.4500",
+            pnl: "1123.4500",
             pnlHaltReason: "",
           },
           {
@@ -2517,7 +2677,7 @@ describe("Accounts business CSV", () => {
     const cell = (title: string): HTMLElement =>
       within(row(title)).getAllByRole("cell")[3];
 
-    expect(cell("Positive PnL")).toHaveTextContent("123.4500");
+    expect(cell("Positive PnL").textContent).toBe("+1\u202f123.4500");
     expect(cell("Positive PnL")).toHaveClass("text-[var(--pnl-pos)]");
     expect(cell("Positive PnL")).not.toHaveTextContent("USD");
     expect(cell("Negative PnL")).toHaveTextContent("-0.1250");
@@ -2531,7 +2691,7 @@ describe("Accounts business CSV", () => {
     ).not.toBeInTheDocument();
 
     const knownWarning = within(row("Known halt")).getByRole("note", {
-      name: /position cost basis is unavailable/i,
+      name: /cost of its short proceeds is unavailable\. .* then the realized P&L of the position\. Then reset the realized P&L of the account\. If this stop blocked the account, unblock it last\.$/,
     });
     expect(knownWarning).toHaveAttribute("tabindex", "0");
     expect(
@@ -2544,6 +2704,36 @@ describe("Accounts business CSV", () => {
         name: /stopped by the engine/i,
       }),
     ).toBeInTheDocument();
+  });
+
+  it("shows the account P&L with the chosen decimals", async () => {
+    storeDecimals(2);
+    useAccountsMock.mockReturnValue(
+      readyPage(
+        [
+          {
+            code: "pnl-long",
+            title: "Long PnL",
+            blocked: false,
+            blockReason: "",
+            group: "",
+            effectiveCurrency: "USD",
+            notes: "",
+            pnl: "1123.4599",
+            pnlHaltReason: "",
+          },
+        ].map(accountFixture),
+      ),
+    );
+    renderAccounts();
+    expect(
+      screen.getByText("+1\u202f123.45", { normalizer: String }),
+    ).toBeVisible();
+
+    const user = userEvent.setup();
+    expect(screen.getByRole("button", { name: "Decimals: 2" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Groups" }));
+    expect(screen.queryByRole("button", { name: /^Decimals/ })).toBeNull();
   });
 
   it("loads blocked-account audit with the account block action", async () => {
@@ -2590,6 +2780,163 @@ describe("Accounts business CSV", () => {
       }),
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a stopped P&L", "missing_fx"],
+    ["an unrealized P&L bound", ""],
+  ])("names the missing quote behind %s", async (_, pnlHaltReason) => {
+    const user = userEvent.setup();
+    useAccountsMock.mockReturnValue(
+      readyPage([
+        accountFixture({
+          code: "algo-bnb",
+          title: "",
+          blocked: true,
+          blockReason: "account pnl calculation halted",
+          group: "",
+          notes: "",
+          pnlHaltReason,
+          effectiveCurrency: "USD",
+        }),
+      ]),
+    );
+    fetchAuditMock.mockResolvedValue([]);
+    fetchBalancesPageMock.mockResolvedValue({
+      items: [
+        {
+          asset: "BNB",
+          shortProceeds: [],
+          available: "-0.01",
+          held: "0",
+          accountCurrency: "USD",
+          unrealizedPnl: "",
+          unrealizedPnlHaltReason: "",
+        },
+      ],
+      total: 1,
+    });
+
+    renderAccounts();
+    await user.click(
+      screen.getByRole("button", { name: /view block details/i }),
+    );
+
+    const details = await screen.findByRole("dialog", {
+      name: /blocked account/i,
+    });
+    const stopped = within(details).queryAllByText(
+      "P&L calculation stopped: a trade or a commission needed a quote to " +
+        "the account currency that was missing. Add the pair to a source " +
+        "under Market data, restart the feeds and wait for its quote. With " +
+        "adjustments, set every average entry price and short proceeds " +
+        "cost that was lost, then the realized P&L of every position where " +
+        "it has stopped. Then reset the realized P&L of the account. If " +
+        "this stop blocked the account, unblock it last.",
+    );
+    expect(stopped).toHaveLength(pnlHaltReason === "" ? 0 : 1);
+    // The guide stands beside the text it explains.
+    expect(
+      within(details)
+        .queryAllByRole("link", {
+          name: "Video guide on YouTube: trading again after a missing quote",
+        })
+        .map((link) => link.previousElementSibling),
+    ).toEqual(stopped);
+    expect(
+      await within(details).findByText(
+        "Held assets without a quote now: BNB/USD.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("keeps the missing quote guide off another P&L stop", async () => {
+    const user = userEvent.setup();
+    useAccountsMock.mockReturnValue(
+      readyPage([
+        accountFixture({
+          code: "algo-bnb",
+          title: "",
+          blocked: true,
+          blockReason: "account pnl calculation halted",
+          group: "",
+          notes: "",
+          pnlHaltReason: "missing_cost_basis",
+          effectiveCurrency: "USD",
+        }),
+      ]),
+    );
+    fetchAuditMock.mockResolvedValue([]);
+    fetchBalancesPageMock.mockResolvedValue({ items: [], total: 0 });
+
+    renderAccounts();
+    await user.click(
+      screen.getByRole("button", { name: /view block details/i }),
+    );
+
+    const details = await screen.findByRole("dialog", {
+      name: /blocked account/i,
+    });
+    expect(within(details).getByText(/P&L calculation stopped/)).toBeVisible();
+    expect(
+      within(details).queryByRole("link", { name: /^Video guide/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("drops the P&L advice once the account calculates again", async () => {
+    const user = userEvent.setup();
+    const row = (
+      pnlHaltReason: string,
+      blocked: boolean,
+      effectiveCurrency: string,
+    ) =>
+      readyPage([
+        accountFixture({
+          code: "algo-bnb",
+          title: "",
+          blocked,
+          blockReason: "account pnl calculation halted",
+          group: "",
+          notes: "",
+          pnlHaltReason,
+          effectiveCurrency,
+        }),
+      ]);
+    useAccountsMock.mockReturnValue(row("missing_fx", true, "USD"));
+    fetchAuditMock.mockResolvedValue([]);
+    fetchBalancesPageMock.mockResolvedValue({
+      items: [
+        {
+          asset: "BNB",
+          shortProceeds: [],
+          available: "1",
+          held: "0",
+          accountCurrency: "EUR",
+          unrealizedPnl: "",
+          unrealizedPnlHaltReason: "",
+        },
+      ],
+      total: 1,
+    });
+
+    renderAccounts();
+    const open = screen.getByRole("button", { name: /view block details/i });
+    // Unblocked and moved to EUR meanwhile: the source stays as it was opened.
+    useAccountsMock.mockReturnValue(row("", false, "EUR"));
+    await user.click(open);
+
+    const details = await screen.findByRole("dialog", {
+      name: /blocked account/i,
+    });
+    expect(within(details).queryByText(/P&L calculation stopped/)).toBeNull();
+    expect(
+      within(details).getByText("Blocked on the account itself."),
+    ).toBeVisible();
+    expect(
+      await within(details).findByText(
+        "Held assets without a quote now: BNB/EUR.",
+      ),
+    ).toBeVisible();
   });
 
   it("keeps blocked details open when unblock confirmation is cancelled", async () => {
@@ -2694,6 +3041,7 @@ describe("Accounts business CSV", () => {
     useAccountsMock.mockReturnValue(
       readyPage([
         {
+          status: "active",
           code: "desk-alpha",
           title: "Desk alpha",
           blocked: true,
@@ -2712,7 +3060,9 @@ describe("Accounts business CSV", () => {
 
     renderAccounts();
     const row = screen.getByText("Desk alpha").closest("tr");
-    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByText("desk-alpha")).toHaveClass(
+      "text-muted-lt",
+    );
     expect(
       within(row as HTMLElement).getByText(/blocked/i),
     ).toBeInTheDocument();
@@ -2738,7 +3088,7 @@ describe("Accounts business CSV", () => {
     ).toBeInTheDocument();
     // The explanation stays; the dead button does not.
     expect(
-      within(details).getByText(/unblock the group to let this account trade/i),
+      within(details).getByText(/unblock the group to remove this block/i),
     ).toBeInTheDocument();
     expect(
       within(details).queryByRole("button", { name: /^unblock$/i }),
@@ -2750,6 +3100,7 @@ describe("Accounts business CSV", () => {
     useAccountsMock.mockReturnValue(
       readyPage([
         {
+          status: "active",
           code: "desk-alpha",
           title: "Desk alpha",
           blocked: true,
@@ -2814,6 +3165,7 @@ describe("Accounts business CSV", () => {
     useAccountsMock.mockReturnValue(
       readyPage([
         {
+          status: "active",
           code: "desk-alpha",
           title: "Desk alpha",
           blocked: true,
@@ -2862,6 +3214,7 @@ describe("Accounts business CSV", () => {
     useAccountsMock.mockReturnValue(
       readyPage([
         {
+          status: "active",
           code: "desk-alpha",
           title: "Desk alpha",
           blocked: true,
@@ -2906,6 +3259,32 @@ describe("Accounts business CSV", () => {
     expect(within(details).queryByText("panel")).not.toBeInTheDocument();
   });
 
+  it("says what a group block leaves at the venue", async () => {
+    const user = userEvent.setup();
+    blockGroupMock.mockResolvedValue({
+      ...groups[1],
+      blocked: true,
+      blockReason: "Desk halt",
+    });
+    renderAccounts("/accounts?tab=groups");
+
+    await user.click(screen.getByRole("button", { name: "Block" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Block group equity-desks",
+    });
+    expect(
+      within(dialog).getByText(
+        "Blocking halts new orders for all accounts in this group, including " +
+          "orders that close a position. Orders already sent stay at the " +
+          "venue and can still fill: cancel them there. A reason is required " +
+          "and is recorded in the audit log.",
+      ),
+    ).toBeVisible();
+    await user.type(within(dialog).getByLabelText("Reason"), "Desk halt");
+    await user.click(within(dialog).getByRole("button", { name: "Block" }));
+    expect(blockGroupMock).toHaveBeenCalledWith("equity-desks", "Desk halt");
+  });
+
   // Both tiers latched: the account-level unblock is real work, so it stays
   // enabled, but it cannot make the account tradable on its own.
   it("keeps unblock enabled for an account blocked on both tiers", async () => {
@@ -2913,6 +3292,7 @@ describe("Accounts business CSV", () => {
     useAccountsMock.mockReturnValue(
       readyPage([
         {
+          status: "active",
           code: "desk-alpha",
           title: "Desk alpha",
           blocked: true,
@@ -2960,6 +3340,7 @@ describe("Accounts business CSV", () => {
     useAccountsMock.mockReturnValue(
       readyPage([
         {
+          status: "active",
           code: "desk-alpha",
           title: "Desk alpha",
           blocked: true,
@@ -3005,7 +3386,7 @@ describe("Accounts business CSV", () => {
     );
 
     expect(screen.getByText("Desk alpha")).toBeInTheDocument();
-    expect(useAccountsMock).toHaveBeenLastCalledWith(
+    expect(lastAccountFilters()).toEqual(
       expect.objectContaining({ group: "equity-desks" }),
     );
   });
@@ -3049,6 +3430,57 @@ describe("Accounts business CSV", () => {
     });
     expect(accountCodeWasRequested("desk-alpha")).toBe(true);
     expect(document.activeElement).toBe(codeInput);
+  });
+
+  it("keeps typed unlisted accounts local and accepts a previously listed code", async () => {
+    vi.useFakeTimers();
+    fetchAccountsMock.mockResolvedValue([accounts[1]]);
+    renderAccounts("/accounts", {
+      auth: { visibility: limitedAccountVisibility },
+    });
+
+    const input = screen.getByLabelText(/account search/i);
+    fireEvent.change(input, { target: { value: "desk-a" } });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+
+    expect(lastAccountFilters()?.code).toBe("desk-a");
+    const pin = screen.getByRole("button", { name: /global account filter/i });
+    expect(pin).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "desk-alpha" } });
+    expect(pin).toBeEnabled();
+    fireEvent.click(pin);
+    expect(pin).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("omits group and mutation controls under reduced reference rules", async () => {
+    const fetchGroupsPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const actual =
+      await vi.importActual<typeof UseGroupsModule>("@/api/useGroups");
+    useGroupsMock.mockImplementation(actual.useGroupsPage);
+    renderAccounts("/accounts?tab=groups&group=equity-desks", {
+      auth: {
+        visibility: limitedAccountVisibility,
+        hasPermission: (right) => right === "orders.read",
+        can: (id) =>
+          id !== "groups.list.get" &&
+          !/^(accounts|groups)\.(create|update|delete|block|unblock|notes|currency|group|default)\b/.test(
+            id,
+          ),
+      },
+      api: { fetchGroupsPage },
+    });
+
+    expect(screen.queryByRole("button", { name: /^groups$/i })).toBeNull();
+    expect(fetchGroupsPage).not.toHaveBeenCalled();
+    expect(fetchGroupsMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "New account" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Edit reference notes" }),
+    ).toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: "Trading - orders & trades" })[0],
+    ).toBeInTheDocument();
   });
 
   it("suggests known accounts while typing the account search filter", async () => {
@@ -3121,6 +3553,9 @@ describe("Accounts business CSV", () => {
     expect(
       screen.getAllByRole("button", { name: /Remove advanced filter/i }).length,
     ).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("button", { name: "Remove all advanced filters" }),
+    ).toBeInTheDocument();
     await user.click(
       screen.getByRole("button", { name: /clear all filters/i }),
     );
@@ -3190,24 +3625,30 @@ describe("Accounts business CSV", () => {
       renderAccounts(path);
       await user.click(screen.getByRole("button", { name: /more filters/i }));
       const dialog = screen.getByRole("dialog", { name: /find by fields/i });
+      const apply = within(dialog).getByRole("button", {
+        name: /apply advanced filter/i,
+      });
       const counts = within(dialog).getAllByPlaceholderText("Value");
       expect(counts).toHaveLength(path.includes("groups") ? 2 : 1);
       for (const count of counts) {
         expect(count).toHaveAttribute("inputmode", "numeric");
         await user.type(count, "1");
-        for (const invalid of ["1,25", "1.25", "-2"]) {
+        for (const invalid of ["1,25", "1.25", "-2", "1e3", " 1"]) {
           await user.tripleClick(count);
           await user.paste(invalid);
-          expect(count).toHaveValue("1");
+          expect(count).toHaveValue(invalid);
+          expect(count).toHaveAccessibleDescription(
+            "Enter a whole number, such as 10: digits only.",
+          );
+          expect(apply).toBeDisabled();
         }
+        await user.tripleClick(count);
+        await user.paste("1");
+        expect(count).toBeValid();
         await user.keyboard("{ArrowUp}");
         expect(count).toHaveValue("2");
       }
-      await user.click(
-        within(dialog).getByRole("button", {
-          name: /apply advanced filter/i,
-        }),
-      );
+      await user.click(apply);
       await waitFor(() =>
         expect(
           path.includes("groups") ? lastGroupFilters() : lastAccountFilters(),
@@ -3471,6 +3912,17 @@ describe("Accounts business CSV", () => {
         },
       ]),
     );
+    const missing = new ApiError(
+      "missing EUR",
+      "asset_missing",
+      404,
+      undefined,
+      undefined,
+      "EUR",
+    );
+    setGroupCurrencyMock
+      .mockRejectedValueOnce(missing)
+      .mockRejectedValueOnce(missing);
     renderAccounts();
 
     await user.click(screen.getByRole("button", { name: /^groups$/i }));
@@ -3485,18 +3937,33 @@ describe("Accounts business CSV", () => {
       name: /edit group currency/i,
     });
     expect(
+      within(dialog).getByText(/member accounts holding non-zero positions\./i),
+    ).toBeInTheDocument();
+    expect(
       within(dialog).getByText(
-        /member accounts holding non-zero positions or P&L/i,
+        "Changing the group currency resets to 0 the realized P&L of every account whose effective currency changes.",
       ),
     ).toBeInTheDocument();
     const currency = within(dialog).getByLabelText(/^group currency$/i);
     await user.clear(currency);
     await user.type(currency, "EUR");
-    await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
-
-    await waitFor(() =>
-      expect(setGroupCurrencyMock).toHaveBeenCalledWith("equity-desks", "EUR"),
+    const save = within(dialog).getByRole("button", { name: /^save$/i });
+    await user.click(save);
+    const consent = await screen.findByRole("alertdialog");
+    expect(consent).toHaveTextContent("EUR");
+    await user.click(within(consent).getByRole("button", { name: "Cancel" }));
+    expect(setGroupCurrencyMock.mock.calls).toEqual([
+      ["equity-desks", "EUR", "reject"],
+    ]);
+    await user.click(save);
+    await user.click(
+      await screen.findByRole("button", { name: "Create asset" }),
     );
+    expect(setGroupCurrencyMock.mock.calls).toEqual([
+      ["equity-desks", "EUR", "reject"],
+      ["equity-desks", "EUR", "reject"],
+      ["equity-desks", "EUR", "create"],
+    ]);
   });
 
   it("sets the default group currency from the group currency dialog", async () => {
@@ -3515,6 +3982,17 @@ describe("Accounts business CSV", () => {
         },
       ]),
     );
+    const missing = new ApiError(
+      "missing EUR",
+      "asset_missing",
+      404,
+      undefined,
+      undefined,
+      "EUR",
+    );
+    setDefaultGroupCurrencyMock
+      .mockRejectedValueOnce(missing)
+      .mockRejectedValueOnce(missing);
     renderAccounts();
 
     await user.click(screen.getByRole("button", { name: /^groups$/i }));
@@ -3531,11 +4009,21 @@ describe("Accounts business CSV", () => {
     const currency = within(dialog).getByLabelText(/^group currency$/i);
     await user.clear(currency);
     await user.type(currency, "EUR");
-    await user.click(within(dialog).getByRole("button", { name: /^save$/i }));
-
-    await waitFor(() =>
-      expect(setDefaultGroupCurrencyMock).toHaveBeenCalledWith("EUR"),
+    const save = within(dialog).getByRole("button", { name: /^save$/i });
+    await user.click(save);
+    const consent = await screen.findByRole("alertdialog");
+    expect(consent).toHaveTextContent("EUR");
+    await user.click(within(consent).getByRole("button", { name: "Cancel" }));
+    expect(setDefaultGroupCurrencyMock.mock.calls).toEqual([["EUR", "reject"]]);
+    await user.click(save);
+    await user.click(
+      await screen.findByRole("button", { name: "Create asset" }),
     );
+    expect(setDefaultGroupCurrencyMock.mock.calls).toEqual([
+      ["EUR", "reject"],
+      ["EUR", "reject"],
+      ["EUR", "create"],
+    ]);
   });
 
   it("shows the source group name on inherited currency icons", () => {
@@ -3657,4 +4145,449 @@ describe("Accounts share filter set", () => {
       ),
     );
   });
+});
+
+describe("Accounts split rights", () => {
+  const without = (denied: string) => ({
+    auth: { can: (id: string) => id !== denied },
+  });
+
+  it("hides delete when accounts.delete is denied and keeps edit", () => {
+    renderAccounts("/accounts", without("accounts.delete"));
+
+    expect(
+      screen.queryByRole("button", { name: "Delete desk-alpha" }),
+    ).toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: "Edit account" })[0],
+    ).toBeInTheDocument();
+  });
+
+  it("hides the group input of a new account when accounts.group.put is denied", async () => {
+    const user = userEvent.setup();
+    createAccountMock.mockResolvedValue({ ...accounts[0], code: "acc-new" });
+    renderDialog(vi.fn(), without("accounts.group.put"));
+
+    await user.click(screen.getByRole("button", { name: /new account/i }));
+    await user.type(screen.getByLabelText(/account code/i), "acc-new");
+    expect(screen.queryByRole("combobox", { name: /group/i })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(createAccountMock).toHaveBeenCalledWith(
+        "acc-new",
+        "",
+        "",
+        "reject",
+      );
+    });
+    expect(setAccountGroupMock).not.toHaveBeenCalled();
+  });
+
+  it("hides the groups tab and does not request groups when groups.list.get is denied", async () => {
+    const fetchGroupsPage = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const actual =
+      await vi.importActual<typeof UseGroupsModule>("@/api/useGroups");
+    useGroupsMock.mockImplementation(actual.useGroupsPage);
+    renderAccounts("/accounts?tab=groups", {
+      ...without("groups.list.get"),
+      api: { fetchGroupsPage },
+    });
+
+    expect(screen.queryByRole("button", { name: /^groups$/i })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^accounts$/i }),
+    ).toBeInTheDocument();
+    expect(fetchGroupsPage).not.toHaveBeenCalled();
+    expect(fetchGroupsMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("Accounts tabs and catalogue-free filters under split rights", () => {
+  const multiMode: AccountModeState = {
+    mode: "multi",
+    account: "",
+    features: { accounts: true, account: "", accountPnlReset: true },
+    restartRequired: false,
+    live: false,
+  };
+  const denying =
+    (...denied: string[]) =>
+    (id: string) =>
+      !denied.includes(id);
+
+  it("shows the settings tab to a host allowed only the P&L reset schedule", () => {
+    setAccountScope({ accounts: true, account: "", accountPnlReset: true });
+    renderAccounts("/accounts", {
+      auth: { can: denying("account-mode.get") },
+      fetch: answeringAccountMode(multiMode) as unknown as typeof fetch,
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Account settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the settings tab from a host allowed neither settings section", () => {
+    setAccountScope({ accounts: true, account: "", accountPnlReset: true });
+    renderAccounts("/accounts", {
+      auth: {
+        can: denying("account-mode.get", "account-pnl-reset-schedule.get"),
+      },
+    });
+
+    expect(
+      screen.queryByRole("button", { name: "Account settings" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^accounts$/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("selects the settings tab when both lists are denied and only settings is allowed", async () => {
+    renderAccounts("/accounts", {
+      auth: { can: denying("accounts.list.get", "groups.list.get") },
+      fetch: answeringAccountMode(multiMode) as unknown as typeof fetch,
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Account mode" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/account search/i)).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("shows no list, action or skeleton and requests no list when every list is denied", () => {
+    const loading: PollingResult<{ items: Account[]; total: number }> = {
+      load: { state: "loading", data: null, error: null },
+      reload: vi.fn(),
+    };
+    useAccountsMock.mockReturnValue(loading);
+    renderAccounts("/accounts", {
+      auth: {
+        can: denying(
+          "accounts.list.get",
+          "groups.list.get",
+          "account-mode.get",
+          "account-pnl-reset-schedule.get",
+        ),
+      },
+    });
+
+    expect(screen.queryByLabelText(/account search/i)).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^accounts$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    expect(useAccountsMock).toHaveBeenCalled();
+    for (const [, enabled] of useAccountsMock.mock.calls) {
+      expect(enabled).toBe(false);
+    }
+    for (const [, enabled] of useGroupsMock.mock.calls) {
+      expect(enabled).toBe(false);
+    }
+    expect(fetchAccountsMock).not.toHaveBeenCalled();
+    expect(fetchGroupsMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the row filter by group when the group catalogue read is denied", () => {
+    renderAccounts("/accounts", {
+      auth: { can: denying("groups.list.get") },
+    });
+
+    expect(
+      screen.getAllByRole("button", { name: /filter by equity-desks/i }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("filters the account list by a ?group= link when the group catalogue read is denied", () => {
+    renderAccounts("/accounts?group=equity-desks", {
+      auth: { can: denying("groups.list.get") },
+    });
+
+    expect(lastAccountFilters()).toEqual(
+      expect.objectContaining({ group: "equity-desks" }),
+    );
+  });
+});
+
+it.each([
+  "codeMatch",
+  "status",
+  "positionCountMode",
+  "accountCountMode",
+  "sort",
+  "order",
+])("refuses unknown %s in a shared link", async (name) => {
+  renderAccounts("/accounts?" + name + "=unrecognized");
+  expect(
+    await screen.findByText(/Unknown filter in this link/),
+  ).toHaveTextContent(name);
+});
+
+it.each(["status=active&status=blocked", "notesMatch=no"])(
+  "blocks accounts for %s until reset",
+  async (query) => {
+    const user = userEvent.setup();
+    const message = query.startsWith("status=")
+      ? /status appears more than once/
+      : /Unknown filter in this link/;
+    renderAccounts("/accounts?" + query);
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(useAccountsMock.mock.calls.at(-1)?.[1]).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(screen.queryByText(message)).toBeNull();
+    expect(useAccountsMock.mock.calls.at(-1)?.[1]).toBe(true);
+  },
+);
+
+it("uses the groups sort with implicit ascending direction under groups-only rights", () => {
+  renderAccounts("/accounts?sort=accountCount", {
+    auth: { can: (id) => id !== "accounts.list.get" },
+  });
+  expect(lastGroupFilters()).toMatchObject({
+    sort: "accountCount",
+    order: "asc",
+  });
+});
+
+it.each(["accounts", "groups"])(
+  "leaves refused status unselected on %s",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderAccounts("/accounts?tab=" + tab + "&status=bad");
+    await confirmRefusedSegment(user, "Status filter", "All statuses");
+  },
+);
+
+it.each(["accounts", "groups"])(
+  "link recovery clears only the %s sort",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderAccounts("/accounts?tab=" + tab + "&code=ab&sort=bogus");
+    const list = tab === "accounts" ? useAccountsMock : useGroupsMock;
+    expect(list.mock.lastCall?.[1]).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Clear sort" }));
+    expect(list.mock.lastCall?.[1]).toBe(true);
+    expect(list.mock.lastCall?.[0]?.code).toBe("ab");
+  },
+);
+
+it.each(["accounts", "groups"])(
+  "link recovery allows sharing with an invalid %s link on the other tab",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderAccounts("/accounts?tab=" + tab + "&status=bad");
+    const other = tab === "accounts" ? "Groups" : "Accounts";
+    await user.click(screen.getByRole("button", { name: other }));
+    expect(
+      screen.getByRole("button", {
+        name: /copy a link to the current filter set/i,
+      }),
+    ).toBeVisible();
+  },
+);
+
+it.each([
+  ["accounts", "Account Operator", "contains"],
+  ["groups", "Group Operator", "exact"],
+])("lets %s confirm a refused code match", async (tab, name, match) => {
+  const user = userEvent.setup();
+  renderAccounts(`/accounts?tab=${tab}&code=desk&codeMatch=bogus`);
+  const list = tab === "accounts" ? useAccountsMock : useGroupsMock;
+  expect(list.mock.lastCall?.[1]).toBe(false);
+  const operator = screen.getByRole("combobox", { name });
+  expect(operator.textContent).toBe("");
+  await user.click(operator);
+  await user.click(screen.getByRole("option", { name: match }));
+  expect(list.mock.lastCall?.[1]).toBe(true);
+  expect(list.mock.lastCall?.[0]).toMatchObject({
+    code: "desk",
+    codeMatch: match,
+  });
+});
+
+it("link recovery follows account navigation in both directions", async () => {
+  const user = userEvent.setup();
+  renderAccounts(
+    "/accounts?status=active",
+    {},
+    <>
+      <Link to="?status=bad">Invalid link</Link>
+      <Link to="?status=blocked">Valid link</Link>
+    </>,
+  );
+  expect(lastAccountFilters()?.status).toBe("active");
+  await user.click(screen.getByText("Invalid link"));
+  expect(useAccountsMock.mock.calls.at(-1)?.[1]).toBe(false);
+  expect(screen.getByText(/Unknown filter in this link/)).toHaveTextContent(
+    "status",
+  );
+  await user.click(screen.getByText("Valid link"));
+  expect(useAccountsMock.mock.calls.at(-1)?.[1]).toBe(true);
+  expect(lastAccountFilters()?.status).toBe("blocked");
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+});
+
+it("link recovery keeps settings links on a list and CSV available", () => {
+  renderAccounts("/accounts?tab=settings&status=bad");
+  expect(useAccountsMock.mock.calls.at(-1)?.[1]).toBe(false);
+  expect(screen.getByText(/Unknown filter in this link/)).toHaveTextContent(
+    "status",
+  );
+  expect(
+    screen.getByRole("button", { name: /export accounts csv/i }),
+  ).toBeVisible();
+});
+
+it.each(["accounts", "groups"])(
+  "link recovery keeps untouched %s operators blocked",
+  async (tab) => {
+    const user = userEvent.setup();
+    renderAccounts(
+      "/accounts?tab=" + tab + "&positionCountMode=bad&blockReasonMatch=bad",
+    );
+    await user.click(screen.getByRole("button", { name: /more filters/i }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getAllByPlaceholderText("Value")[0], "1");
+    await user.click(
+      dialog.getByRole("button", { name: /apply advanced filter/i }),
+    );
+    const list = tab === "accounts" ? useAccountsMock : useGroupsMock;
+    expect(list.mock.calls.at(-1)?.[1]).toBe(false);
+    const warning = screen.getByText(/Unknown filter in this link/);
+    expect(warning).toHaveTextContent("blockReasonMatch");
+    expect(warning).not.toHaveTextContent("positionCountMode");
+  },
+);
+
+it("link recovery withholds sharing until reset", async () => {
+  const user = userEvent.setup();
+  renderAccounts("/accounts?status=bad");
+  const share = () =>
+    screen.queryByRole("button", {
+      name: /copy a link to the current filter set/i,
+    });
+  expect(share()).toBeNull();
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(share()).toBeVisible();
+});
+
+it.each(["notesMatch", "accountCountMode"])(
+  "Apply removes the hidden %s issue without clearing account filters",
+  async (name) => {
+    const user = userEvent.setup();
+    renderAccounts("/accounts?code=ab&" + name + "=bogus");
+    expect(useAccountsMock.mock.lastCall?.[1]).toBe(false);
+    await user.click(screen.getByRole("button", { name: /more filters/i }));
+    await user.click(
+      screen.getByRole("button", { name: /apply advanced filter/i }),
+    );
+    expect(useAccountsMock.mock.lastCall?.[1]).toBe(true);
+    expect(screen.getByDisplayValue("ab")).toBeVisible();
+    expect(lastAccountFilters()?.code).toBe("ab");
+  },
+);
+
+it.each([
+  ["accounts", "positionCount", "Position count"],
+  ["groups", "positionCount", "Position count"],
+  ["groups", "accountCount", "Account count"],
+])("lets %s confirm equality for a refused %s", async (tab, key, name) => {
+  const user = userEvent.setup();
+  renderAccounts(`/accounts?tab=${tab}&${key}Mode=bogus&${key}Min=3`);
+  const list = tab === "accounts" ? useAccountsMock : useGroupsMock;
+  expect(list.mock.lastCall?.[1]).toBe(false);
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  const dialog = within(screen.getByRole("dialog"));
+  const operator = dialog.getByRole("combobox", { name });
+  expect(operator.textContent).toBe("");
+  await chooseDialogOption(user, operator, /Equals/);
+  await user.click(
+    dialog.getByRole("button", { name: /apply advanced filter/i }),
+  );
+  expect(list.mock.lastCall?.[1]).toBe(true);
+  expect(list.mock.lastCall?.[0]).toMatchObject({
+    [key + "Mode"]: "eq",
+    [key + "Min"]: "3",
+  });
+});
+
+it.each([
+  ["accounts", "blockReason", /block reason operator/i, "contains"],
+  ["groups", "blockReason", /block reason operator/i, "exact"],
+  ["groups", "notes", /notes operator/i, "contains"],
+] as const)(
+  "lets %s confirm a refused %s match",
+  async (tab, key, name, match) => {
+    const user = userEvent.setup();
+    renderAccounts(`/accounts?tab=${tab}&${key}Match=bogus&${key}=desk`);
+    const list = tab === "accounts" ? useAccountsMock : useGroupsMock;
+    expect(list.mock.lastCall?.[1]).toBe(false);
+    await user.click(screen.getByRole("button", { name: /more filters/i }));
+    const dialog = within(screen.getByRole("dialog"));
+    const operator = dialog.getByRole("combobox", { name });
+    expect(operator.textContent).toBe("");
+    await chooseDialogOption(user, operator, match);
+    await user.click(
+      dialog.getByRole("button", { name: /apply advanced filter/i }),
+    );
+    expect(list.mock.lastCall?.[1]).toBe(true);
+    expect(list.mock.lastCall?.[0]).toMatchObject({
+      [key]: "desk",
+      [key + "Match"]: match,
+    });
+  },
+);
+
+it.each([
+  "group=desk-a&code=desk&codeMatch=starts_with&status=blocked&sort=code&order=desc",
+  "tab=groups&notes=day&notesMatch=exact&accountCountMode=gt&accountCountMin=2&sort=accountCount&order=asc",
+])("reopens the Accounts share link for %s", (query) => {
+  reopenFilterLink(renderAccounts, "/accounts?" + query);
+});
+
+it.each(["accounts", "groups"])(
+  "clears text before the first enabled %s request",
+  (tab) => {
+    const page = renderAccounts(
+      "/accounts?tab=" + tab + "&code=desk&codeMatch=bogus",
+    );
+    const poll = tab === "accounts" ? useAccountsMock : useGroupsMock;
+    expect(poll.mock.lastCall?.[1]).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /clear all filters/i }));
+    const first = poll.mock.calls.find(([, enabled]) => enabled);
+    expect(first).toBeDefined();
+    expect(first?.[0]?.code).toBeUndefined();
+    page.unmount();
+  },
+);
+
+it.each(["accounts", "groups"])(
+  "keeps Refresh enabled when the %s poll is disabled",
+  async (tab) => {
+    const user = userEvent.setup();
+    if (tab === "accounts") {
+      const actual =
+        await vi.importActual<typeof UseAccountsModule>("@/api/useAccounts");
+      useAccountsMock.mockImplementation(actual.useAccountsPage);
+    } else {
+      const actual =
+        await vi.importActual<typeof UseGroupsModule>("@/api/useGroups");
+      useGroupsMock.mockImplementation(actual.useGroupsPage);
+    }
+    renderAccounts("/accounts?tab=" + tab + "&sort=bad");
+    const other = tab === "accounts" ? "Groups" : "Accounts";
+    await user.click(screen.getByRole("button", { name: other }));
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  },
+);
+
+it("gives the accounts table the whole width", () => {
+  renderAccounts();
+  expect(screen.getByRole("main").firstElementChild).not.toHaveClass(
+    "max-w-[var(--content-max)]",
+  );
 });

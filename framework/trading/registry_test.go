@@ -191,7 +191,7 @@ func TestRuntimeProviders(t *testing.T) {
 func TestRuntimeCheckAccount(t *testing.T) {
 	f := newFixture(t)
 	readErr, buildErr, venueErr := errors.New("store failure"), errors.New("build failure"), errors.New("venue failure")
-	r, err := trading.NewRuntime(f.registry, connectionErrorStore{Store: f.st, err: readErr}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, slog.Default())
+	r, err := trading.NewRuntime(f.registry, connectionErrorStore{Store: f.st, err: readErr}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.Default())
 	must(t, err)
 	t.Cleanup(r.Stop)
 	if _, err := r.CheckAccount(testCtx, f.connection); !errors.Is(err, trading.ErrUnsupported) {
@@ -212,7 +212,7 @@ func TestRuntimeCheckAccount(t *testing.T) {
 	var callErr error
 	must(t, f.registry.Register(trading.Provider{
 		ExecutionPolicy: false,
-		Type:            "fake", Build: func(build trading.BuildContext) (trading.Connector, error) {
+		Type:            "check", Build: func(build trading.BuildContext) (trading.Connector, error) {
 			c := build.Connection
 
 			if !reflect.DeepEqual(c, expected) {
@@ -228,8 +228,8 @@ func TestRuntimeCheckAccount(t *testing.T) {
 			}}, nil
 		},
 	}))
-	draft := domain.TradingConnection{ExternalID: "not-stored", Provider: "fake", Mode: domain.TradingModeLive, Credentials: "draft credentials"}
-	for _, connection := range []domain.TradingConnection{f.connection, draft} {
+	draft := domain.TradingConnection{ExternalID: "not-stored", Provider: "check", Mode: domain.TradingModeLive, Credentials: "draft credentials"}
+	for _, connection := range []domain.TradingConnection{f.addConnection("check", "check", false), draft} {
 		expected = connection
 		result, err := r.CheckAccount(testCtx, connection)
 		must(t, err)
@@ -257,7 +257,7 @@ func TestRuntimeSearchSymbols(t *testing.T) {
 	var callErr error
 	must(t, f.registry.Register(trading.Provider{
 		ExecutionPolicy: false,
-		Type:            "fake", Build: func(build trading.BuildContext) (trading.Connector, error) {
+		Type:            "search", Build: func(build trading.BuildContext) (trading.Connector, error) {
 			c := build.Connection
 
 			if !reflect.DeepEqual(c, f.connection) {
@@ -273,6 +273,7 @@ func TestRuntimeSearchSymbols(t *testing.T) {
 			}}, nil
 		},
 	}))
+	f.connection = f.addConnection("search", "search", false)
 	for _, enabled := range []bool{true, false} {
 		must(t, f.st.SetTradingConnectionEnabled(testCtx, f.connection.ExternalID, enabled))
 		f.connection.Enabled = enabled
@@ -296,7 +297,7 @@ func TestRuntimeSearchSymbols(t *testing.T) {
 		t.Fatalf("build error symbol search=%v", err)
 	}
 	readErr := errors.New("store failure")
-	r, err := trading.NewRuntime(f.registry, connectionErrorStore{Store: f.st, err: readErr}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, slog.Default())
+	r, err := trading.NewRuntime(f.registry, connectionErrorStore{Store: f.st, err: readErr}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.Default())
 	must(t, err)
 	t.Cleanup(r.Stop)
 	callErr = nil
@@ -340,12 +341,13 @@ func TestRegistryMissingBuilderIsInternal(t *testing.T) {
 
 func TestRuntimeMissingDependenciesAreInternal(t *testing.T) {
 	f := newFixture(t)
-	for _, missing := range []string{"registry", "store", "reports", "adjustments", "fee skips", "logger"} {
+	for _, missing := range []string{"registry", "store", "reports", "adjustments", "fee skips", "blocks", "logger"} {
 		t.Run(missing, func(t *testing.T) {
 			registry, st := f.registry, f.st
 			var sink trading.ReportSink = f.sink
 			var adjust trading.AdjustmentSink = f.adjustmentSink
 			var feeSkip trading.FeeSkipSink = f.feeSkipSink
+			var block trading.BlockSink = f.blockSink
 			logger := slog.Default()
 			switch missing {
 			case "registry":
@@ -358,10 +360,12 @@ func TestRuntimeMissingDependenciesAreInternal(t *testing.T) {
 				adjust = nil
 			case "fee skips":
 				feeSkip = nil
+			case "blocks":
+				block = nil
 			case "logger":
 				logger = nil
 			}
-			_, err := trading.NewRuntime(registry, st, nil, sink, adjust, feeSkip, logger)
+			_, err := trading.NewRuntime(registry, st, nil, sink, adjust, feeSkip, block, logger)
 			if !internalFailureAnswer(err) {
 				t.Fatalf("missing %s = %v, want internal error", missing, err)
 			}
@@ -377,6 +381,19 @@ func TestRegistryNilConnectorIsInternal(t *testing.T) {
 	_, err := registry.Build(trading.BuildContext{Connection: domain.TradingConnection{Provider: "broken"}})
 	if !internalFailureAnswer(err) {
 		t.Fatalf("nil connector error = %v, want internal error", err)
+	}
+}
+
+func TestRegistryRejectsDuplicateType(t *testing.T) {
+	registry := trading.NewRegistry()
+	original, replacement := newVenue(), newVenue()
+	must(t, registry.Register(trading.Provider{Type: "same", Title: "Original", Build: original.build}))
+	if err := registry.Register(trading.Provider{Type: "same", Title: "Replacement", Build: replacement.build}); err == nil {
+		t.Fatal("duplicate provider accepted")
+	}
+	got, ok := registry.Lookup("same")
+	if !ok || got.Title != "Original" {
+		t.Fatalf("provider changed after duplicate: %+v", got)
 	}
 }
 
@@ -416,8 +433,9 @@ func TestRegistryAndFreshSymbolVerification(t *testing.T) {
 	}
 	must(t, registry.Register(trading.Provider{
 		ExecutionPolicy: false,
-		Type:            "verify", Build: venue.build,
+		Type:            "plain", Build: venue.build,
 	}))
+	connection.Provider = "plain"
 	_, supported, err = registry.VerifySymbol(testCtx, trading.BuildContext{Connection: connection}, "AAPL")
 	must(t, err)
 	if supported {
@@ -428,7 +446,7 @@ func TestRegistryAndFreshSymbolVerification(t *testing.T) {
 func TestRuntimeSymbolVerification(t *testing.T) {
 	f := newFixture(t)
 	readErr := errors.New("store failure")
-	r, err := trading.NewRuntime(f.registry, connectionErrorStore{Store: f.st, err: readErr}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, slog.Default())
+	r, err := trading.NewRuntime(f.registry, connectionErrorStore{Store: f.st, err: readErr}, nil, f.sink, f.adjustmentSink, f.feeSkipSink, f.blockSink, slog.Default())
 	must(t, err)
 	t.Cleanup(r.Stop)
 	if _, err := r.VerifySymbol(testCtx, f.connection, "AAPL"); !errors.Is(err, trading.ErrUnsupported) {
@@ -436,7 +454,7 @@ func TestRuntimeSymbolVerification(t *testing.T) {
 	}
 	must(t, f.registry.Register(trading.Provider{
 		ExecutionPolicy: false,
-		Type:            "fake", VerifiesSymbols: true,
+		Type:            "verify", VerifiesSymbols: true,
 		Build: func(build trading.BuildContext) (trading.Connector, error) {
 			c := build.Connection
 
@@ -450,6 +468,7 @@ func TestRuntimeSymbolVerification(t *testing.T) {
 			return verifyingConnector{raw.(*fakeConnector)}, nil
 		},
 	}))
+	f.connection = f.addConnection("verify", "verify", false)
 	must(t, f.st.SetTradingConnectionEnabled(testCtx, f.connection.ExternalID, false))
 	f.connection.Enabled = false
 	result, err := r.VerifySymbol(testCtx, f.connection, "AAPL")
@@ -502,7 +521,7 @@ func TestAlreadyAppliedSinkResultAndLateTerminalFill(t *testing.T) {
 		}
 		return err
 	}
-	r, err := trading.NewRuntime(f.registry, f.st, nil, sink, f.adjustmentSink, f.feeSkipSink,
+	r, err := trading.NewRuntime(f.registry, f.st, nil, sink, f.adjustmentSink, f.feeSkipSink, f.blockSink,
 		slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	must(t, err)
 	must(t, r.Start(testCtx))

@@ -97,7 +97,7 @@ func TestLocalNode_ExecutionReportAwaitingReview(t *testing.T) {
 				_, realm, eng, n := newRealServiceRouterWithEngine(t)
 				ctx := context.Background()
 				before := newReviewGateOrder(t, realm, true)
-				_, err := n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+				_, err := n.ApplyExecutionReport(ctx, node.NewMutationKey(), domain.ExecutionReportInput{
 					ExternalID:  "waiting-report",
 					Order:       before.Order.ExternalID,
 					OrderStatus: status,
@@ -107,8 +107,8 @@ func TestLocalNode_ExecutionReportAwaitingReview(t *testing.T) {
 					!strings.Contains(err.Error(), "order is awaiting review") {
 					t.Fatalf("waiting order report = %v, want awaiting review ErrConflict", err)
 				}
-				if len(eng.executionReportLeaves) != 0 {
-					t.Fatalf("waiting order reached engine: %v", eng.executionReportLeaves)
+				if len(eng.executionReportInputs) != 0 {
+					t.Fatalf("waiting order reached engine: %v", eng.executionReportInputs)
 				}
 				after, err := realm.GetOrder(ctx, before.Order.ExternalID)
 				if err != nil || !reflect.DeepEqual(before, after) || after.Review == nil {
@@ -131,14 +131,14 @@ func TestLocalNode_ExecutionReportRejectsAwaitingReviewTarget(t *testing.T) {
 			if withEnginePayload {
 				in.Commission = &domain.Commission{Amount: "1", Currency: "USD"}
 			}
-			_, err := n.ApplyExecutionReport(ctx, in,
+			_, err := n.ApplyExecutionReport(ctx, node.NewMutationKey(), in,
 				domain.Caller{Source: domain.SourceAPI, Principal: domain.PrincipalOperator})
 			if !errors.Is(err, domain.ErrInvalid) ||
 				!strings.Contains(err.Error(), "execution reports cannot target awaiting_review") {
 				t.Fatalf("review target = %v, want awaiting_review validation ErrInvalid", err)
 			}
-			if len(eng.executionReportLeaves) != 0 {
-				t.Fatalf("invalid target reached engine: %v", eng.executionReportLeaves)
+			if len(eng.executionReportInputs) != 0 {
+				t.Fatalf("invalid target reached engine: %v", eng.executionReportInputs)
 			}
 			after, err := realm.GetOrder(ctx, before.Order.ExternalID)
 			if err != nil || !reflect.DeepEqual(before, after) {
@@ -188,8 +188,8 @@ func TestOrderAwaitingReview_RealConflictGate(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(before, after) || after.Review == nil {
 				t.Fatalf("waiting order changed: after=%+v err=%v", after, err)
 			}
-			if len(eng.executionReportLeaves) != 0 {
-				t.Fatalf("waiting order reached engine: %v", eng.executionReportLeaves)
+			if len(eng.executionReportInputs) != 0 {
+				t.Fatalf("waiting order reached engine: %v", eng.executionReportInputs)
 			}
 		})
 	}
@@ -378,8 +378,8 @@ func TestApplyExecutionReport_RealCommissionSignedAndReproduced(t *testing.T) {
 }
 
 // TestApplyExecutionReport_RealWorkflowCarriesRecordedReservation proves an
-// execution report records caller leaves while sending the recorded reservation
-// remainder to the engine.
+// execution report records caller leaves and passes the stored reservation to
+// the adapter.
 func TestApplyExecutionReport_RealWorkflowCarriesRecordedReservation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -406,10 +406,10 @@ func TestApplyExecutionReport_RealWorkflowCarriesRecordedReservation(t *testing.
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("workflow report: status = %d, want 201; body=%s", rec.Code, rec.Body.String())
 	}
-	if len(eng.executionReportLeaves) != 1 || eng.executionReportLeaves[0] != "10" {
+	if len(eng.executionReportInputs) != 1 || eng.executionReportInputs[0] != "10" {
 		t.Fatalf(
-			"engine reservation remainder = %+v, want 10",
-			eng.executionReportLeaves,
+			"adapter stored reservations = %+v, want 10",
+			eng.executionReportInputs,
 		)
 	}
 	detail, err := realm.GetOrder(ctx, orderID)
@@ -467,15 +467,10 @@ func TestSubmitOrder_RealStoreRequiresRegisteredCallerPrincipal(t *testing.T) {
 		AmountValue: "1",
 		Price:       "150",
 	}
-	submitted, err := service.SubmitOrder(
-		ctx,
-		order,
-		domain.MissingAccountReject,
-		domain.Caller{
-			Source:    domain.SourceMCP,
-			Principal: domain.PrincipalOperator,
-		},
-	)
+	submitted, err := service.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, domain.Caller{
+		Source:    domain.SourceMCP,
+		Principal: domain.PrincipalOperator,
+	}, nil)
 	if err != nil {
 		t.Fatalf("operator submission: %v", err)
 	}
@@ -493,15 +488,10 @@ func TestSubmitOrder_RealStoreRequiresRegisteredCallerPrincipal(t *testing.T) {
 
 	const missingPrincipal = "principal-not-in-dictionary"
 	order.ExternalID = "missing-principal-order"
-	_, err = service.SubmitOrder(
-		ctx,
-		order,
-		domain.MissingAccountReject,
-		domain.Caller{
-			Source:    domain.SourceMCP,
-			Principal: missingPrincipal,
-		},
-	)
+	_, err = service.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, domain.Caller{
+		Source:    domain.SourceMCP,
+		Principal: missingPrincipal,
+	}, nil)
 	// The principal is stamped from the authenticated caller, not client
 	// input: an unknown one is a host wiring failure, never bad client input.
 	if !internalFailureAnswer(err) {
@@ -557,7 +547,7 @@ func TestSubmitReview_RealStore(t *testing.T) {
 			})
 			seedRealAccountAndAssets(t, realm, "acc-1")
 			eng.reviews = []domain.ReviewMark{{OrderReject: domain.OrderReject{Code: "order_size_limit", Scope: "account", Policy: "order-size", Reason: "large order"}, Mode: domain.RuleModeReviewWithoutHold}}
-			signer, err := appsigning.New(realm)
+			signer, err := appsigning.New(ctx, realm)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -605,8 +595,8 @@ func TestSubmitReview_RealStore(t *testing.T) {
 			if err != nil || detail.Order.Status != domain.OrderStatusAwaitingReview || detail.Order.Leaves != "0" || detail.Order.ReservedQuantity != "0" || len(detail.Order.Lock) != 0 || !reflect.DeepEqual(detail.Review, &domain.OrderReview{Mode: tc.mode, Destination: destination}) {
 				t.Fatalf("stored waiting order = %+v, err=%v", detail, err)
 			}
-			if len(detail.Events) != 2 || detail.Events[0].Type != domain.OrderEventSubmitted || detail.Events[1].Type != domain.OrderEventPreTradeReview || len(detail.Trades) != 0 || len(eng.executionReportLeaves) != 0 {
-				t.Fatalf("review lifecycle events=%+v trades=%+v reports=%v", detail.Events, detail.Trades, eng.executionReportLeaves)
+			if len(detail.Events) != 2 || detail.Events[0].Type != domain.OrderEventSubmitted || detail.Events[1].Type != domain.OrderEventPreTradeReview || len(detail.Trades) != 0 || len(eng.executionReportInputs) != 0 {
+				t.Fatalf("review lifecycle events=%+v trades=%+v reports=%v", detail.Events, detail.Trades, eng.executionReportInputs)
 			}
 			for _, event := range detail.Events {
 				if event.Attestation == nil || event.Attestation.SignedEnvelope == "" {
@@ -841,7 +831,7 @@ func newRealServiceWithEngine(
 		t.Fatalf("NewLocalNode: %v", err)
 	}
 	t.Cleanup(func() { _ = n.Close() })
-	signer, err := appsigning.New(realm)
+	signer, err := appsigning.New(ctx, realm)
 	if err != nil {
 		t.Fatalf("signing.New: %v", err)
 	}
@@ -884,7 +874,7 @@ type realGateEngine struct {
 	running               bool
 	reviews               []domain.ReviewMark
 	rejects               []domain.OrderReject
-	executionReportLeaves []string
+	executionReportInputs []string
 	async                 *asyncengine.AsyncEngine
 	driver                *openpit.Engine
 	assets                map[string]domain.EngineAssetID
@@ -901,8 +891,9 @@ func (*realGateEngine) AccountID(
 
 func (e *realGateEngine) ExecutionReportModel(
 	in domain.ExecutionReportInput,
-	leavesQuantity string,
+	detail domain.OrderDetail,
 ) (model.ExecutionReport, error) {
+	e.executionReportInputs = append(e.executionReportInputs, detail.Order.ReservedQuantity)
 	order, err := e.OrderModel(domain.Order{
 		Account:     in.Account,
 		BaseAsset:   in.BaseAsset,
@@ -917,7 +908,14 @@ func (e *realGateEngine) ExecutionReportModel(
 	orderOperation, _ := order.Operation().Get()
 	instrument, _ := orderOperation.Instrument().Get()
 	accountID, _ := orderOperation.AccountID().Get()
-	side, _ := orderOperation.Side().Get()
+	orderSide, err := orderOperation.Side()
+	if err != nil {
+		return model.ExecutionReport{}, err
+	}
+	side, present := orderSide.Get()
+	if !present {
+		return model.ExecutionReport{}, errors.New("missing order side")
+	}
 	report := model.NewExecutionReport()
 	operation := report.EnsureOperationView()
 	operation.SetInstrument(instrument)
@@ -935,14 +933,17 @@ func (e *realGateEngine) ExecutionReportModel(
 		}
 		fill.SetLastTrade(model.NewExecutionReportTrade(price, quantity))
 	}
-	if leavesQuantity != "" {
-		leaves, err := param.NewQuantityFromString(leavesQuantity)
+	if detail.Order.ReservedQuantity != "" {
+		reserved, err := param.NewQuantityFromString(detail.Order.ReservedQuantity)
 		if err != nil {
 			return model.ExecutionReport{}, err
 		}
-		fill.SetRemainingReservedQuantity(leaves)
+		fill.SetReservedAmountBefore(param.NewQuantityTradeAmount(reserved))
 	}
 	fill.SetIsFinal(domain.OrderStatusTerminal(in.OrderStatus))
+	if len(in.Lock) == 0 {
+		in.Lock = detail.Order.Lock
+	}
 	if len(in.Lock) > 0 {
 		lock, err := pretrade.NewLockFromMsgPack(in.Lock)
 		if err != nil {
@@ -952,13 +953,6 @@ func (e *realGateEngine) ExecutionReportModel(
 			return model.ExecutionReport{}, err
 		}
 	}
-	engineLeaves := ""
-	if reportFill, ok := report.Fill().Get(); ok {
-		if leaves, ok := reportFill.RemainingReservedQuantity().Get(); ok {
-			engineLeaves = leaves.String()
-		}
-	}
-	e.executionReportLeaves = append(e.executionReportLeaves, engineLeaves)
 	return report, nil
 }
 
@@ -1131,8 +1125,8 @@ func (*realGateEngine) ReservedHeldOrder(domain.Order, asyncengine.OperationResu
 	return engine.OrderResult{}, errors.New("realGateEngine: held review rerun is not supported")
 }
 
-func (*realGateEngine) PrepareImmediateHeldReservation(domain.Order, asyncengine.OperationResult, engine.HeldReservation) (engine.ImmediatePreparation, error) {
-	return engine.ImmediatePreparation{}, errors.New("realGateEngine: held review rerun is not supported")
+func (*realGateEngine) ValidateHeldRerun(asyncengine.OperationResult) error {
+	return errors.New("realGateEngine: held review rerun is not supported")
 }
 
 func (*realGateEngine) ForcedHeldOrder(order domain.Order, held engine.HeldReservation) (engine.OrderResult, error) {
@@ -1148,7 +1142,7 @@ func (*realGateEngine) ForcedHeldOrder(order domain.Order, held engine.HeldReser
 	}, nil
 }
 
-func (*realGateEngine) PrepareForcedHeldImmediate(domain.Order, engine.HeldReservation) (engine.ImmediatePreparation, error) {
+func (*realGateEngine) PrepareHeldImmediate(domain.Order, engine.HeldReservation) (engine.ImmediatePreparation, error) {
 	return engine.ImmediatePreparation{}, errors.New("realGateEngine: held review force is not supported")
 }
 
@@ -1334,7 +1328,11 @@ func (e *realGateEngine) SetGroupCurrency(context.Context, string, string) error
 
 func (e *realGateEngine) ClearGroupCurrency(context.Context, string) error { return nil }
 func (e *realGateEngine) MarketDataSink() marketdata.Sink                  { return realGateSink{} }
-func (e *realGateEngine) CloseMarketDataService()                          {}
+
+func (*realGateEngine) AccountingMark(context.Context, domain.AccountID, string, string) (param.Price, bool, error) {
+	return param.Price{}, false, nil
+}
+func (e *realGateEngine) CloseMarketDataService() {}
 
 func (e *realGateEngine) Stop() {
 	e.running = false

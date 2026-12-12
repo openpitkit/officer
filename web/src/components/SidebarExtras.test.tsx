@@ -15,7 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { act, render, screen } from "@testing-library/react";
+import type * as UseCredentialStorageModule from "@/api/useCredentialStorage";
+import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,7 +43,7 @@ registerOfficerDefaults();
 
 vi.mock("@/api/useMarketData", () => ({ useMarketData: vi.fn() }));
 vi.mock("@/api/useCredentialStorage", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/api/useCredentialStorage")>()),
+  ...(await importOriginal<typeof UseCredentialStorageModule>()),
   useCredentialStorage: vi.fn(),
 }));
 const sidebarState = vi.hoisted(() => ({ collapsed: false, close: vi.fn() }));
@@ -103,7 +104,7 @@ beforeEach(() => {
 
 describe("SidebarExtras page request ownership", () => {
   it("leaves the market-data request to its destination page", () => {
-    render(
+    renderWithApi(
       <MemoryRouter initialEntries={["/market-data"]}>
         <RestartRequiredNavEntry />
       </MemoryRouter>,
@@ -114,7 +115,7 @@ describe("SidebarExtras page request ownership", () => {
   });
 
   it("polls market data and shows the warning away from its page", () => {
-    render(
+    renderWithApi(
       <MemoryRouter initialEntries={["/accounts"]}>
         <RestartRequiredNavEntry />
       </MemoryRouter>,
@@ -128,7 +129,7 @@ describe("SidebarExtras page request ownership", () => {
 describe("SensitiveDataNavEntry", () => {
   it("keeps both status plaques as labelled icons when collapsed", () => {
     sidebarState.collapsed = true;
-    render(
+    renderWithApi(
       <NonReleaseContext.Provider
         value={{ nonRelease: true, showInSidebar: vi.fn() }}
       >
@@ -161,7 +162,7 @@ describe("SensitiveDataNavEntry", () => {
     async (_, flags) => {
       storage(flags);
       const user = userEvent.setup();
-      render(
+      renderWithApi(
         <MemoryRouter initialEntries={["/accounts"]}>
           <SensitiveDataNavEntry />
           <LocationProbe />
@@ -187,7 +188,7 @@ describe("SensitiveDataNavEntry", () => {
     ["unsealed with no stored keys", {}],
   ])("shows no plaque while storage is %s", (_, flags) => {
     storage(flags);
-    render(
+    renderWithApi(
       <MemoryRouter initialEntries={["/accounts"]}>
         <SensitiveDataNavEntry />
       </MemoryRouter>,
@@ -201,7 +202,7 @@ describe("SensitiveDataNavEntry", () => {
       load: { state: "loading", data: null, error: null },
       reload: vi.fn(),
     });
-    render(
+    renderWithApi(
       <MemoryRouter initialEntries={["/accounts"]}>
         <SensitiveDataNavEntry />
       </MemoryRouter>,
@@ -211,7 +212,7 @@ describe("SensitiveDataNavEntry", () => {
   });
 
   it("leaves the warning and its request to the Service page", () => {
-    render(
+    renderWithApi(
       <MemoryRouter initialEntries={["/service"]}>
         <SensitiveDataNavEntry />
       </MemoryRouter>,
@@ -235,7 +236,7 @@ describe("SensitiveDataNavEntry", () => {
     expect(order.indexOf("sensitive-data")).toBe(
       order.indexOf("non-release") - 1,
     );
-    render(
+    renderWithApi(
       <NonReleaseContext.Provider
         value={{ nonRelease, showInSidebar: vi.fn() }}
       >
@@ -258,9 +259,31 @@ describe("SensitiveDataNavEntry", () => {
 });
 
 describe("AboutNavEntry", () => {
+  it("links to the Pit Officer blog and copyright owner list", async () => {
+    const user = userEvent.setup();
+    renderWithApi(
+      <MemoryRouter>
+        <AboutNavEntry />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "About" }));
+
+    expect(screen.getByRole("link", { name: "Blog" })).toHaveAttribute(
+      "href",
+      "https://pitofficer.com/blog/?officer",
+    );
+    expect(
+      screen.getByRole("link", { name: "Copyright owner list" }),
+    ).toHaveAttribute(
+      "href",
+      "https://github.com/openpitkit/officer/blob/main/OWNERS",
+    );
+  });
+
   it("leads to the first-run guide at /setup", async () => {
     const user = userEvent.setup();
-    render(
+    renderWithApi(
       <MemoryRouter initialEntries={["/accounts"]}>
         <AboutNavEntry />
         <LocationProbe />
@@ -359,5 +382,42 @@ describe("LogoutNavEntry", () => {
     );
     expect(check).not.toHaveBeenCalled();
     expect(logoutButton()).toBeEnabled();
+  });
+});
+
+describe("SidebarExtras under split rights", () => {
+  function renderEntries(denied: string) {
+    return renderWithApi(
+      <MemoryRouter initialEntries={["/accounts"]}>
+        <RestartRequiredNavEntry />
+        <SensitiveDataNavEntry />
+      </MemoryRouter>,
+      { auth: { can: (id) => id !== denied } },
+    );
+  }
+
+  it("drops the restart link and its poll while the market-data read is denied, keeping the plaque", () => {
+    renderEntries("market-data.list.get");
+
+    expect(useMarketDataMock).toHaveBeenLastCalledWith(false);
+    expect(
+      screen.queryByRole("link", { name: /restart/i }),
+    ).not.toBeInTheDocument();
+    expect(useCredentialStorageMock).toHaveBeenLastCalledWith(true);
+    expect(screen.getByRole("link", { name: /master key/i })).toHaveAttribute(
+      "href",
+      "/service#security",
+    );
+  });
+
+  it("drops the plaque and its poll while the credential-storage read is denied, keeping the restart link", () => {
+    renderEntries("credential-storage.get");
+
+    expect(useCredentialStorageMock).toHaveBeenLastCalledWith(false);
+    expect(
+      screen.queryByRole("link", { name: /master key/i }),
+    ).not.toBeInTheDocument();
+    expect(useMarketDataMock).toHaveBeenLastCalledWith(true);
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/market-data");
   });
 });

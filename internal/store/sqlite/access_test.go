@@ -39,11 +39,13 @@ import (
 	"testing"
 	"time"
 
+	"go.openpit.dev/officer/engine"
 	"go.openpit.dev/officer/framework/backup"
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/secret"
 	httpx "go.openpit.dev/officer/framework/web/httpapi"
 	"go.openpit.dev/officer/internal/access"
+	"go.openpit.dev/officer/internal/store/relational"
 	sqlitedriver "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -522,7 +524,7 @@ func TestAccessSealingExistingDatabaseSealsAndCountsAccessCredentials(t *testing
 	}
 	// Six stored secrets hold a value: the three access credentials, the
 	// signing private material, and the market-data and trading credentials.
-	seedClearSigningKey(t, ctx, realm, domain.SigningKey{
+	seedStoredSigningKey(t, ctx, realm, domain.SigningKey{
 		CreatedAt: time.Now().UTC(),
 		KeyID:     "clear-signing-key", Alg: "ed25519",
 		PrivateKey: []byte("clear-signing-private"), PublicKey: []byte("public"),
@@ -543,12 +545,10 @@ func TestAccessSealingExistingDatabaseSealsAndCountsAccessCredentials(t *testing
 		t.Fatalf("CreateTradingConnection(credentialed): %v", err)
 	}
 	// Their empty forms are sealed as well but hold nothing.
-	if err := realm.UpsertSigningKey(ctx, domain.SigningKey{
+	seedSigningRow(t, ctx, realm, domain.SigningKey{
 		CreatedAt: time.Now().UTC(),
 		KeyID:     "verify-only-key", Alg: "ed25519", PublicKey: []byte("public"),
-	}); err != nil {
-		t.Fatalf("UpsertSigningKey(verify-only): %v", err)
-	}
+	})
 	if _, err := realm.CreateMarketDataInstance(ctx, domain.MarketDataInstance{
 		Provider: domain.MarketDataProviderBYO, Label: "credential-free-feed",
 	}); err != nil {
@@ -825,7 +825,8 @@ func TestAccessStateStaysOutOfBackups(t *testing.T) {
 		t.Fatalf("ForRealm(target): %v", err)
 	}
 	if _, err := targetRealm.RestoreBackup(ctx, archive, backup.RestoreOptions{
-		Scope: backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
+		CheckBalanceSeed: engine.CheckBalanceSeed,
+		Scope:            backup.Scope{All: true}, Mode: backup.RestoreModeReplaceAll,
 	}); err != nil {
 		t.Fatalf("RestoreBackup: %s", redactAccess(t, err))
 	}
@@ -1083,8 +1084,8 @@ func assertStoredSetupState(
 			if value.got.Valid {
 				t.Errorf("stored %s = %q, want NULL", name, value.got.String)
 			}
-		} else if !value.got.Valid || value.got.String != timeStr(*value.want) {
-			t.Errorf("stored %s = %q, want %q", name, value.got.String, timeStr(*value.want))
+		} else if !value.got.Valid || value.got.String != relational.TimeString(*value.want) {
+			t.Errorf("stored %s = %q, want %q", name, value.got.String, relational.TimeString(*value.want))
 		}
 	}
 }

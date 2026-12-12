@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useAssetConfirmation } from "@/components/useAssetConfirmation";
 import {
   BookOpen,
   ChartCandlestick,
@@ -28,12 +29,19 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
-import type { Asset, AssetClass, Limit, MarketDataInstance } from "@/api/types";
+import type {
+  Account,
+  Asset,
+  AssetClass,
+  Limit,
+  MarketDataInstance,
+} from "@/api/types";
 import { sameLimitTarget } from "@/api/limitTarget";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/welcome/Section";
 import { ApiError, MAX_LIST_LIMIT, useOfficerApi } from "@/framework";
 import { accountScope } from "@/lib/accountScope";
+import { articleLink } from "@/lib/siteLinks";
 import { cn } from "@/lib/utils";
 
 const DEMO_ACCOUNT_ID = "demo-main";
@@ -49,10 +57,10 @@ const AUTO_CREATED_ASSET_CLASS = "auto-created";
 type ActionId = "account" | "policies" | "marketData" | "binance";
 
 interface PresetInstrument {
-  baseAsset: string;
+  baseAsset: PresetAssetCode;
   externalSymbol: string;
   manualPrice: string;
-  quoteAsset: string;
+  quoteAsset: PresetAssetCode;
 }
 
 interface PresetAsset {
@@ -107,12 +115,7 @@ const DEMO_POSITIONS = [
   { asset: "BTC", balance: "1", averageEntryPrice: "65000" },
   { asset: "ETH", balance: "10", averageEntryPrice: "3500" },
   { asset: "USDT", balance: "25000", averageEntryPrice: "1" },
-  { asset: "AAPL", balance: "100", averageEntryPrice: "200" },
-  { asset: "NVDA", balance: "50", averageEntryPrice: "150" },
-  { asset: "SPCX", balance: "10", averageEntryPrice: "300" },
-  { asset: "META", balance: "25", averageEntryPrice: "500" },
-  { asset: "KO", balance: "100", averageEntryPrice: "70" },
-];
+] as const;
 
 const STATIC_MARKET_DATA_PRESET: PresetInstrument[] = [
   {
@@ -216,15 +219,9 @@ const WELCOME_PRESET_ASSET_CLASSES: PresetAssetClass[] = [
     notes:
       "Native crypto assets used for demo balances and crypto venue risk checks.",
   },
-  {
-    code: "equity",
-    title: "Equities",
-    notes:
-      "Company shares and private-market equity positions used in demo portfolios.",
-  },
 ];
 
-const WELCOME_PRESET_ASSETS: PresetAsset[] = [
+const WELCOME_PRESET_ASSETS = [
   { code: "USD", title: "US Dollar", assetClass: "currency" },
   { code: "EUR", title: "Euro", assetClass: "currency" },
   { code: "BTC", title: "Bitcoin", assetClass: "crypto" },
@@ -233,12 +230,16 @@ const WELCOME_PRESET_ASSETS: PresetAsset[] = [
   { code: "USDC", title: "USD Coin", assetClass: "stablecoin" },
   { code: "EURI", title: "Eurite", assetClass: "stablecoin" },
   { code: "AEUR", title: "Anchored Coins AEUR", assetClass: "stablecoin" },
-  { code: "AAPL", title: "Apple Inc.", assetClass: "equity" },
-  { code: "NVDA", title: "NVIDIA Corp.", assetClass: "equity" },
-  { code: "SPCX", title: "SpaceX", assetClass: "equity" },
-  { code: "META", title: "Facebook / Meta Platforms", assetClass: "equity" },
-  { code: "KO", title: "The Coca-Cola Company", assetClass: "equity" },
-];
+] as const satisfies readonly PresetAsset[];
+
+type PresetAssetCode = (typeof WELCOME_PRESET_ASSETS)[number]["code"];
+
+function instrumentAssets(instruments: PresetInstrument[]): PresetAssetCode[] {
+  return instruments.flatMap(({ baseAsset, quoteAsset }) => [
+    baseAsset,
+    quoteAsset,
+  ]);
+}
 
 function apiErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -349,7 +350,7 @@ function ActionButton({
  * demo and the barriers go onto the operator's only account.
  */
 export function WelcomeQuickStart() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const {
     createAsset,
     createAssetClass,
@@ -377,15 +378,17 @@ export function WelcomeQuickStart() {
   const [busy, setBusy] = useState<ActionId | null>(null);
   const [status, setStatus] = useState<StatusMessage | null>(null);
 
+  const registration = useAssetConfirmation();
   const runAction = async (
     action: ActionId,
     label: string,
-    fn: () => Promise<number>,
+    fn: () => Promise<number | null>,
   ) => {
     setBusy(action);
     setStatus(null);
     try {
       const count = await fn();
+      if (count === null) return;
       setStatus({
         tone: "ok",
         text: t("welcome.status.applied", { count, label }),
@@ -413,28 +416,34 @@ export function WelcomeQuickStart() {
   };
 
   // While accounts are hidden, the demo acts on the operator's only account,
-  // which may be live: it writes only while that account holds no positions,
-  // and it does not create or describe an account of its own.
+  // which may be live: it writes only while that account holds no positions, and
+  // it does not create or describe an account of its own. In either mode it
+  // refuses to reset a realized P&L with its currency edit.
   const ensureDemoAccount = async () => {
     const demoAccount = accountFor(DEMO_ACCOUNT_ID);
     let applied = 0;
     try {
+      // The code filter matches titles too, so the page is not cut to one row.
+      const target = (
+        await fetchAccounts({ code: demoAccount, codeMatch: "exact" })
+      ).find((account) => account.code === demoAccount);
       if (!showsAccounts) {
-        await requireNoPositions(demoAccount);
+        requireNoPositions(demoAccount, target);
       }
-      const demoMissing =
-        showsAccounts &&
-        !(await fetchAccounts()).some(
-          (account) => account.code === DEMO_ACCOUNT_ID,
-        );
-      await ensureWelcomePresetAssets(() => {
-        applied += 1;
-      });
-      if (demoMissing) {
-        await createAccount(DEMO_ACCOUNT_ID, "", "USD");
+      if (target !== undefined) {
+        requireNoPnlReset(target);
+      }
+      await ensureWelcomePresetAssets(
+        DEMO_POSITIONS.map(({ asset }) => asset),
+        () => {
+          applied += 1;
+        },
+      );
+      if (target === undefined) {
+        await createAccount(DEMO_ACCOUNT_ID, "", "USD", "reject");
         applied += 1;
       }
-      await setAccountCurrency(demoAccount, "USD");
+      await setAccountCurrency(demoAccount, "USD", "reject");
       applied += 1;
       if (showsAccounts) {
         await setAccountNotes(demoAccount, t("welcome.presets.accountNote"));
@@ -450,6 +459,7 @@ export function WelcomeQuickStart() {
             balance: { mode: "absolute", value: position.balance },
             averageEntryPrice: position.averageEntryPrice,
           },
+          "reject",
           "reject",
         );
         applied += 1;
@@ -472,8 +482,23 @@ export function WelcomeQuickStart() {
       if (!showsAccounts) {
         await requireNoDemoBarriers(defaultAccount, limits);
       }
+      const codes = new Set(limits.map((limit) => limit.asset).filter(Boolean));
+      const missing: string[] = [];
+      for (const code of codes) {
+        const matches = await fetchAssets({
+          code,
+          codeMatch: "exact",
+          limit: 1,
+        });
+        if (!matches.some((asset) => asset.code === code)) missing.push(code);
+      }
+      if (missing.length && !(await registration.confirm(missing))) return null;
       for (const limit of limits) {
-        await putLimit(limit, "create");
+        await putLimit(
+          limit,
+          "create",
+          missing.includes(limit.asset) ? "create" : "reject",
+        );
         applied += 1;
       }
       return applied;
@@ -482,10 +507,7 @@ export function WelcomeQuickStart() {
     }
   };
 
-  const requireNoPositions = async (account: string) => {
-    const row = (
-      await fetchAccounts({ code: account, codeMatch: "exact", limit: 1 })
-    ).find((candidate) => candidate.code === account);
+  const requireNoPositions = (account: string, row: Account | undefined) => {
     if (row === undefined) {
       throw new Error(t("welcome.status.accountMissing", { account }));
     }
@@ -494,6 +516,17 @@ export function WelcomeQuickStart() {
     }
     if (row.positionCount > 0) {
       throw new Error(t("welcome.status.accountHoldsPositions", { account }));
+    }
+  };
+
+  const requireNoPnlReset = (row: Account) => {
+    if (
+      row.effectiveCurrency !== "USD" &&
+      (row.pnlHaltReason !== "" || /[1-9]/.test(row.pnl ?? ""))
+    ) {
+      throw new Error(
+        t("welcome.status.accountHoldsPnl", { account: row.code }),
+      );
     }
   };
 
@@ -521,9 +554,27 @@ export function WelcomeQuickStart() {
   // than MAX_LIST_LIMIT asset classes or assets would truncate the list and
   // could cause a preset to be recreated as a duplicate. Acceptable for the
   // first-run welcome flow, which targets fresh installs.
-  const ensureWelcomePresetAssets = async (onApplied: () => void) => {
+  const ensureWelcomePresetAssets = async (
+    codes: PresetAssetCode[],
+    onApplied: () => void,
+  ) => {
+    const existingAssets = await fetchAssets({ limit: MAX_LIST_LIMIT });
+    const assets = WELCOME_PRESET_ASSETS.filter(({ code }) =>
+      codes.includes(code),
+    )
+      .map((preset) => ({
+        preset,
+        existing: existingAssets.find(({ code }) => code === preset.code),
+      }))
+      .filter(
+        ({ preset, existing }) =>
+          existing === undefined ||
+          shouldReconcilePresetAsset(existing, preset),
+      );
     const existingClasses = await fetchAssetClasses({ limit: MAX_LIST_LIMIT });
     for (const preset of WELCOME_PRESET_ASSET_CLASSES) {
+      if (!assets.some(({ preset: asset }) => asset.assetClass === preset.code))
+        continue;
       const existing = existingClasses.find(
         (assetClass) => assetClass.code === preset.code,
       );
@@ -541,18 +592,11 @@ export function WelcomeQuickStart() {
       }
     }
 
-    const existingAssets = await fetchAssets({ limit: MAX_LIST_LIMIT });
-    for (const preset of WELCOME_PRESET_ASSETS) {
-      const existing = existingAssets.find(
-        (asset) => asset.code === preset.code,
-      );
+    for (const { preset, existing } of assets) {
       if (existing === undefined) {
         await createAsset(preset.code, preset.title, preset.assetClass);
         onApplied();
-      } else if (
-        shouldReconcilePresetAsset(existing, preset) &&
-        shouldUpdatePresetAsset(existing, preset)
-      ) {
+      } else if (shouldUpdatePresetAsset(existing, preset)) {
         await updateAsset(
           existing.code,
           preset.code,
@@ -585,14 +629,21 @@ export function WelcomeQuickStart() {
         await setMarketDataInstanceEnabled(instance.id, true);
         applied += 1;
       }
-      await ensureWelcomePresetAssets(() => {
-        applied += 1;
-      });
+      await ensureWelcomePresetAssets(
+        instrumentAssets(STATIC_MARKET_DATA_PRESET),
+        () => {
+          applied += 1;
+        },
+      );
       for (const instrument of STATIC_MARKET_DATA_PRESET) {
-        await upsertMarketDataInstrument(instance.id, {
-          ...instrument,
-          enabled: true,
-        });
+        await upsertMarketDataInstrument(
+          instance.id,
+          {
+            ...instrument,
+            enabled: true,
+          },
+          "reject",
+        );
         applied += 1;
       }
       await restartMarketData();
@@ -623,14 +674,21 @@ export function WelcomeQuickStart() {
         await setMarketDataInstanceEnabled(instance.id, true);
         applied += 1;
       }
-      await ensureWelcomePresetAssets(() => {
-        applied += 1;
-      });
+      await ensureWelcomePresetAssets(
+        instrumentAssets(BINANCE_MARKET_DATA_PRESET),
+        () => {
+          applied += 1;
+        },
+      );
       for (const instrument of BINANCE_MARKET_DATA_PRESET) {
-        await upsertMarketDataInstrument(instance.id, {
-          ...instrument,
-          enabled: true,
-        });
+        await upsertMarketDataInstrument(
+          instance.id,
+          {
+            ...instrument,
+            enabled: true,
+          },
+          "reject",
+        );
         applied += 1;
       }
       await restartMarketData();
@@ -642,7 +700,15 @@ export function WelcomeQuickStart() {
 
   return (
     <>
-      <Section icon={WalletCards} label={t("welcome.sections.preTrade")}>
+      {registration.dialog}
+      <Section
+        icon={WalletCards}
+        label={t("welcome.sections.preTrade")}
+        detailsHref={articleLink(i18n.language, {
+          slug: "balances",
+          section: "own-record",
+        })}
+      >
         <p>
           {showsAccounts
             ? t("welcome.preTrade.copy")
@@ -688,7 +754,14 @@ export function WelcomeQuickStart() {
         </div>
       </Section>
 
-      <Section icon={ChartCandlestick} label={t("welcome.sections.marketData")}>
+      <Section
+        icon={ChartCandlestick}
+        label={t("welcome.sections.marketData")}
+        detailsHref={articleLink(i18n.language, {
+          slug: "prices",
+          section: "what-for",
+        })}
+      >
         <p>{t("welcome.marketData.copy")}</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <ActionButton
@@ -729,7 +802,14 @@ export function WelcomeQuickStart() {
         </div>
       </Section>
 
-      <Section icon={BookOpen} label={t("welcome.sections.optional")}>
+      <Section
+        icon={BookOpen}
+        label={t("welcome.sections.optional")}
+        detailsHref={articleLink(i18n.language, {
+          slug: "drop-copy",
+          section: "start-and-correct",
+        })}
+      >
         <p>{t("welcome.optional.copy")}</p>
       </Section>
 

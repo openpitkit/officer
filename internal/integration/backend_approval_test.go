@@ -64,7 +64,7 @@ func (s *fakeSigner) ListKeys(context.Context) ([]domain.SigningKey, error) {
 	return []domain.SigningKey{{KeyID: "key-1", Alg: fwsigning.AlgEd25519, Active: true}}, nil
 }
 
-func (s *fakeSigner) ActivePublicKey(string) (string, error) { return "PUBLIC", nil }
+func (s *fakeSigner) ActivePublicKey(context.Context, string) (string, error) { return "PUBLIC", nil }
 
 func (s *fakeSigner) PublicKeyByID(_ context.Context, keyID, _ string) (string, error) {
 	if keyID == "" {
@@ -75,7 +75,18 @@ func (s *fakeSigner) PublicKeyByID(_ context.Context, keyID, _ string) (string, 
 
 func (s *fakeSigner) Fingerprint([]byte) string { return "fp" }
 
-func (s *fakeSigner) Sign(payload domain.ApprovalPayload) (string, error) {
+func (s *fakeSigner) Prepare(ctx context.Context) (fwsigning.PreparedSigner, error) {
+	off, err := s.NoESign(ctx)
+	if err != nil {
+		return fwsigning.PreparedSigner{}, err
+	}
+	if off {
+		return fwsigning.PreparedSigner{Alg: fwsigning.AlgNone, Sign: s.SignNone}, nil
+	}
+	return fwsigning.PreparedSigner{Alg: fwsigning.AlgEd25519, KeyID: "key-1", Sign: s.Sign}, nil
+}
+
+func (s *fakeSigner) Sign(_ context.Context, payload domain.ApprovalPayload) (string, error) {
 	if s.signErr != nil {
 		return "", s.signErr
 	}
@@ -86,7 +97,7 @@ func (s *fakeSigner) Sign(payload domain.ApprovalPayload) (string, error) {
 	return "signed-token", nil
 }
 
-func (s *fakeSigner) SignNone(payload domain.ApprovalPayload) (string, error) {
+func (s *fakeSigner) SignNone(_ context.Context, payload domain.ApprovalPayload) (string, error) {
 	payload.KeyID = ""
 	payload.Alg = fwsigning.AlgNone
 	env := approvalEnvelope{Approval: payload, Alg: fwsigning.AlgNone}

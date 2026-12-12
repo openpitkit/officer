@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { isUnsignedIntegerEdit } from "@/lib/numberStep";
+
 export function settingString(
   settings: Record<string, unknown> | undefined,
   key: string,
@@ -30,27 +32,20 @@ export function settingString(
   return fallback;
 }
 
-export function isOptionalInt64(value?: string): boolean {
-  const trimmed = value?.trim() ?? "";
-  if (trimmed === "") {
-    return true;
-  }
-  if (!/^[+-]?\d+$/u.test(trimmed)) {
-    return false;
-  }
-  const parsed = BigInt(trimmed);
-  return parsed >= -9223372036854775808n && parsed <= 9223372036854775807n;
+export function isOptionalInt64(value = ""): boolean {
+  return (
+    isUnsignedIntegerEdit(value) &&
+    (value === "" || BigInt(value) <= 9223372036854775807n)
+  );
 }
 
-export function isOptionalJSONInt64(value?: string): boolean {
-  const trimmed = value?.trim() ?? "";
-  if (trimmed === "") {
-    return true;
-  }
-  if (!/^\+?\d+$/u.test(trimmed) || !isOptionalInt64(trimmed)) {
-    return false;
-  }
-  return Number.isSafeInteger(Number(trimmed));
+export function isOptionalJSONInt64(value = ""): boolean {
+  return isUnsignedIntegerEdit(value) && Number.isSafeInteger(Number(value));
+}
+
+export function isPort(value = ""): boolean {
+  const port = Number(value);
+  return isUnsignedIntegerEdit(value) && port >= 1 && port <= 65535;
 }
 
 export function putIfFilled(

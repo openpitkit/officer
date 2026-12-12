@@ -24,8 +24,7 @@ function clip(text: string): string {
 }
 
 export interface DashboardSourceErrorProps {
-  /** Leading text: the error or state word, plus the source name when the
-   *  chip stands alone rather than inside a `DashboardSourceRow`. */
+  /** Error or state word, with the source name if shown outside a source row. */
   title: string;
   /** The source's own error text; shown after a colon. */
   error?: string;
@@ -37,7 +36,7 @@ export interface DashboardSourceErrorProps {
   variant?: "danger" | "warn";
 }
 
-/** Chip for a failed or degraded dashboard source, its cause clipped to fit. */
+/** Badge for a failed or degraded dashboard source, with its cause clipped. */
 export function DashboardSourceError({
   title,
   error,
@@ -50,7 +49,7 @@ export function DashboardSourceError({
       ? ` - ${clip(diagnostic)}`
       : "";
   return (
-    <Badge variant={variant}>
+    <Badge variant={variant} className="normal-case tracking-normal">
       {title}
       {detail}
     </Badge>

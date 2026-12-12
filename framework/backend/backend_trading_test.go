@@ -126,7 +126,10 @@ func (n *tradingTestNode) write(name string, caller domain.Caller) error {
 	n.callers = append(n.callers, caller)
 	return n.writeErr
 }
-func (n *tradingTestNode) CreateTradingConnection(_ context.Context, c domain.TradingConnection, caller domain.Caller) (domain.TradingConnection, error) {
+func (n *tradingTestNode) CreateTradingConnection(
+	_ context.Context, _ node.MutationKey,
+	c domain.TradingConnection, caller domain.Caller,
+) (domain.TradingConnection, error) {
 	if c.FeeAccount != "" {
 		return domain.TradingConnection{}, domain.ErrInvalid
 	}
@@ -142,7 +145,10 @@ func (n *tradingTestNode) CreateTradingConnection(_ context.Context, c domain.Tr
 	n.connections = append(n.connections, c)
 	return c, nil
 }
-func (n *tradingTestNode) UpdateTradingConnectionSettings(_ context.Context, id domain.ExternalID, label, credentials string, caller domain.Caller) error {
+func (n *tradingTestNode) UpdateTradingConnectionSettings(
+	_ context.Context, _ node.MutationKey,
+	id domain.ExternalID, label, credentials string, caller domain.Caller,
+) error {
 	if err := n.write("update", caller); err != nil {
 		return err
 	}
@@ -155,7 +161,10 @@ func (n *tradingTestNode) UpdateTradingConnectionSettings(_ context.Context, id 
 	}
 	return domain.ErrNotFound
 }
-func (n *tradingTestNode) SetTradingConnectionEnabled(_ context.Context, id domain.ExternalID, enabled bool, caller domain.Caller) error {
+func (n *tradingTestNode) SetTradingConnectionEnabled(
+	_ context.Context, _ node.MutationKey,
+	id domain.ExternalID, enabled bool, caller domain.Caller,
+) error {
 	if err := n.write("enable", caller); err != nil {
 		return err
 	}
@@ -167,7 +176,10 @@ func (n *tradingTestNode) SetTradingConnectionEnabled(_ context.Context, id doma
 	}
 	return domain.ErrNotFound
 }
-func (n *tradingTestNode) DeleteTradingConnection(_ context.Context, id domain.ExternalID, caller domain.Caller) error {
+func (n *tradingTestNode) DeleteTradingConnection(
+	_ context.Context, _ node.MutationKey,
+	id domain.ExternalID, caller domain.Caller,
+) error {
 	if err := n.write("delete", caller); err != nil {
 		return err
 	}
@@ -188,14 +200,21 @@ func (n *tradingTestNode) ListTradingInstruments(_ context.Context, id domain.Ex
 	}
 	return result, nil
 }
-func (n *tradingTestNode) UpsertTradingInstrument(_ context.Context, inst domain.TradingInstrument, caller domain.Caller) error {
+func (n *tradingTestNode) UpsertTradingInstrument(
+	_ context.Context, _ node.MutationKey,
+	inst domain.TradingInstrument, caller domain.Caller,
+	_ domain.MissingAssetPolicy,
+) error {
 	if err := n.write("instrument", caller); err != nil {
 		return err
 	}
 	n.instruments = append(n.instruments, inst)
 	return nil
 }
-func (n *tradingTestNode) DeleteTradingInstrument(_ context.Context, id domain.ExternalID, external string, caller domain.Caller) error {
+func (n *tradingTestNode) DeleteTradingInstrument(
+	_ context.Context, _ node.MutationKey,
+	id domain.ExternalID, external string, caller domain.Caller,
+) error {
 	if err := n.write("delete-instrument", caller); err != nil {
 		return err
 	}
@@ -225,7 +244,10 @@ func (n *tradingTestNode) ListTradingAccess(_ context.Context, account domain.Ac
 	}
 	return result, nil
 }
-func (n *tradingTestNode) PutTradingAccess(_ context.Context, access domain.TradingAccess, requireFeeAccount bool, caller domain.Caller) error {
+func (n *tradingTestNode) PutTradingAccess(
+	_ context.Context, _ node.MutationKey,
+	access domain.TradingAccess, requireFeeAccount bool, caller domain.Caller,
+) error {
 	n.requireFees = requireFeeAccount
 	if err := n.write("access", caller); err != nil {
 		return err
@@ -233,7 +255,10 @@ func (n *tradingTestNode) PutTradingAccess(_ context.Context, access domain.Trad
 	n.access = append(n.access, access)
 	return nil
 }
-func (n *tradingTestNode) RemoveTradingAccess(_ context.Context, id domain.ExternalID, account domain.AccountID, accountGroup string, requireFeeAccount bool, caller domain.Caller) error {
+func (n *tradingTestNode) RemoveTradingAccess(
+	_ context.Context, _ node.MutationKey,
+	id domain.ExternalID, account domain.AccountID, accountGroup string, requireFeeAccount bool, caller domain.Caller,
+) error {
 	n.requireFees = requireFeeAccount
 	if err := n.write("remove-access", caller); err != nil {
 		return err
@@ -247,7 +272,10 @@ func (n *tradingTestNode) RemoveTradingAccess(_ context.Context, id domain.Exter
 	}
 	return domain.ErrNotFound
 }
-func (n *tradingTestNode) SetTradingConnectionFeeAccount(_ context.Context, id domain.ExternalID, account domain.AccountID, caller domain.Caller) error {
+func (n *tradingTestNode) SetTradingConnectionFeeAccount(
+	_ context.Context, _ node.MutationKey,
+	id domain.ExternalID, account domain.AccountID, caller domain.Caller,
+) error {
 	if err := n.write("fee-account", caller); err != nil {
 		return err
 	}
@@ -483,6 +511,8 @@ func TestTradingUpdate(t *testing.T) {
 		{name: "label-only", label: " Renamed ", identity: "venue-1"},
 		{name: "label-only-noncanonical", label: " Renamed ", credentials: `{}`, identity: "venue-1", storedCredentials: `{ "apiSecret": "test-secret-value", "apiKey": "test-key-value" }`},
 		{name: "same-account", credentials: `{"apiKey":"new-key"}`, identity: "venue-1", wantChecks: 1, wantRestarts: 1},
+		{name: "empty-value-case", credentials: `{"APIKEY":" "}`, identity: "venue-1"},
+		{name: "duplicate-case", credentials: `{"apiKey":"","APIKEY":"new-key"}`, wantErr: domain.ErrInvalid},
 		{name: "empty-value", credentials: `{"apiKey":""}`, identity: "venue-1"},
 		{name: "other-account", label: "Renamed", credentials: `{"apiKey":"new-key"}`, identity: "venue-2", wantChecks: 1, wantErr: domain.ErrConflict},
 		{name: "check-failure", credentials: `{"apiKey":"new-key"}`, checkErr: errors.New("test-secret-value"), wantChecks: 1, wantErr: domain.ErrUpstream},
@@ -527,6 +557,33 @@ func TestTradingUpdate(t *testing.T) {
 			}
 			if got != want {
 				t.Fatal("update lost stored settings or omitted credential keys")
+			}
+		})
+	}
+}
+
+func TestTradingCredentialObjects(t *testing.T) {
+	for _, tc := range []struct {
+		stored, update string
+	}{
+		{"null", ""}, {"null", "{}"}, {"null", `{"key":"private"}`},
+		{"[]", ""}, {"{}", "null"}, {"{}", "[]"},
+	} {
+		t.Run(tc.stored+"/"+tc.update, func(t *testing.T) {
+			s, n, rt := newTradingTestService(t)
+			connection := tradingTestConnection()
+			connection.Credentials = tc.stored
+			n.connections = []domain.TradingConnection{connection}
+			err := s.UpdateTradingConnectionSettings(systemCtx(), "connection-1", "Renamed", tc.update)
+			if tc.stored == "{}" {
+				if !errors.Is(err, domain.ErrInvalid) {
+					t.Fatalf("incoming credentials = %v, want ErrInvalid", err)
+				}
+			} else if err == nil || errors.Is(err, domain.ErrInvalid) || err.Error() != "stored trading credentials are not a JSON object" {
+				t.Fatalf("stored credentials = %v, want stored object error", err)
+			}
+			if len(rt.checks) != 0 || rt.restarts != 0 || len(n.writes) != 0 || n.connections[0] != connection {
+				t.Fatal("refused credentials reached runtime or storage")
 			}
 		})
 	}
@@ -1487,6 +1544,8 @@ func TestTradingRemoveAccessUnregisteredProvider(t *testing.T) {
 func TestTradingDestinations(t *testing.T) {
 	s, n, rt := newTradingTestService(t)
 	n.connections = []domain.TradingConnection{tradingTestConnection(), tradingTestConnection(), tradingTestConnection()}
+	rt.providers = append(rt.providers, trading.Provider{Type: "test", VolumeOrders: true})
+	n.connections[0].Provider = "test"
 	n.connections[0].Label = "Zebra"
 	n.connections[1].ExternalID, n.connections[1].Label, n.connections[1].Mode = "connection-2", "Alpha", domain.TradingModeLive
 	n.connections[2].ExternalID, n.connections[2].Label, n.connections[2].Enabled = "connection-3", "Beta", false
@@ -1510,6 +1569,9 @@ func TestTradingDestinations(t *testing.T) {
 		var ids []domain.ExternalID
 		for _, d := range got {
 			ids = append(ids, d.Connection)
+			if d.VolumeOrders != (d.Connection == "connection-1") {
+				t.Fatalf("wrong volume capability for destination %+v", d)
+			}
 		}
 		if !reflect.DeepEqual(ids, tc.want) {
 			t.Fatalf("destinations mode=%s = %v", tc.mode, ids)
@@ -1589,7 +1651,7 @@ func TestTradingMutations(t *testing.T) {
 	n.connections = []domain.TradingConnection{tradingTestConnection()}
 	ctx := auth.ContextWithCaller(context.Background(), domain.Caller{Source: domain.SourceAPI, Principal: "operator"})
 	inst := domain.TradingInstrument{Connection: "connection-1", ExternalSymbol: " AAPL ", BaseAsset: " AAPL ", QuoteAsset: " USD ", Enabled: true}
-	if err := s.UpsertTradingInstrument(ctx, inst); err != nil {
+	if err := s.UpsertTradingInstrument(ctx, inst, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	if n.instruments[0].ExternalSymbol != "AAPL" || n.instruments[0].BaseAsset != "AAPL" || n.instruments[0].QuoteAsset != "USD" {
@@ -1599,7 +1661,7 @@ func TestTradingMutations(t *testing.T) {
 		t.Fatal("instrument deletion failed")
 	}
 	inst.BaseAsset = "USD"
-	if err := s.UpsertTradingInstrument(ctx, inst); !errors.Is(err, domain.ErrInvalid) {
+	if err := s.UpsertTradingInstrument(ctx, inst, domain.MissingAssetCreate); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatal("invalid instrument accepted")
 	}
 	if err := s.DeleteTradingInstrument(ctx, "connection-1", " "); !errors.Is(err, domain.ErrInvalid) {
@@ -1637,7 +1699,7 @@ func tradingTestCalls(s *Service, ctx context.Context) map[string]func() error {
 		"enable": func() error { return s.SetTradingConnectionEnabled(ctx, "connection-1", true, false) },
 		"check":  func() error { _, err := s.CheckTradingConnection(ctx, "connection-1"); return err },
 		"instrument": func() error {
-			return s.UpsertTradingInstrument(ctx, domain.TradingInstrument{Connection: "connection-1", ExternalSymbol: "AAPL", BaseAsset: "AAPL", QuoteAsset: "USD"})
+			return s.UpsertTradingInstrument(ctx, domain.TradingInstrument{Connection: "connection-1", ExternalSymbol: "AAPL", BaseAsset: "AAPL", QuoteAsset: "USD"}, domain.MissingAssetCreate)
 		},
 		"delete-instrument": func() error { return s.DeleteTradingInstrument(ctx, "connection-1", "AAPL") },
 		"verify":            func() error { _, err := s.VerifyTradingSymbol(ctx, "connection-1", "AAPL"); return err },
@@ -2129,7 +2191,10 @@ type refusingGrantNode struct {
 	err error
 }
 
-func (n *refusingGrantNode) PutTradingAccess(context.Context, domain.TradingAccess, bool, domain.Caller) error {
+func (n *refusingGrantNode) PutTradingAccess(
+	context.Context, node.MutationKey,
+	domain.TradingAccess, bool, domain.Caller,
+) error {
 	return n.err
 }
 
@@ -2139,11 +2204,14 @@ type refusingTightenOnlyEnableNode struct {
 	*tradingTestNode
 }
 
-func (n *refusingTightenOnlyEnableNode) SetTradingConnectionEnabled(ctx context.Context, id domain.ExternalID, enabled bool, caller domain.Caller) error {
+func (n *refusingTightenOnlyEnableNode) SetTradingConnectionEnabled(
+	ctx context.Context, mutationKey node.MutationKey,
+	id domain.ExternalID, enabled bool, caller domain.Caller,
+) error {
 	if enabled && caller.TightenOnly() {
 		return domain.ErrLoosening
 	}
-	return n.tradingTestNode.SetTradingConnectionEnabled(ctx, id, enabled, caller)
+	return n.tradingTestNode.SetTradingConnectionEnabled(ctx, mutationKey, id, enabled, caller)
 }
 
 // TestDeleteTradingConnectionStopsItsWorker pins the delete's runtime side: an

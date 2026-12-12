@@ -31,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	"go.openpit.dev/officer/framework/secret"
 	"go.openpit.dev/officer/internal/apikey"
 	"go.openpit.dev/officer/internal/vendorhttp"
 )
@@ -79,14 +80,14 @@ func (e *APIError) Error() string {
 type Client struct {
 	baseURL     string
 	credentials Credentials
-	redact      *strings.Replacer
+	redact      *secret.Redactor
 	httpClient  *http.Client
 	now         func() time.Time
 }
 
 // NewClient copies the HTTP client and refuses redirects. A nil HTTP client
 // or credential redactor causes requests to fail before any network access.
-func NewClient(baseURL string, credentials Credentials, redact *strings.Replacer, httpClient *http.Client) *Client {
+func NewClient(baseURL string, credentials Credentials, redact *secret.Redactor, httpClient *http.Client) *Client {
 	return &Client{
 		baseURL:     strings.TrimRight(baseURL, "/"),
 		credentials: credentials,
@@ -156,7 +157,10 @@ func (c *Client) request(ctx context.Context, method, path, payload string, resu
 			slog.Warn("bybit: close response body", "error", vendorhttp.Wrap(c.redact, "bybit", "close response", err))
 		}
 	}()
-	encoded, err := io.ReadAll(resp.Body)
+	encoded, err := vendorhttp.ReadResponse(resp.StatusCode, resp.Body)
+	if errors.Is(err, vendorhttp.ErrTruncated) {
+		return resp.StatusCode, &APIError{Status: resp.StatusCode, Message: vendorhttp.ErrTruncated.Error()}
+	}
 	if err != nil {
 		return resp.StatusCode, vendorhttp.Wrap(c.redact, "bybit", "read response", err)
 	}
@@ -170,7 +174,7 @@ func (c *Client) request(ctx context.Context, method, path, payload string, resu
 		apiErr := &APIError{Status: resp.StatusCode}
 		if decodeErr == nil {
 			if envelope.RetMsg != nil {
-				apiErr.Message = c.redact.Replace(*envelope.RetMsg)
+				apiErr.Message = vendorhttp.ErrorMessage(c.redact.Replace(*envelope.RetMsg))
 			}
 			if envelope.RetCode != nil {
 				apiErr.RetCode = *envelope.RetCode

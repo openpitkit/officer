@@ -301,17 +301,17 @@ func newTradingE2E(t *testing.T, sealed bool, providers ...fwtrading.Provider) *
 		}
 		return st, nil
 	})
-	f.builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal app.FatalShutdownHook) (node.Node, fwengine.Engine, error) {
+	f.builder.SetNodeBuilder(func(ctx context.Context, st store.Store, fatal app.FatalShutdownHook, options ...node.LocalOption) (node.Node, fwengine.Engine, error) {
 		var err error
 		f.realm, err = st.ForRealm(ctx, domain.DefaultRealm)
 		if err != nil {
 			return nil, nil, err
 		}
-		n, core, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal)
+		n, core, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, engine.NewOpenPitEngineBuildFunc(), fatal, options...)
 		f.core = core
 		return n, core, err
 	})
-	f.builder.SetSigningFactory(func(st store.RealmStore) (fwsigning.Service, error) { return signing.New(st) })
+	f.builder.SetSigningFactory(func(st store.RealmStore) (fwsigning.Service, error) { return signing.New(context.Background(), st) })
 	f.builder.SetServiceFactory(func(_ context.Context, n node.Node, md backend.MarketDataRuntime, rt backend.TradingRuntime, signer fwsigning.Service,
 		_ *marketdata.Registry, tools *frameworkmcp.ToolRegistry) (backend.ControlPlane, error) {
 		return backend.New(n, md, signer, engine.LockSettlementPrice, backend.WithTradingRuntime(rt), backend.WithMCPCatalogProvider(tools))
@@ -336,7 +336,7 @@ func newTradingE2E(t *testing.T, sealed bool, providers ...fwtrading.Provider) *
 	f.start()
 	t.Cleanup(f.close)
 	for _, code := range []string{"desk", "other", "fees"} {
-		f.rest(http.MethodPost, "/accounts", map[string]any{"code": code, "currency": "USD"}, http.StatusCreated)
+		f.rest(http.MethodPost, "/accounts?missingAsset=create", map[string]any{"code": code, "currency": "USD"}, http.StatusCreated)
 	}
 	f.rest(http.MethodPost, "/assets", map[string]any{"code": "AAPL"}, http.StatusCreated)
 	return f
@@ -659,7 +659,7 @@ func TestTradingRESTEndToEnd(t *testing.T) {
 			if check.Check.VenueIdentity != "paper-account" || check.Check.VenueStatus != "ACTIVE" {
 				t.Fatalf("check = %+v", check)
 			}
-			f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
+			f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 			verification := tradingE2EDecode[struct {
 				Verification struct {
 					Supported bool
@@ -807,7 +807,7 @@ func TestTradingMCPEndToEnd(t *testing.T) {
 		t.Fatal("disabled mutating tool reached the venue")
 	}
 	// An agent may not create, map or grant, so the operator does it over REST.
-	id := f.setupSend("REST")
+	id := f.setupSend()
 	f.rest(http.MethodPut, "/mcp-access/check_trading_connection", map[string]any{"enabled": true}, http.StatusOK)
 	tradingE2EAssertStorage(t, tradingE2EStructured[map[string]bool](t, f.mcp("get_credential_storage", map[string]any{}, false)), true)
 	check := tradingE2EStructured[struct {
@@ -859,10 +859,10 @@ func TestTradingRefusalsEndToEnd(t *testing.T) {
 	}
 }
 
-func TestTestConnectionSettingsValidationEndToEnd(t *testing.T) {
-	f := newTradingE2E(t, false, TestProvider())
+func TestExecutionConnectionSettingsValidationEndToEnd(t *testing.T) {
+	f := newTradingE2E(t, false, ExecutionProvider())
 	input := map[string]any{
-		"provider": "test", "label": "Test desk", "mode": "live", "credentials": map[string]any{}, "enabled": false,
+		"provider": "test", "label": "Execution desk", "mode": "paper", "credentials": map[string]any{}, "enabled": false,
 	}
 	requireProblem := func(raw []byte, pointer, constraint string) {
 		t.Helper()
@@ -872,15 +872,15 @@ func TestTestConnectionSettingsValidationEndToEnd(t *testing.T) {
 			t.Fatalf("settings problem = %+v, want %s/%s", problem, pointer, constraint)
 		}
 	}
-	requireProblem(f.rest(http.MethodPost, "/trading/connections", input, http.StatusUnprocessableEntity), "/mode", "enum")
+	requireProblem(f.rest(http.MethodPost, "/trading/connections", input, http.StatusUnprocessableEntity), "", "")
 	connections, err := f.realm.ListTradingConnections(f.ctx)
 	tradingE2EMust(t, err)
 	if len(connections) != 0 {
-		t.Fatal("invalid mode created a connection")
+		t.Fatal("unknown provider created a connection")
 	}
 	f.rest(http.MethodPut, "/mcp-access/create_trading_connection", map[string]any{"enabled": true}, http.StatusOK)
 	f.mcpLoosening("create_trading_connection", input)
-	input["mode"] = "paper"
+	input["provider"] = "execution"
 	created := tradingE2EDecode[tradingE2ECreated](t, f.rest(http.MethodPost, "/trading/connections", input, http.StatusCreated))
 	id := created.Connection.ID
 	before, err := f.realm.ListTradingConnections(f.ctx)
@@ -960,7 +960,7 @@ func TestTradingMissingAssetEndToEnd(t *testing.T) {
 	f := newTradingE2E(t, false)
 	id := f.createREST()
 	f.rest(http.MethodPost, "/assets", map[string]any{"code": "BTC"}, http.StatusCreated)
-	path := "/trading/connections/" + id + "/instruments"
+	path := "/trading/connections/" + id + "/instruments?missingAsset=create"
 	hasAsset := func(code string) bool {
 		assets, err := f.realm.ListAssets(f.ctx)
 		tradingE2EMust(t, err)
@@ -973,7 +973,7 @@ func TestTradingMissingAssetEndToEnd(t *testing.T) {
 	}
 	f.rest(http.MethodPut, "/mcp-access/set_trading_instrument", map[string]any{"enabled": true}, http.StatusOK)
 	// The agent is refused before its assets are looked up.
-	f.mcpLoosening("set_trading_instrument", map[string]any{"connection": id, "externalSymbol": "BTC/USDT", "baseAsset": "BTC", "quoteAsset": "USDT", "enabled": true})
+	f.mcpLoosening("set_trading_instrument", map[string]any{"missingAsset": "create", "connection": id, "externalSymbol": "BTC/USDT", "baseAsset": "BTC", "quoteAsset": "USDT", "enabled": true})
 	if hasAsset("USDT") {
 		t.Fatal("refused instrument created its missing asset")
 	}
@@ -1031,19 +1031,22 @@ func (f *tradingE2E) sendVenue(surface string, mode domain.TradingMode, input ma
 }
 
 // setupSend has the operator create a connection, map AAPL and grant desk over
-// REST, and returns the connection id. For the MCP surface it also enables
-// send_paper_order, the call the agent then makes.
-func (f *tradingE2E) setupSend(surface string) string {
+// REST, and returns the connection id. It does not touch MCP access:
+// send_paper_order, the call the agent then makes, is enabled by default.
+func (f *tradingE2E) setupSend() string {
 	f.t.Helper()
 	id := f.createREST()
+	f.configureSend(id)
+	return id
+}
+
+// configureSend maps AAPL and grants desk access on an existing connection.
+func (f *tradingE2E) configureSend(id string) {
+	f.t.Helper()
 	path := "/trading/connections/" + id
-	f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "AAPL",
+	f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "AAPL",
 		"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 	f.rest(http.MethodPut, path+"/access", map[string]any{"account": "desk"}, http.StatusOK)
-	if surface == "MCP" {
-		f.rest(http.MethodPut, "/mcp-access/send_paper_order", map[string]any{"enabled": true}, http.StatusOK)
-	}
-	return id
 }
 
 func tradingE2ESendInput(connection string) map[string]any {
@@ -1053,13 +1056,88 @@ func tradingE2ESendInput(connection string) map[string]any {
 			"route": map[string]any{"timeInForce": "day"}}}
 }
 
+func TestTradingSendLiveExecutionMCP(t *testing.T) {
+	f := newTradingE2E(t, true, ExecutionProvider())
+	created := tradingE2EDecode[tradingE2ECreated](t, f.rest(http.MethodPost, "/trading/connections", map[string]any{
+		"provider": "execution", "label": "Execution", "mode": "live", "credentials": map[string]any{}, "enabled": true,
+	}, http.StatusCreated)).Connection
+	id := created.ID
+	identityProvider, identityID, _ := strings.Cut(created.VenueIdentity, ":")
+	if id == "" || identityProvider != "execution" || identityID == "" {
+		t.Fatalf("REST execution connection = %+v", created)
+	}
+	f.configureSend(id)
+	f.rest(http.MethodPut, "/mcp-access/send_live_order", map[string]any{"enabled": true}, http.StatusOK)
+	f.rest(http.MethodPut, "/mcp-access/send_paper_order", map[string]any{"enabled": true}, http.StatusOK)
+	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create", map[string]any{
+		"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
+		"balance": map[string]any{"mode": "absolute", "value": "1000"},
+	}, http.StatusCreated)
+	f.rest(http.MethodPut, "/trading/connections/"+id+"/test-policy", map[string]any{"rules": []any{
+		map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"}, "mode": "reject_even", "priceVariant": "normal"},
+	}}, http.StatusOK)
+
+	type sendResponse struct {
+		ID, Verdict string
+		VenueSend   struct {
+			Status     string
+			VenueOrder struct {
+				Connection, ClientOrderID, VenueOrderID string
+				SendAttempted                           bool
+			}
+			Refusal *fwtrading.TestExecutionRefusal
+		}
+	}
+	send := func(input map[string]any) sendResponse {
+		t.Helper()
+		raw := f.sendVenue("MCP", domain.TradingModeLive, input, http.StatusCreated, "")
+		venue := tradingE2EDecode[struct{ VenueSend json.RawMessage }](t, raw)
+		result := tradingE2EDecode[sendResponse](t, raw)
+		wire := strings.ReplaceAll(string(venue.VenueSend), id, "<connection>")
+		if clientID := result.VenueSend.VenueOrder.ClientOrderID; clientID != "" {
+			wire = strings.ReplaceAll(wire, clientID, "<order>")
+		}
+		requireExecutionName(t, "MCP live venue send", wire)
+		return result
+	}
+	input := tradingE2ESendInput(id)
+	input["destination"].(map[string]any)["route"] = map[string]any{}
+	f.sendPaper("MCP", input, http.StatusConflict, "trading_mode_mismatch")
+	sent := send(input)
+	link := sent.VenueSend.VenueOrder
+	if sent.ID == "" || sent.Verdict != "accept" || sent.VenueSend.Status != "acknowledged" || sent.VenueSend.Refusal != nil ||
+		link.Connection != id || link.ClientOrderID == "" || link.VenueOrderID != "execution:"+id+":"+link.ClientOrderID || !link.SendAttempted {
+		t.Fatalf("execution live acknowledgement = %+v", sent)
+	}
+	f.assertTestExecutionFill(sent.ID, "2", map[string]int{"10": 1})
+	if detail := f.testExecutionOrder(sent.ID); detail.Order.Source != string(domain.SourceMCP) {
+		t.Errorf("execution order source = %q, want MCP", detail.Order.Source)
+	}
+	refused := send(input)
+	if refusal := refused.VenueSend.Refusal; refused.VenueSend.Status != "refused" || refusal == nil ||
+		refusal.Code != "execution_policy_even_rejected" || refusal.Message != "Execution policy rejected every second order" {
+		t.Fatalf("execution live refusal = %+v", refused)
+	}
+
+	snapshot := f.mcp("get_trading", map[string]any{}, false)
+	raw, err := json.Marshal(snapshot.StructuredContent)
+	tradingE2EMust(t, err)
+	ids := strings.NewReplacer(id, "<connection>", identityID, "<account>")
+	requireExecutionName(t, "MCP get_trading", ids.Replace(string(raw)))
+	connections := tradingE2EStructured[tradingE2ESnapshot](t, snapshot).Connections
+	if len(connections) != 1 || connections[0].ID != id || connections[0].Provider != "execution" ||
+		connections[0].Mode != "live" || !strings.HasPrefix(connections[0].VenueIdentity, "execution:") {
+		t.Fatalf("MCP execution connection = %+v", connections)
+	}
+}
+
 func TestTradingSendPaperEndToEnd(t *testing.T) {
 	for _, surface := range []string{"REST", "MCP"} {
 		t.Run(surface, func(t *testing.T) {
 			f := newTradingE2E(t, true)
-			id := f.setupSend(surface)
+			id := f.setupSend()
 			for _, account := range []string{"desk", "fees"} {
-				f.rest(http.MethodPost, "/accounts/"+account+"/adjustments?missingAccount=reject",
+				f.rest(http.MethodPost, "/accounts/"+account+"/adjustments?missingAccount=reject&missingAsset=create",
 					map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 						"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusCreated)
 			}
@@ -1188,7 +1266,7 @@ func (c *retryTestConnector) ReleaseOrder(id string) {
 func (c *retryTestConnector) Send(ctx context.Context, order fwtrading.Order) (fwtrading.Ack, error) {
 	ack, err := c.testConnector.Send(ctx, order)
 	var refusal *fwtrading.TestExecutionRefusal
-	if errors.As(err, &refusal) && refusal.Code == "test_policy_even_rejected" {
+	if errors.As(err, &refusal) && refusal.Code == "execution_policy_even_rejected" {
 		// Retry before the worker persists terminal and releases the book entry.
 		retryAck, retryErr := c.testConnector.Send(ctx, order)
 		var retryRefusal *fwtrading.TestExecutionRefusal
@@ -1206,7 +1284,7 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 			clock := newTestRestClock()
 			clock.set(time.Now())
 			var connector fwtrading.Connector
-			provider := TestProvider()
+			provider := ExecutionProvider()
 			provider.Build = func(build fwtrading.BuildContext) (fwtrading.Connector, error) {
 				build.Quotes = quotes
 				build.Schedule = clock.schedule
@@ -1222,21 +1300,21 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 			}
 			f := newTradingE2E(t, true, provider)
 			created := tradingE2EDecode[tradingE2ECreated](t, f.rest(http.MethodPost, "/trading/connections", map[string]any{
-				"provider": "test", "label": "Test desk", "mode": "paper", "credentials": map[string]any{}, "enabled": true,
+				"provider": "execution", "label": "Test desk", "mode": "paper", "credentials": map[string]any{}, "enabled": true,
 			}, http.StatusCreated))
 			id := created.Connection.ID
-			if !strings.HasPrefix(created.Connection.VenueIdentity, "test:") {
+			if !strings.HasPrefix(created.Connection.VenueIdentity, "execution:") {
 				t.Fatalf("local identity = %s", created.Connection.VenueIdentity)
 			}
 			path := "/trading/connections/" + id
-			f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "opaque-route-id",
+			f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "opaque-route-id",
 				"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 			f.rest(http.MethodPut, path+"/access", map[string]any{"account": "desk"}, http.StatusOK)
-			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject", map[string]any{
+			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create", map[string]any{
 				"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 				"balance": map[string]any{"mode": "absolute", "value": "1000"},
 			}, http.StatusCreated)
-			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject", map[string]any{
+			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create", map[string]any{
 				"type": "correction", "asset": "AAPL", "averageEntryPrice": "100", "realizedPnl": "0",
 				"balance": map[string]any{"mode": "absolute", "value": "0"},
 			}, http.StatusCreated)
@@ -1290,7 +1368,7 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 				link := result.VenueSend.VenueOrder
 				if result.Verdict != "accept" || result.SignedApproval == "" ||
 					result.VenueSend.Status != "acknowledged" || result.VenueSend.Refusal != nil ||
-					link.VenueOrderID != "test:"+id+":"+link.ClientOrderID {
+					link.VenueOrderID != "execution:"+id+":"+link.ClientOrderID {
 					t.Fatalf("send acknowledgement = %+v", result)
 				}
 				polltest.Until(func() bool {
@@ -1360,7 +1438,7 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 				if amount != "1.00" {
 					refusal := result.VenueSend.Refusal
 					if result.VenueSend.Status != "refused" || refusal == nil ||
-						refusal.Code != "test_split_unrepresentable" {
+						refusal.Code != "execution_split_unrepresentable" {
 						t.Fatalf("split %s refusal = %+v", amount, result)
 					}
 					detail, err := f.realm.GetOrder(f.ctx, domain.ExternalID(result.ID))
@@ -1431,8 +1509,8 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 				} else {
 					refusal := result.VenueSend.Refusal
 					if result.VenueSend.Status != "refused" || refusal == nil ||
-						refusal.Code != "test_policy_even_rejected" ||
-						refusal.Message != "Test policy rejected every second order" {
+						refusal.Code != "execution_policy_even_rejected" ||
+						refusal.Message != "Execution policy rejected every second order" {
 						t.Fatalf("even refusal = %+v", result)
 					}
 					detail, err := f.realm.GetOrder(f.ctx, domain.ExternalID(result.ID))
@@ -1473,15 +1551,15 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 				t.Fatalf("delayed snapshot = %+v", delayed)
 			}
 			diagnostics := f.health().Diagnostics
-			if len(diagnostics) != 1 || diagnostics[0].Code != "test_quote_side_missing" || diagnostics[0].Detail != delayed.Reason {
+			if len(diagnostics) != 1 || diagnostics[0].Code != "execution_quote_side_missing" || diagnostics[0].Detail != delayed.Reason {
 				t.Fatalf("delayed diagnostic = %+v", diagnostics)
 			}
 			history := f.rest(http.MethodGet, "/orders/test-rest-no-ask", nil, http.StatusOK)
-			if bytes.Contains(history, []byte(delayed.Reason)) || bytes.Contains(history, []byte("test_quote_side_missing")) || bytes.Contains(history, []byte(`"reason"`)) {
+			if bytes.Contains(history, []byte(delayed.Reason)) || bytes.Contains(history, []byte("execution_quote_side_missing")) || bytes.Contains(history, []byte(`"reason"`)) {
 				t.Fatalf("delayed reason leaked into history: %s", history)
 			}
-			for _, code := range []string{"test_policy_no_match", "test_quote_side_missing"} {
-				if code == "test_policy_no_match" {
+			for _, code := range []string{"execution_policy_no_match", "execution_quote_side_missing"} {
+				if code == "execution_policy_no_match" {
 					setRules([]any{})
 				} else {
 					setRules(execute)
@@ -1500,19 +1578,17 @@ func TestTestExecutionPipelineEndToEnd(t *testing.T) {
 				}
 			}
 			input := map[string]any{"id": "test-volume", "account": "desk", "baseAsset": "AAPL", "quoteAsset": "USD",
-				"side": "buy", "amountKind": "volume", "amountValue": "10",
+				"side": "buy", "amountKind": "volume", "amountValue": "10", "price": "125",
 				"destination": map[string]any{"connection": id, "route": map[string]any{}}}
-			code := ""
-			if surface == "MCP" {
-				code = "validation"
+			result = tradingE2EDecode[sendResponse](t, f.sendPaper(surface, input, http.StatusCreated, ""))
+			if result.Verdict != "accept" || result.VenueSend.Status != "acknowledged" {
+				t.Fatalf("volume submission = %+v", result)
 			}
-			raw := f.sendPaper(surface, input, http.StatusUnprocessableEntity, code)
-			if surface == "REST" && !bytes.Contains(raw, []byte(`"pointer":"/amountKind"`)) {
-				t.Fatalf("volume pointer = %s", raw)
-			}
-			if _, err := f.realm.GetOrder(f.ctx, "test-volume"); !errors.Is(err, domain.ErrNotFound) {
-				t.Fatalf("volume created an order: %v", err)
-			}
+			polltest.Until(func() bool {
+				detail, err := f.realm.GetOrder(f.ctx, "test-volume")
+				tradingE2EMust(t, err)
+				return len(detail.Trades) == 1 && decimal.RequireFromString(detail.Trades[0].Quantity).Equal(decimal.RequireFromString("0.08"))
+			}) // volume fill through the ordinary report sink
 		})
 	}
 }
@@ -1567,7 +1643,7 @@ func TestTestExecutionLostBookDisabledEndToEnd(t *testing.T) {
 	for _, mode := range []string{"infinite", "split"} {
 		t.Run(mode, func(t *testing.T) {
 			connected := make(chan struct{})
-			provider := TestProvider()
+			provider := ExecutionProvider()
 			provider.Build = func(build fwtrading.BuildContext) (fwtrading.Connector, error) {
 				c, err := newTestConnector(build, time.Now)
 				if err != nil {
@@ -1580,12 +1656,12 @@ func TestTestExecutionLostBookDisabledEndToEnd(t *testing.T) {
 			}
 			f := newTradingE2E(t, true, provider)
 			created := tradingE2EDecode[tradingE2ECreated](t, f.rest(http.MethodPost, "/trading/connections", map[string]any{
-				"provider": "test", "label": "Restart test", "mode": "paper", "credentials": map[string]any{}, "enabled": true,
+				"provider": "execution", "label": "Restart test", "mode": "paper", "credentials": map[string]any{}, "enabled": true,
 			}, http.StatusCreated))
 			<-connected // Test source connected.
 			id := created.Connection.ID
 			path := "/trading/connections/" + id
-			f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "route-id",
+			f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "route-id",
 				"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 			f.rest(http.MethodPut, path+"/access", map[string]any{"account": "desk"}, http.StatusOK)
 			rule := map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"}, "mode": "rest",
@@ -1595,7 +1671,7 @@ func TestTestExecutionLostBookDisabledEndToEnd(t *testing.T) {
 					"mode": "split", "fills": 3, "priceVariant": "normal"}
 			}
 			f.rest(http.MethodPut, path+"/test-policy", map[string]any{"rules": []any{rule}}, http.StatusOK)
-			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject", map[string]any{
+			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create", map[string]any{
 				"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 				"balance": map[string]any{"mode": "absolute", "value": "1000"},
 			}, http.StatusCreated)
@@ -1653,7 +1729,7 @@ func newTestExecutionScenario(t *testing.T) (*tradingE2E, string, *testQuotes, *
 	quotes := &testQuotes{}
 	clock := newTestRestClock()
 	clock.set(time.Now())
-	provider := TestProvider()
+	provider := ExecutionProvider()
 	provider.Build = func(build fwtrading.BuildContext) (fwtrading.Connector, error) {
 		build.Quotes = quotes
 		build.Schedule = clock.schedule
@@ -1661,18 +1737,18 @@ func newTestExecutionScenario(t *testing.T) (*tradingE2E, string, *testQuotes, *
 	}
 	f := newTradingE2E(t, true, provider)
 	created := tradingE2EDecode[tradingE2ECreated](t, f.rest(http.MethodPost, "/trading/connections", map[string]any{
-		"provider": "test", "label": "Public scenario", "mode": "paper", "credentials": map[string]any{}, "enabled": true,
+		"provider": "execution", "label": "Public scenario", "mode": "paper", "credentials": map[string]any{}, "enabled": true,
 	}, http.StatusCreated))
 	id := created.Connection.ID
 	path := "/trading/connections/" + id
-	f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "opaque-route-id",
+	f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "opaque-route-id",
 		"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 	f.rest(http.MethodPut, path+"/access", map[string]any{"account": "desk"}, http.StatusOK)
-	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject", map[string]any{
+	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create", map[string]any{
 		"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 		"balance": map[string]any{"mode": "absolute", "value": "1000"},
 	}, http.StatusCreated)
-	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject", map[string]any{
+	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create", map[string]any{
 		"type": "correction", "asset": "AAPL", "averageEntryPrice": "100", "realizedPnl": "0",
 		"balance": map[string]any{"mode": "absolute", "value": "0"},
 	}, http.StatusCreated)
@@ -1697,7 +1773,10 @@ func newTestExecutionScenario(t *testing.T) (*tradingE2E, string, *testQuotes, *
 
 type testExecutionE2EOrder struct {
 	Order  struct{ Status, Source string }
-	Trades []struct{ ID, Quantity, Price string }
+	Trades []struct {
+		ID, Quantity, Price string
+		Commission          *domain.Commission
+	}
 }
 
 func (f *tradingE2E) testExecutionOrder(id string) testExecutionE2EOrder {
@@ -1713,7 +1792,10 @@ func (f *tradingE2E) assertTestExecutionFill(id, price string, quantities map[st
 	detail := f.testExecutionOrder(id)
 	got := make(map[string]int)
 	listed := tradingE2EDecode[struct {
-		Trades []struct{ ID, Quantity, Price string }
+		Trades []struct {
+			ID, Quantity, Price string
+			Commission          *domain.Commission
+		}
 	}](f.t,
 		f.rest(http.MethodGet, "/trades?account=desk", nil, http.StatusOK))
 	for _, trade := range detail.Trades {
@@ -1725,7 +1807,7 @@ func (f *tradingE2E) assertTestExecutionFill(id, price string, quantities map[st
 		for _, row := range listed.Trades {
 			if row.ID == trade.ID {
 				found = true
-				if row.Quantity != trade.Quantity || row.Price != trade.Price {
+				if row.Quantity != trade.Quantity || row.Price != trade.Price || !reflect.DeepEqual(row.Commission, trade.Commission) {
 					f.t.Fatalf("GET trades row = %+v, order trade = %+v", row, trade)
 				}
 			}
@@ -1736,6 +1818,193 @@ func (f *tradingE2E) assertTestExecutionFill(id, price string, quantities map[st
 	}
 	if !reflect.DeepEqual(got, quantities) {
 		f.t.Fatalf("GET order fill quantities = %v, want %v", got, quantities)
+	}
+}
+
+func (f *tradingE2E) assertTestCommissionBalance(asset, available, pnl string) {
+	f.t.Helper()
+	f.assertTestBalance(asset, available)
+	balance, found, err := f.realm.GetBalance(f.ctx, "desk", asset)
+	tradingE2EMust(f.t, err)
+	equalPnl := func(text string) bool {
+		if pnl == "" {
+			return text == ""
+		}
+		value, err := decimal.NewFromString(text)
+		return err == nil && value.Equal(decimal.RequireFromString(pnl))
+	}
+	if !found || balance.RealizedPnlHaltReason != "" || !equalPnl(balance.RealizedPnl) {
+		f.t.Fatalf("stored %s P&L = %+v, want %s", asset, balance, pnl)
+	}
+	public := tradingE2EDecode[struct {
+		Balances []struct{ Asset, Available, Held, RealizedPnl string }
+	}](f.t,
+		f.rest(http.MethodGet, "/balances?account=desk", nil, http.StatusOK))
+	for _, row := range public.Balances {
+		if row.Asset == asset {
+			if !decimal.RequireFromString(row.Available).Equal(decimal.RequireFromString(available)) || !decimal.RequireFromString(row.Held).IsZero() || !equalPnl(row.RealizedPnl) {
+				f.t.Fatalf("public balance = %+v, want %s P&L %s", row, available, pnl)
+			}
+			return
+		}
+	}
+	if available != "0" || pnl != "0" {
+		f.t.Fatalf("public balances omitted %s: %+v", asset, public)
+	}
+}
+
+func (f *tradingE2E) assertTestCommission(id, currency string, amounts map[string]string) {
+	f.t.Helper()
+	public := f.testExecutionOrder(id)
+	stored, err := f.realm.GetOrder(f.ctx, domain.ExternalID(id))
+	tradingE2EMust(f.t, err)
+	if len(public.Trades) != len(stored.Trades) {
+		f.t.Fatalf("stored trades = %+v", stored.Trades)
+	}
+	for _, trade := range public.Trades {
+		amount, found := amounts[trade.Quantity]
+		if !found {
+			f.t.Fatalf("unexpected fill: %+v", trade)
+		}
+		if amount == "" {
+			if trade.Commission != nil {
+				f.t.Fatalf("unexpected commission: %+v", trade)
+			}
+		} else if trade.Commission == nil || trade.Commission.Currency != currency || !decimal.RequireFromString(trade.Commission.Amount).Equal(decimal.RequireFromString(amount)) {
+			f.t.Fatalf("trade = %+v, want commission %s %s", trade, amount, currency)
+		}
+		matched := false
+		for _, row := range stored.Trades {
+			if row.ExternalID.String() == trade.ID {
+				matched = true
+				if !reflect.DeepEqual(row.Commission, trade.Commission) {
+					f.t.Fatalf("stored commission = %+v, public = %+v", row, trade)
+				}
+			}
+		}
+		if !matched {
+			f.t.Fatalf("store omitted trade %s", trade.ID)
+		}
+	}
+}
+
+func TestTestExecutionCommissionSettlementEndToEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, quantity, percent, buyCash, buyPnl, sellCash, sellPnl string
+		buyFees, sellFees                                                 map[string]string
+		quantities                                                        map[string]int
+	}{
+		{"absent", "execute", "1", "", "899", "", "998", "-2", map[string]string{"1": ""}, map[string]string{"1": ""}, map[string]int{"1": 1}},
+		{"zero", "execute", "1", "0", "899", "", "998", "-2", map[string]string{"1": ""}, map[string]string{"1": ""}, map[string]int{"1": 1}},
+		{"full", "execute", "2", "0.1", "797.798", "-0.202", "995.6", "-4.4", map[string]string{"2": "0.202"}, map[string]string{"2": "0.198"}, map[string]int{"2": 1}},
+		// 0.34 + 0.33 + 0.33 shares: buy costs 101, fee 0.101;
+		// sell credits 99, fee 0.099. P&L = -2 - 0.101 - 0.099.
+		{"split", "split", "1.00", "0.1", "898.899", "-0.101", "997.8", "-2.2", map[string]string{"0.34": "0.03434", "0.33": "0.03333"}, map[string]string{"0.34": "0.03366", "0.33": "0.03267"}, map[string]int{"0.34": 1, "0.33": 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, id, _, _ := newTestExecutionScenario(t)
+			rule := map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"}, "mode": tc.mode, "priceVariant": "normal"}
+			if tc.percent != "" {
+				rule["commissionPercent"] = tc.percent
+			}
+			if tc.mode == "split" {
+				rule["fills"] = 3
+			}
+			rules := []any{rule}
+			f.rest(http.MethodPut, "/trading/connections/"+id+"/test-policy", map[string]any{"rules": rules}, http.StatusOK)
+			f.assertTestExecutionPolicy(id, "2", rules)
+			for _, side := range []string{"buy", "sell"} {
+				f.sendTestExecution("REST", id, side, "", side, tc.quantity)
+				price, cash, pnl, quantity, fees := "101", tc.buyCash, tc.buyPnl, tc.quantity, tc.buyFees
+				if side == "sell" {
+					price, cash, pnl, quantity, fees = "99", tc.sellCash, tc.sellPnl, "0", tc.sellFees
+				}
+				f.assertTestExecutionFill(side, price, tc.quantities)
+				f.assertTestCommission(side, "USD", fees)
+				f.assertTestCommissionBalance("USD", cash, "0")
+				f.assertTestCommissionBalance("AAPL", quantity, pnl)
+			}
+		})
+	}
+}
+
+func TestTestExecutionCommissionVolumeEndToEnd(t *testing.T) {
+	f, id, quotes, _ := newTestExecutionScenario(t)
+	quotes.snapshots[0].Ask = "100"
+	quote := quotes.snapshots[0]
+	tradingE2EMust(t, f.core.MarketDataSink().Push(marketdata.QuoteUpdate{Base: quote.BaseAssetID, Quote: quote.QuoteAssetID, AsOf: quote.AsOf, Mark: "100", Bid: "99", Ask: "100"}))
+	rule := map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"}, "mode": "execute", "priceVariant": "normal", "commissionPercent": "0.1"}
+	f.rest(http.MethodPut, "/trading/connections/"+id+"/test-policy", map[string]any{"rules": []any{rule}}, http.StatusOK)
+	// An exact quote makes the trade spend all 1000: 10*100, plus 1 fee.
+	const quantity = "10"
+	f.sendPaper("REST", testVolumeInput(id, "buy", "buy", "1000", ""), http.StatusCreated, "")
+	f.assertTestExecutionFill("buy", "100", map[string]int{quantity: 1})
+	f.assertTestCommission("buy", "USD", map[string]string{quantity: "1"})
+	f.assertTestCommissionBalance("USD", "-1", "0")
+	f.assertTestCommissionBalance("AAPL", quantity, "-1")
+	f.sendTestExecution("REST", id, "sell", "", "sell", quantity)
+	// Sell 10*99 = 990, fee 0.99: cash = -1 + 990 - 0.99;
+	// realized P&L = -10 spread - 1 buy fee - 0.99 sell fee.
+	f.assertTestExecutionFill("sell", "99", map[string]int{quantity: 1})
+	f.assertTestCommission("sell", "USD", map[string]string{quantity: "0.99"})
+	f.assertTestCommissionBalance("USD", "988.01", "0")
+	f.assertTestCommissionBalance("AAPL", "0", "-11.99")
+}
+
+func TestTestExecutionCommissionValidationEndToEnd(t *testing.T) {
+	f, id, _, _ := newTestExecutionScenario(t)
+	path := "/trading/connections/" + id + "/test-policy"
+	for _, value := range []any{"", "wrong", "1e-1", "-0.1", "100.0001", "0.000000000000000000000000001", "0.00000000000000000000000000001", nil, 1} {
+		rule := map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"}, "mode": "execute", "priceVariant": "normal", "commissionPercent": value}
+		for _, infinite := range []bool{false, true} {
+			if infinite {
+				rule["mode"], rule["wait"] = "rest", map[string]any{"kind": "infinite"}
+				delete(rule, "priceVariant")
+			}
+			raw := f.rest(http.MethodPut, path, map[string]any{"rules": []any{rule}}, http.StatusUnprocessableEntity)
+			problem := tradingE2EDecode[struct {
+				Errors []struct{ Pointer, Constraint string }
+			}](t, raw)
+			if len(problem.Errors) != 1 || problem.Errors[0].Pointer != "/rules/0/commissionPercent" {
+				t.Fatalf("commission %v: %s", value, raw)
+			}
+			if infinite && value != nil && value != 1 && problem.Errors[0].Constraint != "forbidden" {
+				t.Fatalf("infinite commission %v: %s", value, raw)
+			}
+			f.assertTestExecutionPolicy(id, "1", []any{})
+			stored, err := f.realm.GetTestExecutionPolicy(f.ctx, domain.ExternalID(id))
+			tradingE2EMust(t, err)
+			if stored.Revision != 1 || len(stored.Policy.Rules) != 0 {
+				t.Fatalf("refusal wrote policy: %+v", stored)
+			}
+		}
+	}
+}
+
+func TestTestExecutionRestCommissionEndToEnd(t *testing.T) {
+	f, id, quotes, clock := newTestExecutionScenario(t)
+	rule := map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"}, "mode": "rest", "priceVariant": "normal", "wait": map[string]any{"kind": "finite", "seconds": 10}, "commissionPercent": "0.1"}
+	path := "/trading/connections/" + id + "/test-policy"
+	f.rest(http.MethodPut, path, map[string]any{"rules": []any{rule}}, http.StatusOK)
+	f.sendTestExecution("REST", id, "rest", "", "buy", "1")
+	timer := clock.next(t)
+	f.rest(http.MethodPut, path, map[string]any{"rules": []any{map[string]any{"mask": rule["mask"], "mode": "execute", "priceVariant": "best", "commissionPercent": "2"}}}, http.StatusOK)
+	f.rest(http.MethodPut, "/assets/USD", map[string]any{"code": "USDX"}, http.StatusOK)
+	clock.set(clock.now().Add(10 * time.Second))
+	quotes.snapshots[0].AsOf = clock.now()
+	timer.ticks <- clock.now()
+	f.assertTestExecutionFill("rest", "101", map[string]int{"1": 1})
+	f.assertTestCommission("rest", "USDX", map[string]string{"1": "0.101"})
+	f.assertTestCommissionBalance("USDX", "898.899", "0")
+	f.assertTestCommissionBalance("AAPL", "1", "-0.101")
+	if asset, found, err := f.realm.GetAsset(f.ctx, "USD"); err != nil || found {
+		t.Fatalf("old quote asset recreated: %+v, %t, %v", asset, found, err)
+	}
+	public := tradingE2EDecode[struct{ Assets []struct{ Code string } }](t, f.rest(http.MethodGet, "/assets", nil, http.StatusOK))
+	for _, asset := range public.Assets {
+		if asset.Code == "USD" {
+			t.Fatalf("public old asset recreated: %+v", public)
+		}
 	}
 }
 
@@ -1854,6 +2123,181 @@ func TestTestExecutionMissingAskLimitEndToEnd(t *testing.T) {
 			quotes.snapshots[0].Ask = ""
 			f.sendTestExecution(surface, id, "limit-without-ask", "105", "buy", "1")
 			f.assertTestExecutionFill("limit-without-ask", "105", map[string]int{"1": 1})
+		})
+	}
+}
+
+func (f *tradingE2E) setTestExecutionRule(connection, mode string, fills int) {
+	f.t.Helper()
+	rule := map[string]any{"mask": map[string]any{"baseAsset": "AAPL", "quoteAsset": "USD"},
+		"mode": mode, "priceVariant": "normal"}
+	if mode == "split" {
+		rule["fills"] = fills
+	}
+	f.rest(http.MethodPut, "/trading/connections/"+connection+"/test-policy", map[string]any{"rules": []any{rule}}, http.StatusOK)
+}
+
+func testVolumeInput(connection, id, side, volume, price string) map[string]any {
+	input := tradingE2ESendInput(connection)
+	input["id"], input["side"], input["amountKind"], input["amountValue"] = id, side, "volume", volume
+	input["destination"].(map[string]any)["route"] = map[string]any{}
+	if price == "" {
+		delete(input, "price")
+	} else {
+		input["price"] = price
+	}
+	return input
+}
+
+func (f *tradingE2E) assertTestBalance(asset, available string) {
+	f.t.Helper()
+	balance, found, err := f.realm.GetBalance(f.ctx, "desk", asset)
+	tradingE2EMust(f.t, err)
+	if !found || !decimal.RequireFromString(balance.Available).Equal(decimal.RequireFromString(available)) {
+		f.t.Fatalf("%s = %+v, found %t, want available %s", asset, balance, found, available)
+	}
+	for _, reserved := range []string{balance.Held, balance.Incoming} {
+		if reserved != "" && !decimal.RequireFromString(reserved).IsZero() {
+			f.t.Fatalf("%s keeps a reservation: %+v", asset, balance)
+		}
+	}
+}
+
+// Neither price divides its volume. Quantities come from integer division of
+// the volume by the price, cash from the fill costs at the SDK's 96 bits.
+func TestTestExecutionVolumeSettlementEndToEnd(t *testing.T) {
+	const small, even = "0.0157697440744003909634950925", "7.0225385527876631079478054567"
+	for _, tc := range []struct {
+		volume, price string
+		quantities    map[string]int
+		bought        string
+		cash          string
+		position      string
+		proceeds      string
+	}{
+		{"1000", "63412.57", map[string]int{small: 1},
+			small, "0.0000000000000000000000022", "9.984230255925599609036504908", "999.9999999999999999999999978"},
+		{"1000", "63412.57", map[string]int{"0.0078848720372001954817475463": 1, "0.0078848720372001954817475462": 1},
+			small, "0.00000000000000000000000218", "9.984230255925599609036504908", "999.9999999999999999999999978"},
+		{"1000", "63412.57", map[string]int{"0.0052565813581334636544983642": 2, "0.0052565813581334636544983641": 1},
+			small, "0.00000000000000000000000218", "9.984230255925599609036504908", "999.9999999999999999999999978"},
+		{"296", "42.15", map[string]int{even: 1},
+			even, "704", "2.9774614472123368920521945433", "296"},
+		{"296", "42.15", map[string]int{"3.5112692763938315539739027284": 1, "3.5112692763938315539739027283": 1},
+			even, "704", "2.9774614472123368920521945433", "296"},
+		// Two thirds cost 98.66666666666666666666666667 each, so the last fill
+		// has ...66 left, not ...67.
+		{"296", "42.15", map[string]int{"2.3408461842625543693159351523": 1, "2.3408461842625543693159351522": 1, "2.3408461842625543693159351520": 1},
+			"7.0225385527876631079478054565", "704", "2.9774614472123368920521945435", "296"},
+	} {
+		fills := 0
+		for _, count := range tc.quantities {
+			fills += count
+		}
+		for _, side := range []string{"buy", "sell"} {
+			t.Run(fmt.Sprintf("%s at %s/%s in %d", tc.volume, tc.price, side, fills), func(t *testing.T) {
+				f, id, _, _ := newTestExecutionScenario(t)
+				mode := "execute"
+				if fills > 1 {
+					mode = "split"
+				}
+				f.setTestExecutionRule(id, mode, fills)
+				cash, position := tc.cash, tc.bought
+				if side == "sell" {
+					cash, position = tc.proceeds, tc.position
+					for asset, value := range map[string]string{"USD": "0", "AAPL": "10"} {
+						f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=reject", map[string]any{
+							"type": "correction", "asset": asset, "averageEntryPrice": "1", "realizedPnl": "0",
+							"balance": map[string]any{"mode": "absolute", "value": value},
+						}, http.StatusCreated)
+					}
+				}
+				f.sendPaper("REST", testVolumeInput(id, "volume", side, tc.volume, tc.price), http.StatusCreated, "")
+				f.assertTestExecutionFill("volume", tc.price, tc.quantities)
+				f.assertTestBalance("USD", cash)
+				f.assertTestBalance("AAPL", position)
+				rows, err := f.realm.ListAuditFiltered(f.ctx, domain.AuditFilter{Actions: []domain.AuditAction{domain.AuditActionExecutionReport}}, 10)
+				tradingE2EMust(t, err)
+				reports := 0
+				for _, row := range rows {
+					if row.Detail.Params["qty"] != "" {
+						reports++
+					}
+					if strings.Contains(row.Detail.Text, "overfill") {
+						t.Fatalf("rounding marked an overfill: %s", row.Detail.Text)
+					}
+				}
+				if reports != fills {
+					t.Fatalf("fill reports = %d, want %d: %+v", reports, fills, rows)
+				}
+			})
+		}
+	}
+}
+
+func TestTestExecutionVolumePreCheckEndToEnd(t *testing.T) {
+	for _, surface := range []string{"REST", "MCP"} {
+		t.Run(surface, func(t *testing.T) {
+			f, id, quotes, _ := newTestExecutionScenario(t)
+			if surface == "MCP" {
+				f.rest(http.MethodPut, "/mcp-access/send_paper_order", map[string]any{"enabled": true}, http.StatusOK)
+			}
+			refuse := func(orderID, volume, message string) {
+				t.Helper()
+				input := testVolumeInput(id, orderID, "buy", volume, "")
+				if surface == "REST" {
+					problem := tradingE2EDecode[struct {
+						Status int
+						Detail string
+						Errors []struct{ Code string }
+					}](t, f.rest(http.MethodPost, "/orders/send-paper", input, http.StatusUnprocessableEntity))
+					if problem.Status != http.StatusUnprocessableEntity || len(problem.Errors) != 1 ||
+						problem.Errors[0].Code != "validation" || !strings.Contains(problem.Detail, message) {
+						t.Fatalf("refusal = %+v, want validation: %s", problem, message)
+					}
+				} else {
+					text, ok := f.mcp("send_paper_order", input, true).Content[0].(*sdkmcp.TextContent)
+					if !ok || !strings.HasPrefix(text.Text, "validation: ") || !strings.Contains(text.Text, message) {
+						t.Fatalf("refusal = %+v, want validation: %s", text, message)
+					}
+				}
+				if _, err := f.realm.GetOrder(f.ctx, domain.ExternalID(orderID)); !errors.Is(err, domain.ErrNotFound) {
+					t.Fatalf("refused request left an order: %v", err)
+				}
+				f.assertTestBalance("USD", "1000")
+			}
+			for _, mode := range []string{"execute", "split", "reject_even"} {
+				f.setTestExecutionRule(id, mode, 2)
+				for _, tc := range []struct{ name, ask, message string }{
+					{"missing", "", "has no ask"}, {"zero", "0", "execution price is zero"},
+				} {
+					quotes.snapshots[0].Ask = tc.ask
+					refuse(mode+"-"+tc.name, "1010", tc.message)
+				}
+			}
+			// The refusals above left the sequence at its first order.
+			quotes.snapshots[0].Ask = "101"
+			refuse("malformed", "abc", "Execution order volume is invalid")
+			for _, order := range []struct{ id, status string }{{"first", "acknowledged"}, {"second", "refused"}} {
+				sent := tradingE2EDecode[struct{ VenueSend struct{ Status string } }](t,
+					f.sendPaper(surface, testVolumeInput(id, order.id, "buy", "101", ""), http.StatusCreated, ""))
+				if sent.VenueSend.Status != order.status {
+					t.Fatalf("%s order = %+v, want %s", order.id, sent, order.status)
+				}
+			}
+			f.assertTestExecutionFill("first", "101", map[string]int{"1": 1})
+
+			// The engine refuses a zero limit itself, before the venue sees it.
+			rejected := tradingE2EDecode[struct {
+				Verdict   string
+				VenueSend *struct{}
+			}](t, f.sendPaper(surface, testVolumeInput(id, "zero-limit", "buy", "101", "0"), http.StatusCreated, ""))
+			if rejected.Verdict != "reject" || rejected.VenueSend != nil {
+				t.Fatalf("zero limit = %+v, want an engine reject", rejected)
+			}
+			polltest.Until(func() bool { return f.testExecutionOrder("second").Order.Status == "cancelled" })
+			f.assertTestBalance("USD", "899")
+			f.assertTestBalance("AAPL", "1")
 		})
 	}
 }
@@ -1982,7 +2426,7 @@ func TestTestExecutionIsolationPublicMessageEndToEnd(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			f, testID, _, _ := newTestExecutionScenario(t)
 			account := strings.Repeat("\U0001F600", 64)
-			f.rest(http.MethodPost, "/accounts", map[string]any{"code": account, "currency": "USD"}, http.StatusCreated)
+			f.rest(http.MethodPost, "/accounts?missingAsset=create", map[string]any{"code": account, "currency": "USD"}, http.StatusCreated)
 			f.rest(http.MethodPut, "/trading/connections/"+testID+"/access", map[string]any{"account": account}, http.StatusOK)
 			venue := f.createLiveREST()
 			venuePath := "/trading/connections/" + venue
@@ -2018,7 +2462,7 @@ func TestTestExecutionIsolationEscapedAccountEndToEnd(t *testing.T) {
 	if len([]rune(account)) != 64 {
 		t.Fatal("escape-heavy account must have exactly 64 code points")
 	}
-	f.rest(http.MethodPost, "/accounts", map[string]any{"code": account, "currency": "USD"}, http.StatusCreated)
+	f.rest(http.MethodPost, "/accounts?missingAsset=create", map[string]any{"code": account, "currency": "USD"}, http.StatusCreated)
 	f.rest(http.MethodPut, "/trading/connections/"+testID+"/access", map[string]any{"account": account}, http.StatusOK)
 	venue := f.createLiveREST()
 	f.rest(http.MethodPut, "/trading/connections/"+venue+"/access", map[string]any{"account": account}, http.StatusOK)
@@ -2036,7 +2480,7 @@ func (s testExecutionSingleScope) Features() backend.AccountFeatures {
 func TestTestExecutionIsolationCreatedMessageEndToEnd(t *testing.T) {
 	f, testID, _, _ := newTestExecutionScenario(t)
 	account := strings.Repeat("\U0001F600", 64)
-	f.rest(http.MethodPost, "/accounts", map[string]any{"code": account, "currency": "USD"}, http.StatusCreated)
+	f.rest(http.MethodPost, "/accounts?missingAsset=create", map[string]any{"code": account, "currency": "USD"}, http.StatusCreated)
 	f.rest(http.MethodPut, "/trading/connections/"+testID+"/access", map[string]any{"account": account}, http.StatusOK)
 	f.close()
 	f.builder.SetServiceFactory(func(_ context.Context, n node.Node, md backend.MarketDataRuntime, rt backend.TradingRuntime, signer fwsigning.Service, _ *marketdata.Registry, tools *frameworkmcp.ToolRegistry) (backend.ControlPlane, error) {
@@ -2128,11 +2572,11 @@ func TestTradingSendLiveEndToEnd(t *testing.T) {
 				t.Fatalf("live connection = %+v", created)
 			}
 			id, path := created.ID, "/trading/connections/"+created.ID
-			f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "AAPL",
+			f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "AAPL",
 				"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 			f.rest(http.MethodPut, path+"/access", map[string]any{"account": "desk"}, http.StatusOK)
 			for _, account := range []string{"desk", "fees"} {
-				f.rest(http.MethodPost, "/accounts/"+account+"/adjustments?missingAccount=reject",
+				f.rest(http.MethodPost, "/accounts/"+account+"/adjustments?missingAccount=reject&missingAsset=create",
 					map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 						"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusCreated)
 			}
@@ -2169,8 +2613,8 @@ func TestTradingSendLiveEndToEnd(t *testing.T) {
 
 func TestTradingSendPaperAlpacaGoodTillCancelledMCP(t *testing.T) {
 	f := newTradingE2E(t, true)
-	id := f.setupSend("MCP")
-	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject",
+	id := f.setupSend()
+	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create",
 		map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 			"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusCreated)
 	balances := f.rest(http.MethodGet, "/balances?account=desk", nil, http.StatusOK)
@@ -2223,17 +2667,18 @@ func TestTradingSendPaperRefusalsEndToEnd(t *testing.T) {
 		t.Run(surface, func(t *testing.T) {
 			f := newTradingE2E(t, true)
 			if surface == "MCP" {
+				f.rest(http.MethodPut, "/mcp-access/send_paper_order", map[string]any{"enabled": false}, http.StatusOK)
 				result := f.mcp("send_paper_order", tradingE2ESendInput(""), true)
 				text, ok := result.Content[0].(*sdkmcp.TextContent)
 				if !ok || !strings.Contains(text.Text, `Command "send_paper_order" is disabled in the Pit Officer panel`) {
-					t.Fatal("paper send must default to disabled and refuse with the panel notice")
+					t.Fatal("an operator-disabled paper send must refuse with the panel notice")
 				}
 				f.rest(http.MethodPut, "/mcp-access/send_paper_order", map[string]any{"enabled": true}, http.StatusOK)
 			}
 			missing := tradingE2ESendInput("")
 			missing["id"] = "no-destination"
 			f.sendPaper(surface, missing, http.StatusConflict, "no_destination")
-			id := f.setupSend(surface)
+			id := f.setupSend()
 			for _, price := range []string{"1e2147483647", "1e-2147483648"} {
 				input := tradingE2ESendInput(id)
 				input["id"], input["price"] = "bad-price", price
@@ -2334,9 +2779,9 @@ func TestTradingFeeAccountEndToEnd(t *testing.T) {
 			f := newTradingE2E(t, true)
 			id := f.createREST()
 			path := "/trading/connections/" + id
-			f.rest(http.MethodPost, "/accounts/fees/adjustments?missingAccount=reject", map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
+			f.rest(http.MethodPost, "/accounts/fees/adjustments?missingAccount=reject&missingAsset=create", map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 				"balance": map[string]any{"mode": "absolute", "value": "10"}}, http.StatusCreated)
-			f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
+			f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 			f.rest(http.MethodPut, path+"/fee-account", map[string]any{"account": "fees"}, http.StatusOK)
 			for _, code := range []string{"desk", "other"} {
 				f.rest(http.MethodPut, path+"/access", map[string]any{"account": code}, http.StatusOK)
@@ -2349,7 +2794,7 @@ func TestTradingFeeAccountEndToEnd(t *testing.T) {
 				AmountValue: "1", Price: "2", Leaves: "0", ReservedQuantity: "0", Status: domain.OrderStatusCancelled})
 			tradingE2EMust(t, err)
 			_, err = f.realm.CreateVenueOrder(f.ctx, domain.VenueOrder{Order: order.ExternalID, Connection: domain.ExternalID(id),
-				Route: `{"timeInForce":"day"}`, ClientOrderID: "historical-order"})
+				Route: `{"timeInForce":"day"}`, ClientOrderID: "historical-order"}, nil)
 			tradingE2EMust(t, err)
 			tradingE2EMust(t, f.realm.MarkVenueOrderSendAttempted(f.ctx, order.ExternalID))
 			tradingE2EMust(t, f.realm.SetVenueOrderID(f.ctx, order.ExternalID, "historical-venue-order"))
@@ -2428,7 +2873,7 @@ func TestTradingFeeAccountEndToEnd(t *testing.T) {
 // /type, and nothing is recorded.
 func TestAdjustmentTypeRequiredEndToEnd(t *testing.T) {
 	f := newTradingE2E(t, false)
-	problem := tradingE2EDecode[httpx.ProblemDetails](t, f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject",
+	problem := tradingE2EDecode[httpx.ProblemDetails](t, f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create",
 		map[string]any{"asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 			"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusUnprocessableEntity))
 	if len(problem.Errors) != 1 || problem.Errors[0].Code != "validation" ||
@@ -2447,7 +2892,7 @@ func TestAdjustmentTypeRequiredEndToEnd(t *testing.T) {
 // within them: the bounds reach the engine and constrain the result.
 func TestAdjustmentBoundsEndToEnd(t *testing.T) {
 	f := newTradingE2E(t, false)
-	const path = "/accounts/desk/adjustments?missingAccount=reject"
+	const path = "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create"
 	f.rest(http.MethodPost, path, map[string]any{"type": "deposit", "asset": "USD",
 		"balance": map[string]any{"mode": "absolute", "value": "100"}}, http.StatusCreated)
 	adjusted := tradingE2EDecode[struct {
@@ -2529,14 +2974,14 @@ func (f *tradingE2E) group(code string, members ...string) {
 
 func TestTradingGroupAccessEndToEnd(t *testing.T) {
 	f := newTradingE2E(t, true)
-	f.rest(http.MethodPost, "/accounts", map[string]any{"code": "outside", "currency": "USD"}, http.StatusCreated)
+	f.rest(http.MethodPost, "/accounts?missingAsset=create", map[string]any{"code": "outside", "currency": "USD"}, http.StatusCreated)
 	f.group("team", "desk", "other")
-	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject",
+	f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create",
 		map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 			"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusCreated)
 	id := f.createREST()
 	path := "/trading/connections/" + id
-	f.rest(http.MethodPut, path+"/instruments", map[string]any{"externalSymbol": "AAPL",
+	f.rest(http.MethodPut, path+"/instruments?missingAsset=create", map[string]any{"externalSymbol": "AAPL",
 		"baseAsset": "AAPL", "quoteAsset": "USD", "enabled": true}, http.StatusOK)
 	type refusal struct{ Error struct{ Code string } }
 	group := map[string]any{"accountGroup": "team"}
@@ -2689,7 +3134,7 @@ func TestTradingAgentTightenOnlyEndToEnd(t *testing.T) {
 		f := newTradingE2E(t, false)
 		f.group("team")
 		f.rest(http.MethodPost, "/assets", map[string]any{"code": "MSFT"}, http.StatusCreated)
-		id := f.setupSend("REST")
+		id := f.setupSend()
 		f.rest(http.MethodPut, "/trading/connections/"+id+"/fee-account", map[string]any{"account": "fees"}, http.StatusOK)
 		for _, name := range tools {
 			f.rest(http.MethodPut, "/mcp-access/"+name, map[string]any{"enabled": true}, http.StatusOK)
@@ -2702,9 +3147,9 @@ func TestTradingAgentTightenOnlyEndToEnd(t *testing.T) {
 	}{
 		{"credential change", "update_trading_connection", map[string]any{
 			"credentials": map[string]string{"apiKey": "second-key-marker", "apiSecret": "second-secret-marker"}}},
-		{"mapping add", "set_trading_instrument", map[string]any{
+		{"mapping add", "set_trading_instrument", map[string]any{"missingAsset": "create",
 			"externalSymbol": "MSFT", "baseAsset": "MSFT", "quoteAsset": "USD", "enabled": true}},
-		{"mapping disable", "set_trading_instrument", map[string]any{
+		{"mapping disable", "set_trading_instrument", map[string]any{"missingAsset": "create",
 			"externalSymbol": "AAPL", "baseAsset": "AAPL", "quoteAsset": "USD", "enabled": false}},
 		{"mapping delete", "delete_trading_instrument", map[string]any{"externalSymbol": "AAPL"}},
 		{"account grant", "grant_trading_access", map[string]any{"account": "other"}},
@@ -2748,7 +3193,7 @@ func TestTradingAgentTightenOnlyEndToEnd(t *testing.T) {
 	// that account's grant: the fees would then be skipped.
 	t.Run("last sender revoke", func(t *testing.T) {
 		f := newTradingE2E(t, false)
-		id := f.setupSend("REST")
+		id := f.setupSend()
 		f.rest(http.MethodPut, "/mcp-access/revoke_trading_access", map[string]any{"enabled": true}, http.StatusOK)
 		before, _ := f.agentState(id)
 		f.mcpLoosening("revoke_trading_access", map[string]any{"connection": id, "account": "desk"})
@@ -2960,10 +3405,10 @@ func TestTradingStreamFailureEndToEnd(t *testing.T) {
 			f.venueMu.Lock()
 			f.streamFault = tc.fault
 			f.venueMu.Unlock()
-			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject",
+			f.rest(http.MethodPost, "/accounts/desk/adjustments?missingAccount=reject&missingAsset=create",
 				map[string]any{"type": "deposit", "asset": "USD", "averageEntryPrice": "1", "realizedPnl": "0",
 					"balance": map[string]any{"mode": "absolute", "value": "1000"}}, http.StatusCreated)
-			id := f.setupSend("REST")
+			id := f.setupSend()
 			polltest.Until(func() bool {
 				return f.health().State == "degraded"
 			}) // degraded connection
@@ -3024,4 +3469,23 @@ func TestTradingUnparsableUpdateEndToEnd(t *testing.T) {
 		diag.Kind != "provider" || diag.Title != venueStreamUnparsableTitle || diag.Detail != alpacaHeaderUnreadable {
 		t.Fatalf("broken update diagnostic = %+v", diag)
 	}
+}
+
+func TestTradingUpdateCredentialNamesEndToEnd(t *testing.T) {
+	f := newTradingE2E(t, false)
+	id := f.createREST()
+	for _, credentials := range []map[string]string{
+		{"APIKEY": "test-key-marker", "APISECRET": " "},
+		{"APIKEY": "", "APISECRET": "test-secret-marker"},
+	} {
+		f.rest(http.MethodPut, "/trading/connections/"+id+"/settings", map[string]any{"credentials": credentials}, http.StatusOK)
+		rows, err := f.realm.ListTradingConnections(f.ctx)
+		tradingE2EMust(t, err)
+		var stored map[string]string
+		tradingE2EMust(t, json.Unmarshal([]byte(rows[0].Credentials), &stored))
+		if len(stored) != 2 || stored["apiKey"] != "test-key-marker" || stored["apiSecret"] != "test-secret-marker" {
+			t.Fatalf("credential names or values changed")
+		}
+	}
+	f.rest(http.MethodPut, "/trading/connections/"+id+"/settings", map[string]any{"credentials": map[string]string{"apiKey": "", "APIKEY": ""}}, http.StatusUnprocessableEntity)
 }

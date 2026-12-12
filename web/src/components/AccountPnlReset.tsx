@@ -18,7 +18,7 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CircleAlert } from "lucide-react";
-import { ActionButton, useApiClient } from "@/framework";
+import { ActionButton, useApiClient, useCan } from "@/framework";
 import { cn } from "@/lib/utils";
 import {
   fetchResetSchedule,
@@ -46,11 +46,20 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { formatDateTime } from "@/i18n/format";
-import { pnlHaltText } from "@/i18n/codeLabel";
+import { VideoGuideButton } from "@/components/video/VideoGuideButton";
+import {
+  ALL_DECIMALS,
+  formatDateTime,
+  formatDecimal,
+  type ShownDecimals,
+} from "@/i18n/format";
+import { currentPnlHaltText } from "@/i18n/codeLabel";
+import { pnlDecimals } from "@/lib/pnl";
 
-function pnlText(pnl: string | undefined): string {
-  return pnl && pnl !== "" ? pnl : "-";
+function pnlText(pnl: string | undefined, decimals: ShownDecimals): string {
+  return pnl
+    ? formatDecimal(pnl, { signed: true, decimals: pnlDecimals(decimals) })
+    : "-";
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- Shared account value styling.
@@ -66,13 +75,17 @@ export function accountPnlClass(pnl: string | undefined): string {
 /** The same authoritative value/halt renderer in both account views. */
 export function AccountRealizedPnl({
   account,
+  decimals = ALL_DECIMALS,
   onReset,
 }: {
   account: Account;
+  /** Given in a table: the digits it shows. */
+  decimals?: ShownDecimals;
   onReset?: () => void;
 }) {
   const { t } = useTranslation("accounts");
-  const haltText = pnlHaltText(t, account.pnlHaltReason);
+  const can = useCan();
+  const haltText = currentPnlHaltText(t, account);
   return (
     <span
       className={cn(
@@ -91,9 +104,9 @@ export function AccountRealizedPnl({
           <CircleAlert className="size-4" aria-hidden="true" />
         </span>
       ) : (
-        pnlText(account.pnl)
+        pnlText(account.pnl, decimals)
       )}
-      {onReset && (
+      {onReset && can("accounts.realized-pnl.reset.post") && (
         <ActionButton
           icon="reset-pnl"
           title={t("pnlReset.action", { account: account.code })}
@@ -154,14 +167,19 @@ export function ResetAccountPnlConfirm({
 export function AccountPnlResetSchedule() {
   const { t } = useTranslation("accounts");
   const client = useApiClient();
+  const canRead = useCan()("account-pnl-reset-schedule.get");
   const fetcher = useCallback(
     (signal: AbortSignal) => fetchResetSchedule(client, signal),
     [client],
   );
-  const { load, reload } = usePolling(fetcher);
+  const { load, reload } = usePolling(fetcher, 5000, undefined, canRead);
+  if (!canRead) return null;
   return (
     <section className="flex flex-col gap-y-4 border-t border-border pt-6">
-      <h2 className="text-sm font-medium">{t("pnlReset.schedule")}</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-medium">{t("pnlReset.schedule")}</h2>
+        <VideoGuideButton video="dailyLossLimit" />
+      </div>
       <p className="text-xs text-muted-lt">
         {t("pnlReset.scheduleDescription")}
       </p>
@@ -197,6 +215,9 @@ function ScheduleEditor({
 }) {
   const { t } = useTranslation("accounts");
   const client = useApiClient();
+  const can = useCan();
+  const canSave = can("account-pnl-reset-schedule.put");
+  const canRecover = can("account-pnl-reset-schedule.recover.post");
   const load = { state: "ready", data: state, error: loadError } as const;
   const [editing, setEditing] = useState(state);
   const [time, setTime] = useState(state.job?.spec.schedule.time ?? "");
@@ -340,22 +361,35 @@ function ScheduleEditor({
                       : job.last.reason}
                   </p>
                 )}
-                {job.last.result?.accounts.map((result) => (
-                  <p key={result.account}>
-                    {result.account}:{" "}
-                    {result.error || t("pnlReset.accountSucceeded")}
+                {job.last.result && !job.last.result.skippedReason && (
+                  <p>
+                    {"accounts" in job.last.result ? (
+                      <>
+                        {t("pnlReset.selectedAccounts", {
+                          count: job.last.result.selected,
+                        })}
+                        {" · "}
+                        {t("pnlReset.states.failed")}: {job.last.result.failed}
+                      </>
+                    ) : (
+                      t("audit:detail.reset_accounts_pnl", {
+                        ...job.last.result,
+                        recorded: job.last.result.alreadyRecorded,
+                      })
+                    )}
                   </p>
-                ))}
+                )}
               </>
             )}
             {(job?.error || job?.last?.error) && (
               <ErrorBanner message={job.error || job.last?.error || ""} />
             )}
           </div>
-          {editing && !recovery ? (
+          {editing && !recovery && canSave ? (
             <div className="flex max-w-xl flex-col gap-y-4">
               <label className="flex items-center gap-2 text-sm">
                 <Input
+                  trim={false}
                   type="checkbox"
                   checked={enabled}
                   disabled={
@@ -391,6 +425,7 @@ function ScheduleEditor({
                 <div className="flex flex-col gap-y-2">
                   <Label htmlFor="pnl-reset-time">{t("pnlReset.time")}</Label>
                   <Input
+                    trim={false}
                     id="pnl-reset-time"
                     type="time"
                     value={time}
@@ -434,6 +469,12 @@ function ScheduleEditor({
                       integerOnly
                       min="1"
                       value={count}
+                      // Zero stays steppable and is refused on save.
+                      customValidity={
+                        /^0[0-9]/.test(count)
+                          ? t("pnlReset.invalidCount")
+                          : undefined
+                      }
                       onChange={setCount}
                       disabled={fieldsDisabled}
                     />
@@ -460,32 +501,34 @@ function ScheduleEditor({
       {error && <ErrorBanner message={error} />}
       <div className="flex gap-2">
         {load.state === "ready" &&
-          (recovery ? (
-            <>
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => void recover("skip")}
-              >
-                {t("pnlReset.skip")}
-              </Button>
-              <Button disabled={busy} onClick={() => void recover("retry")}>
-                {t("pnlReset.retry")}
-              </Button>
-            </>
-          ) : (
-            <Button
-              disabled={
-                busy ||
-                !editing ||
-                job?.state === "running" ||
-                !!load.data.runtimeError
-              }
-              onClick={() => void save()}
-            >
-              {t("common:actions.save")}
-            </Button>
-          ))}
+          (recovery
+            ? canRecover && (
+                <>
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void recover("skip")}
+                  >
+                    {t("pnlReset.skip")}
+                  </Button>
+                  <Button disabled={busy} onClick={() => void recover("retry")}>
+                    {t("pnlReset.retry")}
+                  </Button>
+                </>
+              )
+            : canSave && (
+                <Button
+                  disabled={
+                    busy ||
+                    !editing ||
+                    job?.state === "running" ||
+                    !!load.data.runtimeError
+                  }
+                  onClick={() => void save()}
+                >
+                  {t("common:actions.save")}
+                </Button>
+              ))}
       </div>
     </>
   );

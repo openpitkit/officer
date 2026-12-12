@@ -39,6 +39,7 @@ import (
 	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 	"go.openpit.dev/officer/framework/trading"
+	httpx "go.openpit.dev/officer/framework/web/httpapi"
 )
 
 func TestToolRegistryReplaceAndUnregister(t *testing.T) {
@@ -293,6 +294,45 @@ func TestBuildRunsToolAsItsCaller(t *testing.T) {
 	}
 }
 
+func TestToolFilterAppliesToListsAndDirectCallsPerCaller(t *testing.T) {
+	reg := callerRegistry()
+	var revoked atomic.Bool
+	reg.SetToolFilter(func(_ context.Context, caller domain.Caller, name string) bool {
+		return caller.Source == domain.SourceMCP && caller.Principal == "owner" && name == "caller" && !revoked.Load()
+	})
+	src := &callerSource{}
+	h, err := Handler(reg, src, nil, allowAuthorizer{}, func(r *http.Request) (domain.Caller, error) {
+		return domain.Caller{Principal: r.Header.Get("X-Test-Principal")}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(h)
+	defer server.Close()
+	owner := connectHTTPClient(t, server.URL, &principalTransport{principal: "owner"})
+	defer func() { _ = owner.Close() }()
+	guest := connectHTTPClient(t, server.URL, &principalTransport{principal: "guest"})
+	defer func() { _ = guest.Close() }()
+	check := func(session *sdkmcp.ClientSession, visible bool) {
+		t.Helper()
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "caller"})
+		if err != nil || result.IsError == visible || (!visible && !contentContains(result.Content, "is disabled")) {
+			t.Fatalf("direct call visible=%t: %+v, %v", visible, result, err)
+		}
+		list, err := session.ListTools(t.Context(), nil)
+		if err != nil || (visible && (len(list.Tools) != 1 || list.Tools[0].Name != "caller")) || (!visible && len(list.Tools) != 0) {
+			t.Fatalf("list visible=%t: %+v, %v", visible, list, err)
+		}
+	}
+	check(guest, false)
+	check(owner, true)
+	revoked.Store(true)
+	check(owner, false)
+	if src.onlyCaller(t).Principal != "owner" {
+		t.Fatal("filtered call reached source")
+	}
+}
+
 func TestHandlerSessionRunsAsOpeningCaller(t *testing.T) {
 	src := &callerSource{}
 	h := newCallerHTTPHandler(t, src)
@@ -310,6 +350,85 @@ func TestHandlerSessionRunsAsOpeningCaller(t *testing.T) {
 	if got := src.onlyCaller(t); got != want {
 		t.Fatalf("source caller = %+v, want %+v", got, want)
 	}
+}
+
+func TestHandlerShutdownClosesStandaloneSSEAndDrainsToolCall(t *testing.T) {
+	streamEnded := make(chan struct{})
+	source := &drainingToolSource{started: make(chan struct{}), release: streamEnded}
+	handler := newCallerHTTPHandler(t, source)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(w, r)
+		if r.Method == http.MethodGet {
+			close(streamEnded)
+		}
+	}))
+	server.Config.RegisterOnShutdown(handler.OnShutdown)
+	server.Start()
+	defer server.Close()
+
+	opened := make(chan bool, 1)
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		response, err := http.DefaultTransport.RoundTrip(r)
+		if r.Method == http.MethodGet {
+			isSSE := err == nil && response.StatusCode == http.StatusOK &&
+				response.Header.Get("Content-Type") == "text/event-stream"
+			select {
+			case opened <- isSSE:
+			default:
+			}
+		}
+		return response, err
+	})
+	session := connectHTTPClient(t, server.URL, transport)
+	defer func() { _ = session.Close() }()
+	if !<-opened {
+		t.Fatal("client did not open a standalone SSE stream")
+	}
+	ctx := t.Context()
+	call := make(chan error, 1)
+	go func() {
+		result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "caller"})
+		if err == nil && result.IsError {
+			err = fmt.Errorf("tool failed: %v", result.Content)
+		}
+		call <- err
+	}()
+	select {
+	case <-source.started:
+	case err := <-call:
+		t.Fatalf("tool call returned before shutdown: %v", err)
+	}
+	if err := server.Config.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown with a standalone SSE stream: %v", err)
+	}
+	if err := <-call; err != nil {
+		t.Fatalf("in-flight POST did not finish: %v", err)
+	}
+	if got := source.callerCount(); got != 1 {
+		t.Fatalf("completed tool calls = %d, want 1", got)
+	}
+}
+
+type drainingToolSource struct {
+	callerSource
+	started chan struct{}
+	release <-chan struct{}
+}
+
+func (s *drainingToolSource) CommandEnabled(ctx context.Context, name string) (bool, error) {
+	close(s.started)
+	select {
+	case <-s.release:
+		return s.callerSource.CommandEnabled(ctx, name)
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
 }
 
 func TestHandlerRejectsSessionReuseByDifferentCaller(t *testing.T) {
@@ -593,7 +712,7 @@ func callerRegistry() *ToolRegistry {
 	return reg
 }
 
-func newCallerHTTPHandler(t *testing.T, src Source) http.Handler {
+func newCallerHTTPHandler(t *testing.T, src Source) *httpx.ServeHandler {
 	t.Helper()
 	h, err := Handler(
 		callerRegistry(), src, nil, allowAuthorizer{},
@@ -725,6 +844,10 @@ func (s *guardSource) ListTradeRows(
 	return store.TradeListPage{}, nil
 }
 
+func (*guardSource) ListBalanceRows(context.Context, store.BalanceListFilter) (store.BalanceListPage, error) {
+	return store.BalanceListPage{}, nil
+}
+
 func (s *guardSource) ListLimits(context.Context, domain.AccountID) (
 	node.AccountLimits,
 	error,
@@ -832,7 +955,7 @@ func (s *guardSource) CheckTradingConnection(ctx context.Context, id string) (tr
 	return trading.AccountInfo{}, domain.ErrNotImplemented
 }
 
-func (s *guardSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument) error {
+func (s *guardSource) UpsertTradingInstrument(ctx context.Context, instrument domain.TradingInstrument, _ domain.MissingAssetPolicy) error {
 	return domain.ErrNotImplemented
 }
 
@@ -872,12 +995,16 @@ func (s *guardSource) SendLiveOrder(ctx context.Context, o domain.Order, dest ba
 	return backend.VenueSendResult{}, domain.ErrNotImplemented
 }
 
-func (s *guardSource) CreateAccount(ctx context.Context, account domain.Account) (domain.Account, error) {
+func (s *guardSource) CreateAccount(ctx context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy) (domain.Account, error) {
 	return domain.Account{}, domain.ErrNotImplemented
 }
 
 func (s *guardSource) UpdateAccount(ctx context.Context, oldID domain.AccountID, account domain.Account) (domain.Account, error) {
 	return domain.Account{}, domain.ErrNotImplemented
+}
+
+func (s *guardSource) SetAccountStatus(context.Context, domain.AccountID, domain.AccountStatus) error {
+	return domain.ErrNotImplemented
 }
 
 func (s *guardSource) DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error {
@@ -896,7 +1023,7 @@ func (s *guardSource) DeleteAsset(ctx context.Context, code string, force bool) 
 	return domain.ErrNotImplemented
 }
 
-func (s *guardSource) CreateGroup(ctx context.Context, group domain.AccountGroup) (domain.AccountGroup, error) {
+func (s *guardSource) CreateGroup(ctx context.Context, group domain.AccountGroup, missingAsset domain.MissingAssetPolicy) (domain.AccountGroup, error) {
 	return domain.AccountGroup{}, domain.ErrNotImplemented
 }
 
@@ -908,7 +1035,11 @@ func (s *guardSource) DeleteGroup(ctx context.Context, code string, force bool) 
 	return domain.ErrNotImplemented
 }
 
-func (s *guardSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string) error {
+func (s *guardSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) error {
+	return domain.ErrNotImplemented
+}
+
+func (s *guardSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
 	return domain.ErrNotImplemented
 }
 
@@ -916,19 +1047,19 @@ func (s *guardSource) ApplyExecutionReport(ctx context.Context, in domain.Execut
 	return engine.ExecutionReportResult{}, Attestation{}, domain.ErrNotImplemented
 }
 
-func (s *guardSource) ApplyAdjustment(ctx context.Context, account domain.AccountID, externalID domain.ExternalID, req domain.AdjustmentRequest, missing domain.MissingAccountPolicy) (domain.AccountAdjustmentRecord, error) {
+func (s *guardSource) ApplyAdjustment(ctx context.Context, account domain.AccountID, externalID domain.ExternalID, req domain.AdjustmentRequest, missing domain.MissingAccountPolicy, _ domain.MissingAssetPolicy) (domain.AccountAdjustmentRecord, error) {
 	return domain.AccountAdjustmentRecord{}, domain.ErrNotImplemented
 }
 
-func (s *guardSource) PutRateLimit(ctx context.Context, limit domain.LimitRate, write domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitRate, error) {
+func (s *guardSource) PutRateLimit(ctx context.Context, limit domain.LimitRate, write domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitRate, error) {
 	return domain.LimitRate{}, domain.ErrNotImplemented
 }
 
-func (s *guardSource) PutOrderSizeLimit(ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitOrderSize, error) {
+func (s *guardSource) PutOrderSizeLimit(ctx context.Context, limit domain.LimitOrderSize, write domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitOrderSize, error) {
 	return domain.LimitOrderSize{}, domain.ErrNotImplemented
 }
 
-func (s *guardSource) PutPositionLimit(ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitPosition, error) {
+func (s *guardSource) PutPositionLimit(ctx context.Context, limit domain.LimitPosition, write domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitPosition, error) {
 	return domain.LimitPosition{}, domain.ErrNotImplemented
 }
 
@@ -957,7 +1088,7 @@ func TestGuardPublicToolErrorAndLegacyTransport(t *testing.T) {
 	}{
 		{"public", &PublicToolError{Body: body, Message: "internal error"}, body, "internal error"},
 		{"wrapped public", fmt.Errorf("private wrapper: %w", &PublicToolError{Body: body, Message: "internal error"}), body, "internal error"},
-		{"legacy", errors.New("validation: old message"), output{}, "validation: old message"},
+		{"plain", errors.New("validation: old message"), nil, "validation: old message"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			handler := Guard(ToolDescriptor{Name: "test"}, RegisterDeps{Source: &guardSource{enabled: true}, Authorizer: allowAuthorizer{}},

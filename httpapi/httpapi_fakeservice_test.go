@@ -271,7 +271,7 @@ func (f *fakeService) CheckTradingConnection(_ context.Context, id string) (trad
 	return f.tradingCheck, f.tradingErr
 }
 
-func (f *fakeService) UpsertTradingInstrument(_ context.Context, inst domain.TradingInstrument) error {
+func (f *fakeService) UpsertTradingInstrument(_ context.Context, inst domain.TradingInstrument, _ domain.MissingAssetPolicy) error {
 	f.tradingCalls = append(f.tradingCalls, "instrument")
 	f.tradingInstrument = inst
 	return f.tradingErr
@@ -484,10 +484,10 @@ func (f *fakeService) DeleteAssetClass(_ context.Context, code string, force boo
 	return domain.ErrNotFound
 }
 func (f *fakeService) DeleteAsset(_ context.Context, code string, force bool) error {
+	f.deleteAssetForce = force
 	if f.deleteAssetErr != nil {
 		return f.deleteAssetErr
 	}
-	f.deleteAssetForce = force
 	for i, a := range f.assets {
 		if a.Code == code {
 			f.assets = append(f.assets[:i], f.assets[i+1:]...)
@@ -503,7 +503,7 @@ type accountNotesWrite struct {
 	Notes string
 }
 
-func (f *fakeService) CreateAccount(_ context.Context, account domain.Account) (domain.Account, error) {
+func (f *fakeService) CreateAccount(_ context.Context, account domain.Account, missingAsset domain.MissingAssetPolicy) (domain.Account, error) {
 	if f.createErr != nil {
 		return domain.Account{}, f.createErr
 	}
@@ -542,6 +542,19 @@ func (f *fakeService) UnblockAccount(
 	f.missingAccount = missing
 	return f.unblockErr
 }
+func (f *fakeService) SetAccountStatus(_ context.Context, id domain.AccountID, status domain.AccountStatus) error {
+	if f.stateErr != nil {
+		return f.stateErr
+	}
+	for i := range f.accounts {
+		if f.accounts[i].Code == id {
+			f.accounts[i].Archived = status == "archived"
+			return nil
+		}
+	}
+	return domain.ErrNotFound
+}
+
 func (f *fakeService) DeleteAccount(
 	_ context.Context, _ domain.AccountID, _ bool,
 ) error {
@@ -560,7 +573,7 @@ func (f *fakeService) ListPolicyRows(
 	}
 	return store.PolicyListPage{Rows: f.policyRows, Total: len(f.policyRows)}, nil
 }
-func (f *fakeService) PutRateLimit(ctx context.Context, l domain.LimitRate, _ domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitRate, error) {
+func (f *fakeService) PutRateLimit(ctx context.Context, l domain.LimitRate, _ domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitRate, error) {
 	f.rateLimitPut = l
 	f.missingAccount = missing
 	if f.putLimErr != nil {
@@ -568,7 +581,7 @@ func (f *fakeService) PutRateLimit(ctx context.Context, l domain.LimitRate, _ do
 	}
 	return f.rateLimitResult, nil
 }
-func (f *fakeService) PutOrderSizeLimit(ctx context.Context, l domain.LimitOrderSize, _ domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitOrderSize, error) {
+func (f *fakeService) PutOrderSizeLimit(ctx context.Context, l domain.LimitOrderSize, _ domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitOrderSize, error) {
 	f.orderSizeLimitPut = l
 	f.missingAccount = missing
 	if f.putLimErr != nil {
@@ -577,7 +590,7 @@ func (f *fakeService) PutOrderSizeLimit(ctx context.Context, l domain.LimitOrder
 	return f.orderSizeLimitResult, nil
 }
 
-func (f *fakeService) PutPositionLimit(ctx context.Context, l domain.LimitPosition, _ domain.LimitWrite, missing domain.MissingAccountPolicy) (domain.LimitPosition, error) {
+func (f *fakeService) PutPositionLimit(ctx context.Context, l domain.LimitPosition, _ domain.LimitWrite, missing domain.MissingAccountPolicy, missingAsset domain.MissingAssetPolicy) (domain.LimitPosition, error) {
 	f.positionLimitPut = l
 	f.missingAccount = missing
 	if f.putLimErr != nil {
@@ -693,6 +706,7 @@ func (f *fakeService) DeleteMarketDataInstance(
 }
 func (f *fakeService) UpsertMarketDataInstrument(
 	_ context.Context, instrument domain.MarketDataInstrument,
+	_ domain.MissingAssetPolicy,
 ) error {
 	f.mdUpsertInstrument = instrument
 	f.mdCalls = append(f.mdCalls, "upsert-instrument:"+instrument.ExternalSymbol)
@@ -732,7 +746,7 @@ func (f *fakeService) SetAccountGroup(
 	return f.stateErr
 }
 func (f *fakeService) SetAccountCurrency(
-	_ context.Context, id domain.AccountID, currency string,
+	_ context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy,
 ) error {
 	for i, account := range f.accounts {
 		if account.Code == id {
@@ -754,7 +768,7 @@ func (f *fakeService) SetAccountNotes(
 	return nil
 }
 func (f *fakeService) CreateGroup(
-	_ context.Context, g domain.AccountGroup,
+	_ context.Context, g domain.AccountGroup, missingAsset domain.MissingAssetPolicy,
 ) (domain.AccountGroup, error) {
 	if f.groupErr != nil {
 		return domain.AccountGroup{}, f.groupErr
@@ -774,7 +788,7 @@ func (f *fakeService) ListGroups(_ context.Context) ([]domain.AccountGroup, erro
 	return f.groups, f.groupErr
 }
 func (f *fakeService) SetGroupCurrency(
-	_ context.Context, code, currency string,
+	_ context.Context, code, currency string, missingAsset domain.MissingAssetPolicy,
 ) error {
 	for i, group := range f.groups {
 		if group.Code == code {
@@ -784,7 +798,7 @@ func (f *fakeService) SetGroupCurrency(
 	}
 	return f.groupErr
 }
-func (f *fakeService) SetDefaultGroupCurrency(_ context.Context, currency string) error {
+func (f *fakeService) SetDefaultGroupCurrency(_ context.Context, currency string, missingAsset domain.MissingAssetPolicy) error {
 	for i, group := range f.groups {
 		if group.Code == "" {
 			f.groups[i].Currency = currency
@@ -836,6 +850,7 @@ func (f *fakeService) DeleteGroup(_ context.Context, _ string, force bool) error
 func (f *fakeService) ApplyAdjustment(
 	_ context.Context, _ domain.AccountID, externalID domain.ExternalID,
 	_ domain.AdjustmentRequest, missing domain.MissingAccountPolicy,
+	_ domain.MissingAssetPolicy,
 ) (domain.AccountAdjustmentRecord, error) {
 	f.adjustmentExternalID = externalID
 	f.missingAccount = missing
@@ -844,6 +859,7 @@ func (f *fakeService) ApplyAdjustment(
 func (f *fakeService) SetBalanceRealizedPnl(
 	_ context.Context, account domain.AccountID, asset string, realizedPnl string,
 	missing domain.MissingAccountPolicy,
+	_ domain.MissingAssetPolicy,
 ) (domain.Balance, error) {
 	f.realizedPnlAsset = asset
 	f.realizedPnlValue = realizedPnl
@@ -986,7 +1002,7 @@ func (f *fakeService) ImportSigningKey(_ context.Context, _, _ string) (domain.S
 func (f *fakeService) ListSigningKeys(_ context.Context) ([]domain.SigningKey, error) {
 	return f.signingKeys, f.signingErr
 }
-func (f *fakeService) ActivePublicKey(format string) (string, error) {
+func (f *fakeService) ActivePublicKey(_ context.Context, format string) (string, error) {
 	f.activePublicKeyFormat = format
 	return f.activePublicKey, f.signingErr
 }

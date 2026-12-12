@@ -30,21 +30,38 @@ export interface PollingResult<T> {
 }
 
 /**
+ * Puts the outcome of a write into the polled value. A read in flight, which
+ * may be older than the write, is dropped, and a background read starts: if it
+ * fails, the value stays with a stale mark.
+ */
+export interface Publish<T> {
+  /** The write answered with the whole value: it is current as it stands. */
+  (data: T): void;
+  /**
+   * The write concerned a part of the value: `change` gets the latest one and
+   * returns the next. The rest is not confirmed by it, so a stale mark stays
+   * until a read succeeds, and `error` sets one. A value that is not ready is
+   * left as it is and only read again.
+   */
+  (change: (data: T) => T, error?: string): void;
+}
+
+const waitingForData = { state: "loading", data: null, error: null } as const;
+
+/**
  * Fetch `fetcher` on mount and then on a fixed interval, exposing
  * loading / ready / error states. The fetcher must accept an AbortSignal so an
  * unmount or re-fetch cancels the in-flight request. Re-fetches keep the last
  * good data visible, so mounted children do not lose local draft state.
+ * Disabling the poll aborts its request and hides any previously loaded data.
  */
 export function usePolling<T>(
   fetcher: (signal: AbortSignal) => Promise<T>,
   intervalMs = 5000,
   refreshKey: unknown = undefined,
-): PollingResult<T> {
-  const [load, setLoad] = useState<LoadState<T>>({
-    state: "loading",
-    data: null,
-    error: null,
-  });
+  enabled = true,
+): PollingResult<T> & { publish: Publish<T> } {
+  const [load, setLoad] = useState<LoadState<T>>(waitingForData);
   const [nonce, setNonce] = useState(0);
 
   // Hold the latest fetcher so the polling effect does not restart when an
@@ -60,8 +77,10 @@ export function usePolling<T>(
   // keeps the last good data. A ref (not state) so the running interval reads
   // the flag without re-subscribing the effect.
   const reloadRequestedRef = useRef(false);
+  const request = useRef<AbortController | null>(null);
 
   const reload = useCallback(() => {
+    if (!enabled) return;
     reloadRequestedRef.current = true;
     setLoad((prev) =>
       prev.state === "ready"
@@ -69,19 +88,18 @@ export function usePolling<T>(
         : { state: "loading", data: null, error: null },
     );
     setNonce((n) => n + 1);
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
-    // Latest controller, for the next run's pre-abort and for cleanup.
-    let current: AbortController | null = null;
 
     const run = () => {
-      current?.abort();
+      request.current?.abort();
       // Capture this run's controller locally so a late rejection checks its
       // own signal, not a controller a later run has since replaced.
       const controller = new AbortController();
-      current = controller;
+      request.current = controller;
       // Consume the reload flag for this run: a failed manual reload must
       // surface the error even from ready state, unlike a background poll.
       const reloadRun = reloadRequestedRef.current;
@@ -116,10 +134,35 @@ export function usePolling<T>(
 
     return () => {
       active = false;
-      current?.abort();
+      request.current?.abort();
       window.clearInterval(timer);
     };
-  }, [nonce, intervalMs, refreshKey]);
+  }, [nonce, intervalMs, refreshKey, enabled]);
 
-  return { load, reload };
+  // A whole value replaces even a failed manual read. Restart the poll as a
+  // background refresh so the new data survives a transient failure.
+  const publish: Publish<T> = useCallback(
+    (next: T | ((data: T) => T), error?: string) => {
+      request.current?.abort();
+      reloadRequestedRef.current = false;
+      if (typeof next === "function") {
+        const change = next as (data: T) => T;
+        setLoad((prev) =>
+          prev.state === "ready"
+            ? {
+                state: "ready",
+                data: change(prev.data),
+                error: error ?? prev.error,
+              }
+            : prev,
+        );
+      } else {
+        setLoad({ state: "ready", data: next, error: null });
+      }
+      setNonce((n) => n + 1);
+    },
+    [],
+  );
+
+  return { load: enabled ? load : waitingForData, reload, publish };
 }

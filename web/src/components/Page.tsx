@@ -17,6 +17,7 @@
 
 import type { ReactNode } from "react";
 
+import { useReferencePageFeatures } from "@/lib/referencePageFeatures";
 import { PageFrame } from "@/components/PageFrame";
 import { PendingRestartBanner } from "@/components/PendingRestartBanner";
 import { PreMigrationBackupBanner } from "@/components/PreMigrationBackupBanner";
@@ -25,16 +26,27 @@ import { TopBarControls } from "@/components/TopBarControls";
 export function Page({
   title,
   actions,
+  wide,
   children,
 }: {
   title: string;
   actions?: ReactNode;
+  wide?: boolean;
   children: ReactNode;
 }) {
+  const { maintenanceNotices } = useReferencePageFeatures();
   return (
-    <PageFrame title={title} controls={<TopBarControls actions={actions} />}>
-      <PendingRestartBanner />
-      <PreMigrationBackupBanner />
+    <PageFrame
+      title={title}
+      controls={<TopBarControls actions={actions} />}
+      wide={wide}
+    >
+      {maintenanceNotices && (
+        <>
+          <PendingRestartBanner />
+          <PreMigrationBackupBanner />
+        </>
+      )}
       {children}
     </PageFrame>
   );

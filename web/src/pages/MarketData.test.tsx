@@ -15,9 +15,11 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithApi as render } from "@/test/apiClient";
+import { deferred } from "@/test/deferred";
+import { chooseDialogOption, storeDecimals } from "@/test/pageHelpers";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -92,7 +94,8 @@ const sealedStorageLoad: LoadState<CredentialStorage> = {
   error: null,
 };
 
-function renderMarketDataPage() {
+/** Renders the page under a host that allows every route except `denied`. */
+function renderMarketDataPage(denied: string[] = []) {
   render(
     <I18nextProvider i18n={i18n}>
       <ThemeProvider storageKey="pit-test-theme" defaultMode="light">
@@ -118,6 +121,7 @@ function renderMarketDataPage() {
         updateMarketDataInstanceSettings: updateSettingsMock,
         upsertMarketDataInstrument: upsertMock,
       },
+      auth: { can: (routeId) => !denied.includes(routeId) },
     },
   );
 }
@@ -154,9 +158,11 @@ function status(instance: MarketDataInstance): MarketDataStatus {
   };
 }
 
+/** Renders a card under a host that allows every route except `denied`. */
 function renderCard(
   instance: MarketDataInstance,
   handlers: Partial<Parameters<typeof InstanceCard>[0]> = {},
+  denied: string[] = [],
 ) {
   const props = {
     instance,
@@ -179,10 +185,13 @@ function renderCard(
   };
   render(
     <I18nextProvider i18n={i18n}>
-      <MemoryRouter>
-        <InstanceCard {...props} />
-      </MemoryRouter>
+      <DisplayPreferencesProvider>
+        <MemoryRouter>
+          <InstanceCard {...props} />
+        </MemoryRouter>
+      </DisplayPreferencesProvider>
     </I18nextProvider>,
+    { auth: { can: (routeId) => !denied.includes(routeId) } },
   );
   return props;
 }
@@ -281,6 +290,7 @@ describe("MarketData video guides", () => {
     expect(guide.previousElementSibling).toContainElement(
       screen.getByRole("button", { name: /^Add a market-data source/ }),
     );
+    expect(screen.getByRole("button", { name: "Decimals: all" })).toBeVisible();
   });
 
   it("leaves the guides to the plaque while no source exists", async () => {
@@ -532,9 +542,15 @@ describe("provider references", () => {
     expect(within(tile).getByText("Alpaca")).toBeInTheDocument();
     expect(
       within(tile).getByText(
-        "Live US equity prices from Alpaca IEX. Requires API key credentials; external symbols use stock tickers such as AAPL.",
+        "Live US equity prices from IEX. Needs an API key and secret. Symbols such as AAPL.",
       ),
     ).toBeInTheDocument();
+    expect(
+      within(guide).getByRole("link", { name: "Details" }),
+    ).toHaveAttribute(
+      "href",
+      "https://officer.openpit.dev/how-it-works/prices/?officer#where-from",
+    );
     const card = tile.parentElement!;
     for (const [name, href] of [
       ["Site", "https://alpaca.markets"],
@@ -712,11 +728,14 @@ describe("provider references", () => {
     const clientId = screen.getByLabelText("Client ID");
     expect(submit).toBeEnabled();
 
-    await user.click(clientId);
-    for (const invalid of ["1.5", "-1", "1,5", "1e2"]) {
+    for (const invalid of ["1.5", "-1", "1,5", "1e2", " 7"]) {
+      await user.clear(clientId);
       await user.paste(invalid);
-      expect(clientId).toHaveValue("");
-      expect(submit).toBeEnabled();
+      expect(clientId).toHaveValue(invalid);
+      expect(clientId).toHaveAccessibleDescription(
+        "Enter a whole number, such as 10: digits only.",
+      );
+      expect(submit).toBeDisabled();
     }
     await user.clear(clientId);
     await user.type(clientId, "9007199254740992");
@@ -725,6 +744,43 @@ describe("provider references", () => {
     await user.type(clientId, "7");
     expect(submit).toBeEnabled();
     expect(onCreate).not.toHaveBeenCalled();
+  });
+
+  it("keeps a refused IB port as typed and creates nothing until it is corrected", async () => {
+    const user = userEvent.setup();
+    const onCreate = vi.fn().mockResolvedValue(true);
+    render(
+      <I18nextProvider i18n={i18n}>
+        <CreateInstanceDialog
+          provider={{ type: "ib", title: "Interactive Brokers" }}
+          existingLabels={[]}
+          credentialStorage={sealedStorageLoad}
+          busy={false}
+          onOpenChange={vi.fn()}
+          onCreate={onCreate}
+        />
+      </I18nextProvider>,
+    );
+    const submit = screen.getByRole("button", { name: "Create" });
+    const port = screen.getByLabelText("Port");
+    for (const invalid of ["1e3", "4,002", "4002.0"]) {
+      await user.clear(port);
+      await user.type(port, invalid);
+      expect(port).toHaveValue(invalid);
+      expect(
+        screen.getAllByText("Enter a whole number, such as 10: digits only."),
+      ).toHaveLength(1);
+      expect(submit).toBeDisabled();
+    }
+    await user.type(port, "{Enter}");
+    expect(onCreate).not.toHaveBeenCalled();
+    await user.clear(port);
+    await user.type(port, "4002");
+    await user.click(submit);
+    await waitFor(() => expect(onCreate).toHaveBeenCalledOnce());
+    expect(JSON.parse(onCreate.mock.calls[0][0].credentials)).toEqual(
+      expect.objectContaining({ port: 4002 }),
+    );
   });
 
   it("shows structured instrument metadata and duplicate pair warnings", () => {
@@ -804,12 +860,29 @@ describe("manual market-data numeric guards", () => {
     await user.type(screen.getByPlaceholderText("Base"), "AAPL");
     expect(add).toBeEnabled();
 
-    await user.type(screen.getByPlaceholderText("Manual price"), ".");
-    expect(add).toBeDisabled();
-    await user.clear(screen.getByPlaceholderText("Manual price"));
-    await user.type(screen.getByPlaceholderText("Manual price"), "-10.5");
+    const price = screen.getByPlaceholderText("Manual price");
+    for (const invalid of [".", "1e3", "1,234.50", " 10"]) {
+      await user.clear(price);
+      await user.paste(invalid);
+      expect(price).toHaveValue(invalid);
+      expect(
+        screen.getAllByText(
+          "Enter a number such as 1234.5: a point for decimals, no commas or spaces.",
+        ),
+      ).toHaveLength(1);
+      expect(add).toBeDisabled();
+    }
+    await user.type(price, "{Enter}");
+    expect(onUpsertInstrument).not.toHaveBeenCalled();
+    await user.clear(price);
+    await user.type(price, "-10.5");
     expect(add).toBeEnabled();
     expect(onUpsertInstrument).not.toHaveBeenCalled();
+    await user.click(add);
+    expect(onUpsertInstrument).toHaveBeenCalledOnce();
+    expect(onUpsertInstrument.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ manualPrice: "-10.5" }),
+    );
   });
 
   it("blocks sending a malformed manual mark on an existing instrument", async () => {
@@ -836,10 +909,85 @@ describe("manual market-data numeric guards", () => {
     const mark = screen.getByLabelText("Manual price for AAPL");
     const send = screen.getByRole("button", { name: "Send price" });
     expect(send).toBeEnabled();
-    await user.clear(mark);
-    await user.type(mark, ".");
-    expect(send).toBeDisabled();
+    for (const invalid of [".", "1e3", "1,234.50", "10 "]) {
+      await user.clear(mark);
+      await user.paste(invalid);
+      expect(mark).toHaveValue(invalid);
+      expect(
+        screen.getAllByText(
+          "Enter a number such as 1234.5: a point for decimals, no commas or spaces.",
+        ),
+      ).toHaveLength(1);
+      expect(send).toBeDisabled();
+    }
     expect(onUpsertInstrument).not.toHaveBeenCalled();
+    await user.clear(mark);
+    await user.type(mark, "1234.50");
+    await user.click(send);
+    expect(onUpsertInstrument).toHaveBeenCalledOnce();
+    expect(onUpsertInstrument.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ manualPrice: "1234.50" }),
+    );
+  });
+
+  it("keeps the stored manual price as read-only text when upsert is denied", () => {
+    renderCard(
+      manualInstance({
+        instruments: [
+          {
+            instanceId: "manual-1",
+            externalSymbol: "AAPL",
+            baseAsset: "AAPL",
+            quoteAsset: "USD",
+            manualPrice: "150.25",
+            enabled: true,
+            syntheticInverse: false,
+            stale: false,
+          },
+        ],
+      }),
+      {},
+      ["market-data.instruments.upsert.put"],
+    );
+
+    expect(screen.getByText("Manual price")).toBeInTheDocument();
+    expect(screen.getByText("150.25")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Manual price for AAPL")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send price" })).toBeNull();
+  });
+
+  it("cuts the shown price and never the one in the input", () => {
+    storeDecimals(1);
+    const instruments = [
+      {
+        instanceId: "manual-1",
+        externalSymbol: "AAPL",
+        baseAsset: "AAPL",
+        quoteAsset: "USD",
+        manualPrice: "150.29",
+        enabled: true,
+        syntheticInverse: false,
+        stale: false,
+        quote: {
+          asOf: new Date().toISOString(),
+          receivedAt: new Date().toISOString(),
+          mark: "151.99",
+          bid: "",
+          ask: "",
+        },
+      },
+    ];
+    renderCard(manualInstance({ instruments }));
+    expect(screen.getByLabelText("Manual price for AAPL")).toHaveValue(
+      "150.29",
+    );
+    expect(screen.getByText("151.9")).toBeInTheDocument();
+
+    cleanup();
+    renderCard(manualInstance({ instruments }), {}, [
+      "market-data.instruments.upsert.put",
+    ]);
+    expect(screen.getByText("150.2")).toBeInTheDocument();
   });
 });
 
@@ -885,11 +1033,16 @@ describe("IB feed resolver", () => {
     expect(add).toBeEnabled();
 
     const conId = within(dialog).getByLabelText("Con ID");
-    await user.click(conId);
-    for (const invalid of ["1.5", "-1", "1,5", "1e2"]) {
+    for (const invalid of ["1.5", "-1", "1,5", "1e2", " 7", " "]) {
+      await user.clear(conId);
       await user.paste(invalid);
-      expect(conId).toHaveValue("");
-      expect(add).toBeEnabled();
+      expect(conId).toHaveValue(invalid);
+      expect(
+        within(dialog).getAllByText(
+          "Enter a whole number, such as 10: digits only.",
+        ),
+      ).toHaveLength(1);
+      expect(add).toBeDisabled();
     }
     await user.clear(within(dialog).getByLabelText("Con ID"));
     await user.type(within(dialog).getByLabelText("Con ID"), "265598");
@@ -901,14 +1054,21 @@ describe("IB feed resolver", () => {
     await user.type(within(dialog).getByLabelText("Multiplier"), "50");
     expect(add).toBeEnabled();
 
-    const focusSpy = vi
-      .spyOn(HTMLElement.prototype, "focus")
-      .mockImplementation(() => {});
-    await user.click(within(dialog).getByLabelText("Security type"));
-    await user.click(screen.getByRole("option", { name: /Option/ }));
-    focusSpy.mockRestore();
-    await user.type(within(dialog).getByLabelText("Strike"), ".");
-    expect(add).toBeDisabled();
+    await chooseDialogOption(
+      user,
+      within(dialog).getByLabelText("Security type"),
+      /Option/,
+    );
+    const strike = within(dialog).getByLabelText("Strike");
+    for (const invalid of [".", "1,5", "1e3"]) {
+      await user.clear(strike);
+      await user.type(strike, invalid);
+      expect(strike).toHaveValue(invalid);
+      expect(strike).toHaveAccessibleDescription(
+        "Enter a number such as 1234.5: a point for decimals, no commas or spaces.",
+      );
+      expect(add).toBeDisabled();
+    }
     expect(onUpsertIBInstrument).not.toHaveBeenCalled();
   });
 
@@ -1371,6 +1531,52 @@ describe("IB instrument persistence (full-map send)", () => {
     );
   }
 
+  it("keeps the IB draft and settings intact on cancelled asset consent", async () => {
+    const user = userEvent.setup();
+    const missing = new ApiError(
+      "missing AAPL",
+      "asset_missing",
+      404,
+      undefined,
+      undefined,
+      "AAPL",
+    );
+    const pending = deferred<void>();
+    upsertMock
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(missing);
+    fetchMarketDataMock.mockResolvedValue(status(ibInstance()));
+    renderMarketDataPage();
+    await waitForCard();
+    await user.click(screen.getByRole("button", { name: /add instrument/i }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.type(dialog.getByLabelText("External symbol"), "AAPL");
+    await user.type(dialog.getByLabelText("Base"), "AAPL");
+    await user.type(dialog.getByLabelText("Currency"), "USD");
+    const save = dialog.getByRole("button", { name: /add instrument/i });
+    await user.click(save);
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeVisible();
+    await act(async () => pending.reject(missing));
+    const consent = await screen.findByRole("alertdialog");
+    expect(consent).toHaveTextContent("AAPL, USD");
+    await user.click(within(consent).getByRole("button", { name: "Cancel" }));
+    expect(updateSettingsMock).not.toHaveBeenCalled();
+    expect(upsertMock).toHaveBeenCalledTimes(1);
+    expect(dialog.getByLabelText("Base")).toHaveValue("AAPL");
+    await user.click(save);
+    await user.click(
+      await screen.findByRole("button", { name: "Create missing assets" }),
+    );
+    await waitFor(() => expect(updateSettingsMock).toHaveBeenCalledTimes(1));
+    const [, body] = upsertMock.mock.calls[0];
+    expect(upsertMock.mock.calls).toEqual([
+      ["ib-1", body, "reject"],
+      ["ib-1", body, "reject"],
+      ["ib-1", body, "create"],
+    ]);
+  });
+
   it("issues instrument upsert then a settings PUT carrying the full prior contracts map plus the new key", async () => {
     const user = userEvent.setup();
     const instance = ibInstance({
@@ -1552,10 +1758,10 @@ describe("IB advanced section removed", () => {
     const save = screen.getByRole("button", { name: "Save" });
     expect(save).toBeEnabled();
     await user.clear(clientId);
-    await user.click(clientId);
-    await user.paste("1.5");
-    expect(clientId).toHaveValue("");
     expect(save).toBeEnabled();
+    await user.paste("1.5");
+    expect(clientId).toHaveValue("1.5");
+    expect(save).toBeDisabled();
     expect(onSave).not.toHaveBeenCalled();
   });
 });
@@ -1672,6 +1878,35 @@ describe("synthetic inverse price rendering", () => {
       expect(within(row).queryByText(`${mark} ->`)).not.toBeInTheDocument();
     },
   );
+
+  it("cuts both sides of a synthetic pair's price", () => {
+    storeDecimals(2);
+    const quote = {
+      asOf: new Date().toISOString(),
+      receivedAt: new Date().toISOString(),
+      bid: "",
+      ask: "",
+    };
+    renderCard(
+      ibInstance({
+        instruments: [
+          {
+            instanceId: "ib-1",
+            externalSymbol: "EURUSD",
+            baseAsset: "EUR",
+            quoteAsset: "USD",
+            manualPrice: "",
+            enabled: true,
+            syntheticInverse: true,
+            stale: false,
+            quote: { ...quote, mark: "1.23999" },
+            inverseQuote: { ...quote, mark: "0.8" },
+          },
+        ],
+      }),
+    );
+    expect(screen.getByText("1.23 -> 0.80")).toBeInTheDocument();
+  });
 
   it("keeps the single received price when the inverse is suppressed", () => {
     renderCard(
@@ -1980,9 +2215,9 @@ describe("OpenAlgo market data", () => {
     const key = dialog.getByLabelText("API key");
     const create = dialog.getByRole("button", { name: "Create" });
     expect(rest).toHaveValue("");
-    expect(rest).toHaveAttribute("placeholder", url);
+    expect(rest).not.toHaveAttribute("placeholder");
     expect(websocket).toHaveValue("");
-    expect(websocket).toHaveAttribute("placeholder", wsUrl);
+    expect(websocket).not.toHaveAttribute("placeholder");
     expect(key).toHaveAttribute("type", "password");
     expect(
       dialog.queryByText(i18n.t("trading:settings.openalgo.addressKeyHint"), {
@@ -2173,5 +2408,57 @@ describe("stored secret placeholder", () => {
       "placeholder",
       "",
     );
+  });
+});
+
+describe("Market data under a host that denies a route", () => {
+  const instrument = {
+    instanceId: "ib-1",
+    externalSymbol: "AAPL",
+    baseAsset: "AAPL",
+    quoteAsset: "USD",
+    manualPrice: "",
+    enabled: true,
+    syntheticInverse: false,
+    stale: false,
+  };
+
+  it("hides delete without market-data.instances.delete and keeps the toggle", () => {
+    renderCard(ibInstance(), { expanded: false }, [
+      "market-data.instances.delete",
+    ]);
+    expect(
+      screen.queryByRole("button", { name: "Delete source" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Disable" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Edit settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not request the list without market-data.list.get", async () => {
+    renderMarketDataPage(["market-data.list.get"]);
+    // Let the page settle: the credential storage read still happens.
+    await waitFor(() => expect(fetchCredentialStorageMock).toHaveBeenCalled());
+    // Both the page and the pending-restart banner gate their market-data
+    // read on this route, so no list read happens at all.
+    expect(fetchMarketDataMock).not.toHaveBeenCalled();
+    expect(screen.queryByText("IB Gateway")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Add source/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers no IB add or remove without market-data.instances.settings.put, which both write", () => {
+    renderCard(ibInstance({ instruments: [instrument] }), {}, [
+      "market-data.instances.settings.put",
+    ]);
+    expect(
+      screen.queryByRole("button", { name: "Add instrument" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Delete instrument" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("AAPL")).toBeInTheDocument();
   });
 });

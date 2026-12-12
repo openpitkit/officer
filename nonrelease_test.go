@@ -200,6 +200,38 @@ func TestNonReleaseGateBuildFailureRemovesDatabase(t *testing.T) {
 	})
 }
 
+func TestNonReleaseGateOwnershipFailureKeepsDatabase(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := Config{SQLitePath: filepath.Join(t.TempDir(), "own.db")}
+		gate, err := newNonReleaseGate(t.Context(), cfg, "release.db", "/mcp", false, gateTestSPA,
+			func(context.Context) (http.Handler, error) {
+				return nil, fmt.Errorf("build failed: %w", sqlite.ErrDatabaseInUse)
+			}, func(context.Context, Config, string, bool) error {
+				for _, path := range sqlite.DatabaseFiles(cfg.SQLitePath) {
+					if err := os.WriteFile(path, []byte("prepared"), 0600); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer gate.Close()
+		rec := serveExactPath(gate, http.MethodPost, "/app/api/v1/build/database", `{"fromRelease":false}`)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("choice = %d %s", rec.Code, rec.Body)
+		}
+		synctest.Wait()
+		gateTestStatus(t, gate, nonrelease.PhaseFailed, "build failed: "+sqlite.ErrDatabaseInUse.Error())
+		for _, path := range sqlite.DatabaseFiles(cfg.SQLitePath) {
+			if data, err := os.ReadFile(path); err != nil || string(data) != "prepared" {
+				t.Fatalf("ownership failure changed database %q: %q, %v", path, data, err)
+			}
+		}
+	})
+}
+
 func TestNonReleaseGateCloseWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := Config{SQLitePath: filepath.Join(t.TempDir(), "own.db")}
@@ -609,7 +641,7 @@ func assertNoPrepareFiles(t *testing.T, own string) {
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), filepath.Base(own)+".prepare-") {
+		if strings.HasPrefix(strings.TrimPrefix(entry.Name(), "."), filepath.Base(own)+".prepare-") {
 			t.Errorf("temporary preparation file remains: %s", entry.Name())
 		}
 	}

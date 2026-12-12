@@ -50,9 +50,9 @@ func (r policyPreCheckRuntime) PreCheck(ctx context.Context, order domain.Order,
 	return r.connector.(trading.PreChecker).PreCheck(ctx, trading.Order{AmountKind: order.AmountKind, Route: dest.Route})
 }
 
-func TestMCPTestPolicyKeepsPaperVolumeLegacyError(t *testing.T) {
+func TestMCPTestPolicyKeepsInvalidRouteError(t *testing.T) {
 	_, target, realm := policyControlPlane(t)
-	connector, err := apptrading.TestProvider().Build(trading.BuildContext{
+	connector, err := apptrading.ExecutionProvider().Build(trading.BuildContext{
 		Connection: domain.TradingConnection{ExternalID: "test-policy-connection", Mode: domain.TradingModePaper, Credentials: `{}`},
 		Quotes:     policyNoQuotes{}, Store: realm,
 	})
@@ -64,18 +64,16 @@ func TestMCPTestPolicyKeepsPaperVolumeLegacyError(t *testing.T) {
 	enablePolicyTools(t, service, "send_paper_order")
 	result := callTool[map[string]any](t, frameworkmcp.SourceFor(service), "send_paper_order", map[string]any{
 		"account": "test-desk", "baseAsset": "AAPL", "quoteAsset": "USD", "side": "buy", "amountKind": "volume", "amountValue": "1",
-		"destination": map[string]any{"connection": "test-policy-connection", "route": map[string]any{}},
+		"destination": map[string]any{"connection": "test-policy-connection", "route": map[string]any{"unexpected": "field"}},
 	})
 	if !result.IsError || !strings.HasPrefix(textContent(result.Content), "validation: ") {
-		t.Fatalf("volume result=%+v", result)
+		t.Fatalf("invalid route result=%+v", result)
 	}
 	if strings.Contains(string(result.Wire), "pointer") || strings.Contains(string(result.Wire), "errors") || strings.Contains(string(result.Wire), `"error"`) {
-		t.Fatalf("old volume error gained public body: %s", result.Wire)
+		t.Fatalf("invalid route error gained public body: %s", result.Wire)
 	}
-	for _, value := range result.StructuredContent {
-		if value != "" {
-			t.Fatalf("old volume error lost zero Out: %s", result.Wire)
-		}
+	if result.StructuredContent != nil {
+		t.Fatalf("unexpected success body on refusal: %s", result.Wire)
 	}
 }
 
@@ -90,6 +88,11 @@ func (r policyTradingRuntime) SupportsExecutionPolicy(provider string) (bool, er
 
 func (r policyTradingRuntime) Providers() []trading.Provider { return r.registry.Providers() }
 
+var policyConnectionFixtures = []struct{ provider, name string }{
+	{"execution", "test"},
+	{"venue", "venue"},
+}
+
 func policyControlPlane(t *testing.T) (*backend.Service, node.Node, store.RealmStore) {
 	t.Helper()
 	return policyControlPlaneAt(t, filepath.Join(t.TempDir(), "officer.db"))
@@ -100,7 +103,7 @@ func policyControlPlaneAt(t *testing.T, path string) (*backend.Service, node.Nod
 	t.Helper()
 	registry := trading.NewRegistry()
 	for _, p := range []trading.Provider{
-		{Type: "test", ExecutionPolicy: true},
+		{Type: "execution", ExecutionPolicy: true},
 		{Type: "venue", ExecutionPolicy: false, UnlinkedFees: true},
 	} {
 		p.Build = func(trading.BuildContext) (trading.Connector, error) {
@@ -125,13 +128,14 @@ func policyControlPlaneAt(t *testing.T, path string) (*backend.Service, node.Nod
 		}
 	}
 	for _, code := range []domain.AccountID{"test-desk", "venue-desk", "other", "fees"} {
-		if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: code}); err != nil {
+		if _, err := service.CreateAccount(systemCtx(), domain.Account{Code: code}, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, provider := range []string{"test", "venue"} {
-		id := domain.ExternalID(provider + "-policy-connection")
-		_, err := target.CreateTradingConnection(systemCtx(), domain.TradingConnection{
+	for _, fixture := range policyConnectionFixtures {
+		provider := fixture.provider
+		id := domain.ExternalID(fixture.name + "-policy-connection")
+		_, err := target.CreateTradingConnection(systemCtx(), node.NewMutationKey(), domain.TradingConnection{
 			ExternalID: id, Provider: provider, Label: provider, Mode: domain.TradingModePaper,
 			VenueIdentity: provider + "-identity", Credentials: `{"apiKey":"stored-key","apiSecret":"stored-secret"}`,
 		}, auth.SystemCaller())
@@ -140,10 +144,10 @@ func policyControlPlaneAt(t *testing.T, path string) (*backend.Service, node.Nod
 		}
 		if err := service.UpsertTradingInstrument(systemCtx(), domain.TradingInstrument{
 			Connection: id, ExternalSymbol: "AAPL", BaseAsset: "AAPL", QuoteAsset: "USD", Enabled: true,
-		}); err != nil {
+		}, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
-		if err := service.PutTradingAccess(systemCtx(), domain.TradingAccess{Connection: id, Account: domain.AccountID(provider + "-desk")}); err != nil {
+		if err := service.PutTradingAccess(systemCtx(), domain.TradingAccess{Connection: id, Account: domain.AccountID(fixture.name + "-desk")}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -217,8 +221,9 @@ func TestMCPTestPolicyLimitI9(t *testing.T) {
 	if got := stored(); !reflect.DeepEqual(got, initial) {
 		t.Fatalf("venue refusal wrote settings: %+v", got)
 	}
-	for _, provider := range []string{"test", "venue"} {
-		id := provider + "-policy-connection"
+	for _, fixture := range policyConnectionFixtures {
+		provider := fixture.provider
+		id := fixture.name + "-policy-connection"
 		for _, tc := range []struct {
 			name string
 			in   map[string]any
@@ -226,7 +231,7 @@ func TestMCPTestPolicyLimitI9(t *testing.T) {
 			{"create_trading_connection", map[string]any{"provider": provider, "label": "New", "mode": "paper", "credentials": map[string]any{}, "enabled": false}},
 			{"update_trading_connection", map[string]any{"connection": id, "credentials": map[string]any{"apiKey": "changed-key"}}},
 			{"set_trading_connection_enabled", map[string]any{"connection": id, "enabled": true}},
-			{"set_trading_instrument", map[string]any{"connection": id, "externalSymbol": "MSFT", "baseAsset": "MSFT", "quoteAsset": "USD", "enabled": true}},
+			{"set_trading_instrument", map[string]any{"missingAsset": "create", "connection": id, "externalSymbol": "MSFT", "baseAsset": "MSFT", "quoteAsset": "USD", "enabled": true}},
 			{"grant_trading_access", map[string]any{"connection": id, "account": "other"}},
 			{"set_trading_fee_account", map[string]any{"connection": id, "account": "fees"}},
 		} {
@@ -237,7 +242,7 @@ func TestMCPTestPolicyLimitI9(t *testing.T) {
 				if !reflect.DeepEqual(got, initial) {
 					t.Fatalf("refused mutation changed real settings/rights: %+v", got)
 				}
-				if provider == "test" && tc.name == "set_trading_fee_account" {
+				if provider == "execution" && tc.name == "set_trading_fee_account" {
 					if !result.IsError || !strings.HasPrefix(textContent(result.Content), "validation: trading provider has no unlinked fees") {
 						t.Fatalf("test fee refusal=%+v", result)
 					}

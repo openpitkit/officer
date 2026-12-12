@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { useAssetConfirmation } from "@/components/useAssetConfirmation";
+import type { MissingAssetPolicy } from "@/framework";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Ban } from "lucide-react";
@@ -60,7 +62,7 @@ export function errMessage(err: unknown): string {
 /** Returns the currency code, or "-" when it is blank. */
 // eslint-disable-next-line react-refresh/only-export-components -- Shared helper.
 export function currencyText(currency: string): string {
-  return currency.trim() === "" ? "-" : currency;
+  return currency === "" ? "-" : currency;
 }
 
 /** The account's effective currency and the tier it comes from. */
@@ -94,7 +96,7 @@ export function BlockAccountDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const trimmed = reason.trim();
+  const trimmed = reason;
 
   const submit = async () => {
     if (!account || trimmed.length === 0) return;
@@ -136,11 +138,12 @@ export function BlockAccountDialog({
             {t("blockAccount.reasonLabel")}
           </Label>
           <Textarea
+            trim={true}
             id="block-account-reason"
             value={reason}
             autoFocus
             placeholder={t("blockAccount.reasonPlaceholder")}
-            onChange={(e) => setReason(e.target.value)}
+            onValueChange={(next) => setReason(next)}
           />
         </div>
         {error && (
@@ -269,22 +272,29 @@ export function AccountCurrencyDialog({
   const [busy, setBusy] = useState(false);
   const assetSuggestionResult = useAssetCodeSuggestions(currency, open);
 
-  const submit = async () => {
+  const registration = useAssetConfirmation();
+  const submit = async (missingAsset: MissingAssetPolicy = "reject") => {
     setBusy(true);
     setError(null);
     try {
-      await setAccountCurrency(account.code, currency.trim());
+      await setAccountCurrency(account.code, currency, missingAsset);
       onDone();
     } catch (err) {
-      setError(errMessage(err));
+      if (
+        missingAsset !== "reject" ||
+        !registration.ask(err, currency, () => void submit("create"))
+      )
+        setError(errMessage(err));
       setBusy(false);
     }
   };
 
-  const hasOpenPositions = (account.positionCount ?? 0) > 0;
+  const showCurrencyChangeWarning =
+    !!account.effectiveCurrency && (account.positionCount ?? 0) > 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
+      {registration.dialog}
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("editCurrency.title")}</DialogTitle>
@@ -314,22 +324,26 @@ export function AccountCurrencyDialog({
               </dd>
             </dl>
           </div>
-          {hasOpenPositions && (
-            <p className="text-xs text-[var(--warning)]">
+          {showCurrencyChangeWarning && (
+            <p className="text-xs text-[var(--warn)]">
               {t("editCurrency.blockedHint")}
             </p>
           )}
+          <p className="text-xs text-[var(--warn)]">
+            {t("editCurrency.pnlResetHint")}
+          </p>
           <div className="flex flex-col gap-y-2">
             <Label htmlFor="account-currency">
               {t("editCurrency.currencyLabel")}
             </Label>
             <Autocomplete
+              trim={true}
               id="account-currency"
               value={currency}
               onChange={setCurrency}
               suggestions={assetSuggestionResult.codes}
               disabled={busy}
-              placeholder="USD"
+              placeholder={t("assets:createAsset.codeLabel")}
               spellCheck={false}
               onClear={() => setCurrency("")}
               clearLabel={t("filters.clearField")}

@@ -19,6 +19,8 @@ import { describe, expect, it } from "vitest";
 
 import { validateLimit } from "@/api/validate";
 import type { Limit } from "@/api/types";
+import { registerAppVocabulary } from "@/appDefaults";
+import { registerPolicy } from "@/framework";
 import {
   RULE_MODES,
   SPOT_FUNDS_LIMIT_MODES,
@@ -91,42 +93,98 @@ describe("validateLimit", () => {
       values,
     });
 
-  it.each(["100", "0", "10.00000001", "+10", ".5", "10."])(
-    "accepts the exact non-negative position ceiling %s",
-    (max_position) => {
-      expect(positionLimit({ max_position })).toBeNull();
-    },
-  );
+  describe.each(["max_position", "max_short"])("%s", (kind) => {
+    it.each(["100", "0", "10.00000001", "+10", ".5", "10."])(
+      "accepts the exact non-negative ceiling %s on its own",
+      (value) => {
+        expect(positionLimit({ [kind]: value })).toBeNull();
+      },
+    );
 
-  it.each(["-1", "-0.00000001", "-0", "-0.00"])(
-    "rejects negative position ceiling %s",
-    (max_position) => {
-      expect(positionLimit({ max_position })).toEqual({
-        key: "kind.nonNegativeDecimal",
-        values: { kind: "max_position" },
-      });
-    },
-  );
-
-  it.each(["abc", "1e2", "1,000"])(
-    "rejects non-decimal position ceiling %s",
-    (max_position) => {
-      expect(positionLimit({ max_position })).toEqual({
-        key: "kind.nonNegativeDecimal",
-        values: { kind: "max_position" },
-      });
-    },
-  );
-
-  it.each<Record<string, string>>([
-    {},
-    { max_position: "" },
-    { max_position: " " },
-  ])("requires the position ceiling in %j", (values) => {
-    expect(positionLimit(values)).toEqual({
-      key: "limit.positionRequires",
-      values: { policy: "position_limit", kind: "max_position" },
+    it.each([
+      "-1",
+      "-0.00000001",
+      "-0",
+      "-0.00",
+      "abc",
+      "1e2",
+      "1,000",
+      "1_000",
+      "1._2",
+      " ",
+      "\t",
+      "\u202f",
+      " 5",
+      "5 ",
+    ])("rejects %j beside the other ceiling", (value) => {
+      expect(
+        positionLimit({ max_position: "7", max_short: "7", [kind]: value }),
+      ).toEqual({ key: "kind.nonNegativeDecimal", values: { kind } });
     });
+  });
+
+  it("accepts both position ceilings in either order of size", () => {
+    expect(positionLimit({ max_position: "1", max_short: "2" })).toBeNull();
+    expect(positionLimit({ max_position: "2", max_short: "1" })).toBeNull();
+  });
+
+  it.each<Record<string, string>>([{}, { max_position: "", max_short: "" }])(
+    "requires at least one position ceiling in %j",
+    (values) => {
+      expect(positionLimit(values)).toEqual({ key: "limit.positionRequires" });
+    },
+  );
+
+  it("accepts a value the registration hides only as stored in the source", () => {
+    const limit = (values: Record<string, string>): Limit => ({
+      policy: "position_limit",
+      mode: "reject",
+      scope: "account_asset",
+      account: "acc-1",
+      accountGroup: "",
+      asset: "AAPL",
+      values,
+    });
+    const notAllowed = (kind: string) => ({
+      key: "kind.notAllowed",
+      values: { kind, policy: "position_limit" },
+    });
+    registerPolicy({
+      id: "position_limit",
+      allowedScopes: ["account_asset"],
+      kinds: [{ kind: "max_position" }],
+      catalog: { group: "orders", wikiUrl: "https://openpit.dev", fields: [] },
+    });
+    try {
+      const source = limit({ max_position: "7", max_short: "1_000" });
+      expect(validateLimit(source, source)).toBeNull();
+      const only = limit({ max_position: "", max_short: "1_000" });
+      expect(validateLimit(only, only)).toBeNull();
+      expect(validateLimit(source)).toEqual(notAllowed("max_short"));
+      expect(
+        validateLimit(limit({ max_position: "7", max_short: "1000" }), source),
+      ).toEqual(notAllowed("max_short"));
+      expect(validateLimit(source, limit({ max_position: "7" }))).toEqual(
+        notAllowed("max_short"),
+      );
+      // A field the panel shows keeps its grammar, stored or not.
+      const shown = limit({ max_position: "1_000" });
+      expect(validateLimit(shown, shown)).toEqual({
+        key: "kind.nonNegativeDecimal",
+        values: { kind: "max_position" },
+      });
+      // The write drops a field of another policy, wherever it came from.
+      const foreign = limit({ max_position: "7", max_notional: "5" });
+      expect(validateLimit(foreign, foreign)).toEqual(
+        notAllowed("max_notional"),
+      );
+      const bare = limit({ max_notional: "5" });
+      expect(validateLimit(bare, bare)).toEqual({
+        key: "limit.positionRequires",
+      });
+    } finally {
+      registerAppVocabulary();
+    }
   });
 
   it("validates semantic order-size scopes and cap applicability", () => {

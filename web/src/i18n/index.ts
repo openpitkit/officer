@@ -84,17 +84,30 @@ export function initOfficerI18n() {
     });
 }
 
+function requireInitialized(): void {
+  if (!i18n.isInitialized && !i18n.isInitializing) {
+    throw new Error(
+      "i18next is not initialized; call initOfficerI18n() or the host's own i18next init() first",
+    );
+  }
+}
+
+/** Remove one namespace from this language without unregistering the language. */
+export function unregisterLocaleResources(
+  locale: string,
+  namespace: string,
+): void {
+  requireInitialized();
+  i18n.removeResourceBundle(locale, namespace);
+}
+
 /** Register or replace a locale namespace resource bundle. */
 export function registerLocaleResources(
   locale: string,
   namespace: string,
   catalog: ResourceLanguage,
 ): void {
-  if (!i18n.isInitialized && !i18n.isInitializing) {
-    throw new Error(
-      "i18next is not initialized; call initOfficerI18n() or the host's own i18next init() first",
-    );
-  }
+  requireInitialized();
   i18n.addResourceBundle(locale, namespace, catalog, true, true);
 }
 

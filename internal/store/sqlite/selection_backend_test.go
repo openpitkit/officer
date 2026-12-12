@@ -29,6 +29,7 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/node"
 	fwstore "go.openpit.dev/officer/framework/store"
+	"go.openpit.dev/officer/internal/store/relational"
 )
 
 type selectionScope struct {
@@ -115,7 +116,7 @@ func seedSelectionOrders(t *testing.T, ctx context.Context, realm fwstore.RealmS
 		}
 		if _, err := realm.(*realmStore).rawDB().ExecContext(ctx,
 			`UPDATE trade SET at = ? WHERE external_id = ?`,
-			timeStr(time.Date(2026, 1, 2, i, 0, 0, 0, time.UTC)), trade.ExternalID.Bytes()); err != nil {
+			relational.TimeString(time.Date(2026, 1, 2, i, 0, 0, 0, time.UTC)), trade.ExternalID.Bytes()); err != nil {
 			t.Fatal(err)
 		}
 	}

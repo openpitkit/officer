@@ -52,11 +52,31 @@ describe("videoUrl", () => {
   it.each<[VideoKey, string]>([
     ["whyPrices", "tsv2ABKFdSk"],
     ["orderReview", "qE-WXp3Sz78"],
-    ["testConnection", "2ke1H6TuN0E"],
     ["newTradingConnections", "d4NQ3fGXyww"],
     ["alpacaMcp", "y6_4DJy2tUo"],
     ["codexTrading", "pEUH5cbitBo"],
     ["cursorTrading", "eqd5iH2yaiA"],
+    ["ownAccount", "fx9jv22hnTo"],
+    ["backup", "ZN20w--wTLs"],
+    ["agentPermissions", "UvsQcjPGNFM"],
+    ["officerSends", "5zx3HWvc64s"],
+    ["missingQuote", "lHqosJbl7o8"],
+    ["dailyLossLimit", "zoNADIad_Yw"],
+    ["connectBroker", "akAtTsTZ0NA"],
+    ["askFirst", "-aApzoTk6rQ"],
+    ["severalAccounts", "MayhHm493Hs"],
+    ["alerts", "f5MasXt-Jk0"],
+    ["manualFills", "5874cEsWcX0"],
+    ["changeAccess", "LqAj3MTqJNc"],
+    ["openLossLimit", "G9q7rIbymmk"],
+    ["shortSelling", "cRCM9xx4ie0"],
+    ["shortProceeds", "zmOdHn7y950"],
+    ["positionLimit", "RHCQykVJR7s"],
+    ["trackOnly", "TTkvPlnJoaw"],
+    ["fundsModes", "xiwpyjI75vI"],
+    ["auditTrail", "CFhQnqE_3BE"],
+    ["duplicateOrders", "igWxztWAtgk"],
+    ["agentStop", "cy1OwOd23aU"],
   ])(
     "opens the English %s guide captioned in every other language",
     (key, en) => {
@@ -113,6 +133,18 @@ describe("videoUrl", () => {
       `${WATCH}zq7a9xc0GD0&t=121s&cc_load_policy=1&cc_lang_pref=zh-CN`,
       `${WATCH}zq7a9xc0GD0&t=121s&cc_load_policy=1&cc_lang_pref=es`,
       `${WATCH}zq7a9xc0GD0&t=121s&cc_load_policy=1&cc_lang_pref=pt-BR`,
+    ]);
+  });
+
+  it("opens the waiting order chapter of the order review with captions", () => {
+    expect(
+      LOCALE_CODES.map((code) => videoUrl("orderReviewWaits", code)),
+    ).toEqual([
+      `${WATCH}qE-WXp3Sz78&t=50s`,
+      `${WATCH}qE-WXp3Sz78&t=50s&cc_load_policy=1&cc_lang_pref=ru`,
+      `${WATCH}qE-WXp3Sz78&t=50s&cc_load_policy=1&cc_lang_pref=zh-CN`,
+      `${WATCH}qE-WXp3Sz78&t=50s&cc_load_policy=1&cc_lang_pref=es`,
+      `${WATCH}qE-WXp3Sz78&t=50s&cc_load_policy=1&cc_lang_pref=pt-BR`,
     ]);
   });
 

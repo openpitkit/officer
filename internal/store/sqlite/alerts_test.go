@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"reflect"
 	"strings"
@@ -412,6 +413,9 @@ func TestAlertsPortableBackupModesAndRollback(t *testing.T) {
 			target := targetRealm.(*realmStore)
 			var calls atomic.Int32
 			session := alertTestService(t, target, &calls)
+			if err := target.BindAlertValidator(session.ValidateStored); err != nil {
+				t.Fatal(err)
+			}
 			for _, id := range []string{"portable", "target-only"} {
 				if err := session.Publish(ctx, alertEvent(id)); err != nil {
 					t.Fatal(err)
@@ -438,6 +442,27 @@ func TestAlertsPortableBackupModesAndRollback(t *testing.T) {
 			before, err := session.List(ctx)
 			if err != nil {
 				t.Fatal(err)
+			}
+			for _, invalid := range []struct {
+				typ, payload string
+			}{
+				{"unregistered", "{}"},
+				{"test-decision", `{"unexpected":true}`},
+				{"test-decision", "{"},
+			} {
+				bad := archive
+				bad.Data = backup.FilterData(archive.Data, backup.Scope{All: true})
+				entry := &bad.Data.Alerts[0]
+				entry.ID = "invalid"
+				entry.Type = invalid.typ
+				entry.Payload = json.RawMessage(invalid.payload)
+				_, err := target.RestoreBackup(ctx, bad, backup.RestoreOptions{Scope: backup.Scope{All: true}, Mode: mode})
+				if !errors.Is(err, domain.ErrInvalid) {
+					t.Fatalf("restore %s %s: expected invalid archive, got %v", invalid.typ, invalid.payload, err)
+				}
+				if after, err := session.List(ctx); err != nil || !reflect.DeepEqual(before, after) {
+					t.Fatalf("failed restore changed alerts: %+v, %v", after, err)
+				}
 			}
 			malformed := archive
 			malformed.Data = backup.FilterData(archive.Data, backup.Scope{All: true})
@@ -507,5 +532,59 @@ func TestAlertsLateDeliveryAfterResolution(t *testing.T) {
 	var unknown int
 	if err := r.rawDB().QueryRow(`SELECT COUNT(*) FROM audit WHERE json_extract(detail_params,'$.alert')='unknown'`).Scan(&unknown); err != nil || unknown != 0 {
 		t.Fatalf("unknown receipt created audit: %d %v", unknown, err)
+	}
+}
+
+func TestAgentMessageLimitIsAtomic(t *testing.T) {
+	t.Parallel()
+	_, rs := newTestStore(t)
+	r := rs.(*realmStore)
+	ctx := t.Context()
+	results := make(chan error, 30)
+	for n := range 30 {
+		go func() {
+			event := alertEvent(fmt.Sprintf("agent-%d", n))
+			event.Type = "agent_message"
+			results <- r.CreateAlert(ctx, event)
+		}()
+	}
+	var created, conflicts int
+	for range 30 {
+		err := <-results
+		switch {
+		case err == nil:
+			created++
+		case errors.Is(err, domain.ErrConflict) && errors.Is(err, ErrAlertNotCreated):
+			conflicts++
+		default:
+			t.Fatalf("unexpected creation error: %v", err)
+		}
+	}
+	if created != 20 || conflicts != 10 {
+		t.Fatalf("created=%d conflicts=%d", created, conflicts)
+	}
+	if err := r.CreateAlert(ctx, alertEvent("other-type")); err != nil {
+		t.Fatal(err)
+	}
+
+	// A restored realm can already have more open messages than publication allows.
+	db := r.rawDB()
+	if _, err := db.ExecContext(ctx, `INSERT INTO actionable_alert(external_id,type,at,source,payload)
+ SELECT 'restored',type,at,source,payload FROM actionable_alert WHERE type='agent_message' LIMIT 1`); err != nil {
+		t.Fatal(err)
+	}
+	next := alertEvent("next")
+	next.Type = "agent_message"
+	for _, open := range []int{21, 20} {
+		if err := r.CreateAlert(ctx, next); !errors.Is(err, domain.ErrConflict) || !errors.Is(err, ErrAlertNotCreated) {
+			t.Fatalf("publication with %d open messages = %v", open, err)
+		}
+		if _, err := db.ExecContext(ctx, `DELETE FROM actionable_alert WHERE id =
+ (SELECT id FROM actionable_alert WHERE type='agent_message' LIMIT 1)`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.CreateAlert(ctx, next); err != nil {
+		t.Fatalf("publication with 19 open messages: %v", err)
 	}
 }

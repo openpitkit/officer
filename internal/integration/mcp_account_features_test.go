@@ -32,6 +32,7 @@ import (
 	"go.openpit.dev/officer/framework/backend"
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
+	"go.openpit.dev/officer/framework/store"
 )
 
 // oneAccountFeatures is a composition that fixes one account, so clients do
@@ -120,6 +121,8 @@ func TestInputSchemasByAccountFeatures(t *testing.T) {
 		{"check_order", []string{"account"}, false, ""},
 		{"update_account", []string{"account"}, false, ""},
 		{"delete_account", []string{"account"}, false, ""},
+		{"set_account_status", []string{"account"}, false, ""},
+		{"arm_killswitch", []string{"account"}, false, ""},
 		{"set_account_currency", []string{"account"}, false, ""},
 		{"add_limit", nil, true, ""},
 		{"update_limit", nil, true, ""},
@@ -137,6 +140,7 @@ func TestInputSchemasByAccountFeatures(t *testing.T) {
 		{"list_trading_destinations", []string{"account"}, false, ""},
 		{"list_orders", nil, false, ""},
 		{"list_trades", nil, false, ""},
+		{"list_balances", nil, false, ""},
 		{"list_groups", nil, false, ""},
 	}
 	everyAccount := listToolsFor(t, &fakeSource{})
@@ -215,6 +219,48 @@ func TestInputSchemasByAccountFeatures(t *testing.T) {
 	}
 }
 
+func TestListAccountMatchersByAccountFeatures(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []struct {
+		name        string
+		scope       backend.AccountScope
+		restriction domain.AccountRestriction
+	}{
+		{"every account", backend.EveryAccount{}, domain.AccountRestriction{}},
+		{"one account", &recordingScope{account: scopeResolvedAccount},
+			domain.AccountRestriction{Account: scopeResolvedAccount}},
+	} {
+		for _, tool := range []struct {
+			name   string
+			filter func(*fakeNode) (store.TextMatcher, domain.AccountRestriction)
+		}{
+			{"list_trades", func(fn *fakeNode) (store.TextMatcher, domain.AccountRestriction) {
+				return fn.lastTradeFilter.Account, fn.lastTradeFilter.Restriction
+			}},
+			{"list_balances", func(fn *fakeNode) (store.TextMatcher, domain.AccountRestriction) {
+				return fn.lastBalanceFilter.Account, fn.lastBalanceFilter.Restriction
+			}},
+		} {
+			t.Run(mode.name+"/"+tool.name, func(t *testing.T) {
+				svc, fn, _ := newScopeTestService(t, mode.scope)
+				result := callTool[map[string]any](t, frameworkmcp.SourceFor(svc), tool.name,
+					map[string]any{"account": map[string]any{
+						"fragments": []string{string(scopeClientAccount)}, "anchorStart": true, "anchorEnd": true,
+					}})
+				requireNotToolError(t, result.IsError)
+				account, restriction := tool.filter(fn)
+				want := store.ExactTextMatcher(scopeClientAccount.String())
+				if !reflect.DeepEqual(account, want) {
+					t.Fatalf("account matcher = %+v, want %+v", account, want)
+				}
+				if restriction != mode.restriction {
+					t.Fatalf("account restriction = %+v, want %+v", restriction, mode.restriction)
+				}
+			})
+		}
+	}
+}
+
 // orderInput is an order tool input naming no account, with extra merged in.
 func orderInput(extra map[string]any) map[string]any {
 	in := map[string]any{
@@ -238,14 +284,14 @@ func TestOmittedAccountReachesSourceWithOneAccount(t *testing.T) {
 	t.Run("check_order", func(t *testing.T) {
 		src := &fakeSource{
 			accountFeatures: oneAccountFeatures,
-			checkResult:     domain.CheckResult{Passed: true},
+			checkResult:     domain.CheckResult{Verdict: domain.VerdictAccept, Passed: true},
 		}
 		res := callTool[map[string]any](t, src, checkOrderToolName, orderInput(nil))
 		requireNotToolError(t, res.IsError)
 		if len(src.checkProbes) != 1 || src.checkProbes[0].Account != "" {
 			t.Fatalf("probes = %+v, want one with the account omitted", src.checkProbes)
 		}
-		if got := summaryText(res.Content); got != "check default: pass" {
+		if got := summaryText(res.Content); got != "check default: accept" {
 			t.Fatalf("summary = %q, want it to name the one account", got)
 		}
 	})
@@ -360,6 +406,16 @@ func TestOmittedAccountReachesSourceWithOneAccount(t *testing.T) {
 			}
 		})
 	}
+	t.Run("arm_killswitch", func(t *testing.T) {
+		src := accountsFixture()
+		src.accountFeatures = oneAccountFeatures
+		res := callTool[map[string]any](t, src, "arm_killswitch", map[string]any{"reason": "stop"})
+		requireNotToolError(t, res.IsError)
+		if !reflect.DeepEqual(src.calls, []string{"block", `read ""`}) ||
+			!reflect.DeepEqual(src.arguments, []any{domain.AccountID(""), "stop"}) {
+			t.Fatalf("delegation mismatch: calls %v args %#v", src.calls, src.arguments)
+		}
+	})
 	t.Run("set_account_currency", func(t *testing.T) {
 		src := accountsFixture()
 		src.accountFeatures = oneAccountFeatures
@@ -376,12 +432,12 @@ func TestOmittedAccountReachesSourceWithOneAccount(t *testing.T) {
 		src := adjustmentsFixture()
 		src.accountFeatures = oneAccountFeatures
 		res := callTool[map[string]any](t, src, "apply_adjustment",
-			map[string]any{"adjustment": map[string]any{"type": "deposit", "asset": "USD"}})
+			map[string]any{"missingAsset": "create", "adjustment": map[string]any{"type": "deposit", "asset": "USD"}})
 		requireNotToolError(t, res.IsError)
 		wantArgs := []any{
 			domain.AccountID(""), domain.ExternalID(""),
 			domain.AdjustmentRequest{Type: domain.AdjustmentTypeDeposit, Asset: "USD"},
-			domain.MissingAccountPolicy(""),
+			domain.MissingAccountPolicy(""), domain.MissingAssetCreate,
 		}
 		if !reflect.DeepEqual(src.calls, []string{"apply"}) || !reflect.DeepEqual(src.arguments, wantArgs) {
 			t.Fatalf("delegation mismatch: calls %v args %#v", src.calls, src.arguments)
@@ -399,7 +455,7 @@ func TestRelaxedInputRefusalsWithOneAccount(t *testing.T) {
 	t.Run("undeclared field", func(t *testing.T) {
 		src := &fakeSource{
 			accountFeatures: oneAccountFeatures,
-			checkResult:     domain.CheckResult{Passed: true},
+			checkResult:     domain.CheckResult{Verdict: domain.VerdictAccept, Passed: true},
 		}
 		ctx := testCtx(t)
 		session, closeSession := officerSession(t, ctx, src)
@@ -493,7 +549,7 @@ func TestSourceRefusalReachesAgent(t *testing.T) {
 				"another account is not accepted")
 		res := callTool[map[string]any](t, src, "apply_adjustment", map[string]any{
 			"account": "other", "missingAccount": "reject",
-			"adjustment": map[string]any{"type": "deposit", "asset": "USD"},
+			"missingAsset": "create", "adjustment": map[string]any{"type": "deposit", "asset": "USD"},
 		})
 		requireToolError(t, res.IsError)
 		if got, want := textContent(res.Content), "validation: "+src.err.Error(); got != want {

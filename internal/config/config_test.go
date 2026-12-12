@@ -46,7 +46,7 @@ func TestLoadSQLitePathExplicit(t *testing.T) {
 		{name: "missing", args: []string{"-sqlite-path"}, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := Load(append([]string{"-mode", "serve"}, tc.args...), envLookup(tc.env))
+			cfg, err := Load(tc.args, envLookup(tc.env))
 			if tc.wantError {
 				if err == nil {
 					t.Fatal("invalid database path was accepted")
@@ -86,7 +86,7 @@ func TestLoadInitConfig(t *testing.T) {
 		{name: "old flag", args: []string{"-init-config", path}, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := Load(append([]string{"-mode", "serve"}, tc.args...), envLookup(tc.env))
+			cfg, err := Load(tc.args, envLookup(tc.env))
 			if tc.wantError {
 				if err == nil {
 					t.Fatal("invalid init input was accepted")
@@ -243,7 +243,7 @@ func TestLoadMasterKey(t *testing.T) {
 			if tt.environmentFile != nil {
 				env[EnvMasterKeyFile] = writeFile(tt.environmentFile)
 			}
-			args := append([]string{"-mode", "mcp"}, tt.args...)
+			args := tt.args
 			if tt.flagFile != nil {
 				args = append(args, "-master-key-file", writeFile(tt.flagFile))
 			}
@@ -341,7 +341,7 @@ func TestLoadAllowedHosts(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, err := Load([]string{"-mode", "mcp"}, envLookup(tt.env))
+			cfg, err := Load(nil, envLookup(tt.env))
 			if tt.wantError {
 				if err == nil {
 					t.Fatalf("Load() error = nil, AllowedHosts = %q", cfg.AllowedHosts)

@@ -464,6 +464,8 @@ func ValidateTitle(title string) error {
 // Seam: when margin support is added a parallel "Position" type will carry
 // instrument+collateral+average-entry-price; Balance is spot-only.
 type Balance struct {
+	// ShortProceeds holds the engine's positive amounts by currency.
+	ShortProceeds []ShortProceeds
 	// UpdatedAt is the wall-clock time this snapshot was last written.
 	UpdatedAt time.Time
 	// Available is the portion freely available for new orders.
@@ -519,6 +521,8 @@ const (
 	MarketDataProviderCoinbase = "coinbase"
 	// MarketDataProviderAlpaca is the Alpaca IEX market-data feed.
 	MarketDataProviderAlpaca = "alpaca"
+	// MarketDataProviderBitget is the public Bitget spot feed.
+	MarketDataProviderBitget = "bitget"
 	// MarketDataProviderOKX is the public OKX market-data feed.
 	MarketDataProviderOKX = "okx"
 	// MarketDataProviderBybit is the public Bybit market-data feed.
@@ -547,7 +551,7 @@ type MarketDataInstance struct {
 	// Label is a free-form, unique, case-insensitive human-readable name; may be
 	// empty.
 	Label string
-	// Credentials is an opaque provider-specific JSON blob; empty for BYO/mock.
+	// Credentials is an opaque provider-specific JSON blob.
 	Credentials string
 	// Enabled reports whether the instance participates in the runtime.
 	Enabled bool
@@ -566,12 +570,10 @@ type MarketDataInstrument struct {
 	BaseAsset string
 	// QuoteAsset is the code of the instrument settlement asset (e.g. "USD").
 	QuoteAsset string
-	// BaseAssetID is the underlying asset row's stable internal identifier. It
-	// is never serialized on the wire (json:"-").
-	BaseAssetID EngineAssetID `json:"-"`
-	// QuoteAssetID is the settlement asset row's stable internal identifier. It
-	// is never serialized on the wire (json:"-").
-	QuoteAssetID EngineAssetID `json:"-"`
+	// BaseAssetID and QuoteAssetID are resolved from the asset codes on read.
+	// Node clients need both identifiers to subscribe and plan inverse quotes.
+	BaseAssetID  EngineAssetID
+	QuoteAssetID EngineAssetID
 	// ManualPrice is the operator-set mark price as an exact decimal string;
 	// empty when none. It applies only to bring-your-own (manual) instruments:
 	// the operator sets it once and the manager pushes it into the engine as a
@@ -617,8 +619,7 @@ const (
 	AdjustmentModeDelta AdjustmentAmountMode = "delta"
 )
 
-// AdjustmentAmount carries one amount field (balance/held/incoming) in an
-// adjustment request.
+// AdjustmentAmount carries an absolute or delta in an adjustment request.
 type AdjustmentAmount struct {
 	// Mode is how the value is applied.
 	Mode AdjustmentAmountMode `json:"mode"`
@@ -675,8 +676,30 @@ func ValidateAdjustmentType(t AdjustmentType) error {
 	}
 }
 
+// ShortProceeds is a positive amount held in one currency of a short.
+type ShortProceeds struct {
+	// Currency identifies the proceeds currency.
+	Currency string `json:"currency"`
+	// Amount is the stored absolute amount, strictly greater than zero.
+	Amount string `json:"amount"`
+	// CostBasis is the signed cost in account currency; empty means unknown.
+	CostBasis string `json:"costBasis,omitempty"`
+}
+
+// ShortProceedsAdjustment sets or changes one currency of an open short.
+type ShortProceedsAdjustment struct {
+	// Currency identifies the proceeds currency.
+	Currency string `json:"currency"`
+	// Amount carries the signed input, including a rejected absolute.
+	Amount AdjustmentAmount `json:"amount"`
+	// CostBasis replaces the cost of the whole resulting amount when stated.
+	CostBasis string `json:"cost_basis,omitempty"`
+}
+
 // AdjustmentRequest is the payload of one spot-funds adjustment operation.
 type AdjustmentRequest struct {
+	// ShortProceeds changes one registered currency of this short.
+	ShortProceeds *ShortProceedsAdjustment `json:"short_proceeds,omitempty"`
 	// Type is the reason the producer states for the adjustment. Every
 	// adjustment that becomes a record carries one; engine-only requests
 	// (balance seeding, online-restore snapshots) never become records and leave
@@ -708,9 +731,83 @@ type AdjustmentRequest struct {
 	IncomingBounds *AdjustmentBounds `json:"incoming_bounds,omitempty"`
 }
 
+// ValidateProceeds checks the original codes, even after an asset rename.
+// The engine decides whether the amount is admissible for this position.
+func (r AdjustmentRequest) ValidateProceeds() error {
+	p := r.ShortProceeds
+	if p == nil {
+		return nil
+	}
+	if err := ValidateAsset(p.Currency); err != nil {
+		constraint := "format"
+		if p.Currency == "" {
+			constraint = "required"
+		}
+		return invalidField("/shortProceeds/currency", constraint, err)
+	}
+	if p.Currency == r.Asset {
+		return SameProceedsAssetError()
+	}
+	if p.Amount.Mode != AdjustmentModeAbsolute && p.Amount.Mode != AdjustmentModeDelta {
+		return NewValidationError("/shortProceeds/amount/mode", "unsupported_value", "expected absolute or delta")
+	}
+	if err := ValidateDecimal(p.Amount.Value); err != nil {
+		return invalidField("/shortProceeds/amount/value", "decimal", err)
+	}
+	if p.CostBasis != "" {
+		if err := ValidateDecimal(p.CostBasis); err != nil {
+			return invalidField("/shortProceeds/costBasis", "decimal", err)
+		}
+		amount, err := ParseEngineDecimal(p.Amount.Value)
+		if err != nil {
+			return err
+		}
+		if p.Amount.Mode == AdjustmentModeAbsolute && amount.IsZero() {
+			return NewValidationError("/shortProceeds/costBasis", "unsupported_value", "cost requires nonzero absolute proceeds")
+		}
+	}
+	return nil
+}
+
+// SameProceedsAssetError refuses matching codes or resolved identities.
+func SameProceedsAssetError() error {
+	return NewValidationError("/shortProceeds/currency", "unsupported_value",
+		"short proceeds currency must differ from the adjusted asset")
+}
+
+// HasValue reports whether the operation consumes an SDK outcome.
+// Empty requests and bounds alone produce no entry.
+func (r AdjustmentRequest) HasValue() bool {
+	return r.Balance != nil || r.Held != nil || r.Incoming != nil || r.ShortProceeds != nil ||
+		r.RealizedPnl != "" || r.RealizedPnlHaltReason != "" || r.AverageEntryPrice != ""
+}
+
+// ReportsAverage reports whether the engine answers an accepted request with
+// the resulting average entry price, so that an outcome without one means the
+// position has none.
+func (r AdjustmentRequest) ReportsAverage() bool {
+	return r.Balance != nil || r.Held != nil || r.AverageEntryPrice != "" ||
+		r.RealizedPnl != "" || r.RealizedPnlHaltReason != ""
+}
+
+// ShortProceedsOutcome reports a signed change and the resulting amount
+// held in one currency for the enclosing asset.
+type ShortProceedsOutcome struct {
+	// Currency identifies the proceeds currency.
+	Currency string `json:"currency"`
+	// Delta is the signed change, including zero.
+	Delta string `json:"delta"`
+	// Absolute is the nonnegative amount after the change.
+	Absolute string `json:"result"`
+	// CostBasis is the published cost in account currency; empty means unknown.
+	CostBasis string `json:"cost_basis,omitempty"`
+}
+
 // AdjustmentOutcomeAccepted carries the per-asset result of a successful
 // adjustment.
 type AdjustmentOutcomeAccepted struct {
+	// ShortProceeds lists movements in the order reported by the SDK.
+	ShortProceeds []ShortProceedsOutcome `json:"short_proceeds,omitempty"`
 	// BalanceDelta is the signed change applied to available (exact decimal).
 	BalanceDelta string `json:"balance_delta"`
 	// BalanceResult is the resulting absolute available value.
@@ -775,6 +872,11 @@ type AccountAdjustmentRecord struct {
 	Account AccountID
 	// Source is the channel that originated the adjustment.
 	Source Source
+}
+
+// HasProceedsFields counts an explicit empty result array, but not null.
+func (a AccountAdjustmentRecord) HasProceedsFields() bool {
+	return a.Request.ShortProceeds != nil || (a.Accepted != nil && a.Accepted.ShortProceeds != nil)
 }
 
 // AdjustmentStatus summarises the outcome of an adjustment for indexed queries.
@@ -990,6 +1092,9 @@ func ValidateExecutionReportStatus(status OrderStatus) error {
 // directly. A workflow status still cannot carry caller-supplied
 // settlement-lock fields.
 func ExecutionReportRequiresEngine(in ExecutionReportInput) (bool, error) {
+	if err := in.ValidateDecimalTexts(); err != nil {
+		return false, err
+	}
 	status := in.OrderStatus
 	if err := ValidateExecutionReportStatus(status); err != nil {
 		return false, err
@@ -1074,16 +1179,10 @@ func ValidateLeavesQuantity(value string) error {
 }
 
 func validateExecutionReportLockPrice(value string) error {
-	if value != strings.TrimSpace(value) || strings.ContainsAny(value, "eE") {
+	if _, err := ParseEngineDecimal(value); err != nil {
 		return NewValidationError(
 			"/lockPrice", "format",
-			fmt.Sprintf("invalid lockPrice: %q is not a plain decimal", value),
-		)
-	}
-	if _, err := decimal.NewFromString(value); err != nil {
-		return NewValidationError(
-			"/lockPrice", "format",
-			fmt.Sprintf("invalid lockPrice: %q: %v", value, err),
+			fmt.Sprintf("invalid lockPrice: %v", err),
 		)
 	}
 	return nil
@@ -1096,12 +1195,9 @@ func validateExecutionReportLockPrice(value string) error {
 // no caller-fault sentinel: each caller decides whether the value came from a
 // request or from stored state.
 func ParseOpenQuantity(value string) (decimal.Decimal, error) {
-	if value != strings.TrimSpace(value) || strings.ContainsAny(value, "eE") {
-		return decimal.Decimal{}, fmt.Errorf("%q is not a plain decimal", value)
-	}
-	parsed, err := decimal.NewFromString(value)
+	parsed, err := ParseEngineDecimal(value)
 	if err != nil {
-		return decimal.Decimal{}, fmt.Errorf("%q: %w", value, err)
+		return decimal.Decimal{}, errors.New(err.Error())
 	}
 	if parsed.IsNegative() {
 		return decimal.Decimal{}, fmt.Errorf("%q must not be negative", value)
@@ -1506,9 +1602,8 @@ type ExecutionReportInput struct {
 	// LockPrice is the reference price for the fill's PnL lock; empty when the
 	// originating order carried no lock.
 	LockPrice string
-	// Lock is the opaque SDK-serialized pre-trade lock persisted on the order.
-	// It is the only lock the engine adapter accepts; LockPrice is display data
-	// and is never used to assemble a replacement.
+	// Lock is the caller's opaque SDK-serialized pre-trade lock. A nil or
+	// empty slice selects the stored order lock. LockPrice is display only.
 	Lock []byte
 	// Commission is the optional report commission. When set, both Amount and
 	// Currency must be present and are forwarded to the SDK independently of the
@@ -1602,6 +1697,36 @@ type BalanceSettlement struct {
 	Asset string
 	// Outcome carries the per-asset deltas and results from the engine.
 	Outcome AdjustmentOutcomeAccepted
+	// AverageReported means the engine answers with the resulting average, so an
+	// Outcome without one leaves the position without a stored average too.
+	AverageReported bool
+}
+
+// AverageDropped reports whether the settlement leaves the position without the
+// average price it had.
+//
+// The engine also reports the average with every change of available plus held.
+// The deltas tell that change from a reservation, which only moves the quantity
+// between the two; the stored sums cannot, because the engine rounds them.
+func (b BalanceSettlement) AverageDropped() (bool, error) {
+	if b.Outcome.AverageEntryPrice != "" {
+		return false, nil
+	}
+	if b.AverageReported {
+		return true, nil
+	}
+	moved := decimal.Zero
+	for _, delta := range []string{b.Outcome.BalanceDelta, b.Outcome.HeldDelta} {
+		if delta == "" {
+			continue
+		}
+		value, err := ParseEngineDecimal(delta)
+		if err != nil {
+			return false, fmt.Errorf("quantity %q: %w", delta, err)
+		}
+		moved = moved.Add(value)
+	}
+	return !moved.IsZero(), nil
 }
 
 // OrderSettlement is one atomic fill/settlement persisted in a single store
@@ -1638,8 +1763,11 @@ type OrderSettlement struct {
 	// Leaves is the exact open base quantity supplied with this settlement.
 	// Empty leaves the stored value unchanged; terminal status does not alter it.
 	Leaves string
-	// ReservedQuantity is the reservation remainder after applying the engine
-	// outcomes. Empty leaves it unchanged; an explicit zero records exhaustion.
+	// ReservedQuantity is the base reserve after applying engine outcomes. Empty
+	// leaves it unchanged. An explicit zero records exhaustion. For quantity
+	// orders, the SDK receives the stored base reserve. For volume orders, it
+	// receives the quote budget left after recorded trades, capped by the stored
+	// base reserve at the lock price.
 	ReservedQuantity string
 	// Order is the opaque public handle of the order being settled.
 	Order ExternalID
@@ -1807,4 +1935,168 @@ type ApprovalPayload struct {
 	Rejects []OrderReject `json:"rejects,omitempty"`
 	// Reviews is the ordered engine mark list, present only for review.
 	Reviews []ReviewMark `json:"reviews,omitempty"`
+}
+
+// ValidateDecimals checks each supplied adjustment field in request order.
+// An amount object requires a value, but either of its bounds may be absent.
+func (r AdjustmentRequest) ValidateDecimals(check func(string) error) error {
+	for _, part := range []struct {
+		name   string
+		amount *AdjustmentAmount
+		bounds *AdjustmentBounds
+	}{
+		{"balance", r.Balance, r.BalanceBounds},
+		{"held", r.Held, r.HeldBounds},
+		{"incoming", r.Incoming, r.IncomingBounds},
+	} {
+		if part.amount != nil {
+			if err := check(part.amount.Value); err != nil {
+				return fmt.Errorf("%s: %w", part.name, err)
+			}
+		}
+		if part.bounds != nil {
+			if part.bounds.Lower != "" {
+				if err := check(part.bounds.Lower); err != nil {
+					return fmt.Errorf("%s lower bound: %w", part.name, err)
+				}
+			}
+			if part.bounds.Upper != "" {
+				if err := check(part.bounds.Upper); err != nil {
+					return fmt.Errorf("%s upper bound: %w", part.name, err)
+				}
+			}
+		}
+	}
+	if r.ShortProceeds != nil {
+		if err := check(r.ShortProceeds.Amount.Value); err != nil {
+			return fmt.Errorf("short proceeds: %w", err)
+		}
+		if r.ShortProceeds.CostBasis != "" {
+			if err := check(r.ShortProceeds.CostBasis); err != nil {
+				return fmt.Errorf("short proceeds cost: %w", err)
+			}
+		}
+	}
+	if r.AverageEntryPrice != "" {
+		if err := check(r.AverageEntryPrice); err != nil {
+			return fmt.Errorf("average entry price: %w", err)
+		}
+	}
+	if r.RealizedPnl != "" {
+		if err := check(r.RealizedPnl); err != nil {
+			return fmt.Errorf("realized P&L: %w", err)
+		}
+	}
+	return nil
+}
+
+// ValidateDecimalTexts checks the order before registration and SDK mapping.
+func (o Order) ValidateDecimalTexts() error {
+	if err := ValidateDecimalText(o.AmountValue); err != nil {
+		return fmt.Errorf("order amount: %w", err)
+	}
+	if err := ValidateDecimalText(o.Price); err != nil {
+		return fmt.Errorf("order price: %w", err)
+	}
+	return nil
+}
+
+// ValidateDecimalTexts bounds the report before provisioning commission assets.
+func (in ExecutionReportInput) ValidateDecimalTexts() error {
+	if err := ValidateDecimalText(in.FillQuantity); err != nil {
+		return fmt.Errorf("fill quantity: %w", err)
+	}
+	if err := ValidateDecimalText(in.FillPrice); err != nil {
+		return fmt.Errorf("fill price: %w", err)
+	}
+	if in.Commission != nil {
+		if err := ValidateDecimalText(in.Commission.Amount); err != nil {
+			return fmt.Errorf("commission amount: %w", err)
+		}
+	}
+	return nil
+}
+
+// ValidateShortProceeds checks a full stored or supplied snapshot.
+func ValidateShortProceeds(entries []ShortProceeds) error {
+	seen := make(map[string]bool)
+	for _, entry := range entries {
+		if entry.Currency == "" || seen[entry.Currency] {
+			return fmt.Errorf("empty or duplicate proceeds currency %q: %w", entry.Currency, ErrInvalid)
+		}
+		seen[entry.Currency] = true
+		if err := validatePositiveDecimal(entry.Amount); err != nil {
+			return fmt.Errorf("short proceeds amount for %q: %w", entry.Currency, err)
+		}
+		if entry.CostBasis != "" {
+			if err := ValidateDecimal(entry.CostBasis); err != nil {
+				return fmt.Errorf("short proceeds cost for %q: %w", entry.Currency, err)
+			}
+		}
+	}
+	return nil
+}
+
+// ValidateProceedsChanges checks all results of one account operation before
+// any balance is written. Ordinary results may repeat the asset.
+func ValidateProceedsChanges(balances []BalanceSettlement) error {
+	seen := make(map[[2]string]bool)
+	for _, bal := range balances {
+		for _, change := range bal.Outcome.ShortProceeds {
+			key := [2]string{bal.Asset, change.Currency}
+			if change.Currency == "" || seen[key] {
+				return fmt.Errorf("empty or duplicate proceeds currency for %q: %w", key, ErrInvalid)
+			}
+			seen[key] = true
+			if _, err := ParseEngineDecimal(change.Delta); err != nil {
+				return fmt.Errorf("short proceeds delta for %q: %w", key, err)
+			}
+			amount, err := ParseEngineDecimal(change.Absolute)
+			if err != nil {
+				return fmt.Errorf("short proceeds absolute for %q: %w", key, err)
+			}
+			if amount.IsNegative() {
+				return fmt.Errorf("negative short proceeds absolute for %q: %w", key, ErrInvalid)
+			}
+			if change.CostBasis != "" {
+				if err := ValidateDecimal(change.CostBasis); err != nil {
+					return fmt.Errorf("short proceeds cost for %q: %w", key, err)
+				}
+				if amount.IsZero() {
+					return fmt.Errorf("cost on empty short proceeds for %q: %w", key, ErrInvalid)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// BalanceChanges returns the sole accepted adjustment result, or none for
+// a rejected adjustment. A missing or contradictory decision is invalid.
+func (a AccountAdjustmentRecord) BalanceChanges() ([]BalanceSettlement, error) {
+	if (a.Accepted == nil) == (a.Rejected == nil) {
+		return nil, fmt.Errorf("expected exactly one accepted or rejected outcome: %w", ErrInvalid)
+	}
+	if a.Accepted == nil {
+		return nil, nil
+	}
+	return []BalanceSettlement{{
+		Asset: a.Asset, Outcome: *a.Accepted, AverageReported: a.Request.ReportsAverage(),
+	}}, nil
+}
+
+// RestoreHaltedAverages replays each halted snapshot's average after its halt.
+// A halt clears the average in its own request. Follow-up requests come last
+// so proceeds request indexes stay unchanged.
+func RestoreHaltedAverages(requests []AdjustmentRequest) []AdjustmentRequest {
+	for i := range len(requests) {
+		req := &requests[i]
+		if req.RealizedPnlHaltReason == "" || req.AverageEntryPrice == "" {
+			continue
+		}
+		average := AdjustmentRequest{Asset: req.Asset, AverageEntryPrice: req.AverageEntryPrice}
+		req.AverageEntryPrice = ""
+		requests = append(requests, average)
+	}
+	return requests
 }

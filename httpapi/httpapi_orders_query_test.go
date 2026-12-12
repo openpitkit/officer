@@ -215,6 +215,27 @@ func TestListOrdersAndTrades_VenueConnectionJSON(t *testing.T) {
 	}
 }
 
+func TestListOrders_AllSources(t *testing.T) {
+	svc := &fakeService{}
+	r, err := newRouter(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func(query string) store.OrderListFilter {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/orders"+query, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("list orders %q: %d", query, rec.Code)
+		}
+		return svc.orderFilter
+	}
+	without, all := list(""), list("?source=all")
+	if without.Source != "" || !reflect.DeepEqual(without, all) {
+		t.Fatalf("source=all filter = %+v, want %+v", all, without)
+	}
+}
+
 func TestListOrders_PropagatesFilters(t *testing.T) {
 	svc := &fakeService{}
 	r, err := newRouter(svc)
@@ -421,5 +442,29 @@ func TestListTrades_IgnoresLegacyExternalIDFilter(t *testing.T) {
 	}
 	if !svc.tradeFilter.ExternalID.IsZero() {
 		t.Fatalf("legacy externalId filter was accepted: %s", svc.tradeFilter.ExternalID)
+	}
+}
+
+func TestListsRejectUnknownSource(t *testing.T) {
+	for _, path := range []string{"orders", "trades", "adjustments", "audit"} {
+		t.Run(path, func(t *testing.T) {
+			svc := &fakeService{}
+			r, err := newRouter(svc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/"+path+"?source=unknown", nil))
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+			}
+			var body map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if entries, ok := body["errors"].([]any); !ok || len(entries) != 1 || entries[0].(map[string]any)["code"] != "validation" {
+				t.Fatalf("error = %v", body)
+			}
+		})
 	}
 }

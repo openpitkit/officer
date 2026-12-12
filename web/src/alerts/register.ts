@@ -19,9 +19,17 @@ import { Bell } from "lucide-react";
 import { createElement } from "react";
 
 import { registerNav } from "@/framework/registries/nav";
+import {
+  summary as accountBlockedSummary,
+  Detail as AccountBlockedDetail,
+} from "./AccountBlockedAlert";
+import { agentMessage } from "./AgentMessage";
 import { AlertsLauncher } from "./AlertsLauncher";
 import { registerAlertRenderer } from "./registry";
-import { summary, Detail } from "./TradingAccessAlert";
+import {
+  mixedTradingAccess,
+  multipleLiveConnections,
+} from "./TradingAccessAlert";
 import {
   summary as orderReviewSummary,
   Detail as OrderReviewDetail,
@@ -29,14 +37,17 @@ import {
 
 /** Standalone registration stays separate from shared Officer defaults. */
 export function registerAlerts(): void {
+  registerAlertRenderer("agent_message", agentMessage);
   registerAlertRenderer("order_awaiting_review", {
     summary: orderReviewSummary,
     Detail: OrderReviewDetail,
   });
-  registerAlertRenderer("mixed_trading_access", {
-    summary,
-    Detail,
+  registerAlertRenderer("account_blocked", {
+    summary: accountBlockedSummary,
+    Detail: AccountBlockedDetail,
   });
+  registerAlertRenderer("mixed_trading_access", mixedTradingAccess);
+  registerAlertRenderer("multiple_live_connections", multipleLiveConnections);
   registerNav({
     id: "actionable-alerts",
     to: "#alerts",

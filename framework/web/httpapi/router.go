@@ -40,6 +40,13 @@ const (
 // ones NewRouter routes to the MCP handler.
 var mcpMethods = []string{http.MethodGet, http.MethodPost, http.MethodDelete}
 
+// ServeHandler pairs an HTTP handler with the hook its server registers with
+// RegisterOnShutdown to release long-lived streams while requests drain.
+type ServeHandler struct {
+	http.Handler
+	OnShutdown func()
+}
+
 // ExtraMount is a route the host application mounts before the SPA fallback;
 // NewRouter refuses one at or under any configured surface prefix.
 type ExtraMount struct {

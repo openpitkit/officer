@@ -32,6 +32,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -117,13 +118,15 @@ type PolicyConfigurationResult struct {
 	AccountBlocks []domain.AccountBlock
 }
 
-// AdjustmentResult is the outcome of one ApplyAccountAdjustment call. Exactly
-// one of Accepted/Rejected is non-nil, mirroring the binding's accept/reject
-// split for a single-asset adjustment.
+// AdjustmentResult corresponds to one requested operation. On success,
+// adapters may omit the result list only when every request is empty or
+// bounds-only. A batch rejection comes with no results.
 type AdjustmentResult struct {
-	// Accepted carries the resulting per-field delta and absolute on accept.
+	// In a successful batch, Accepted holds this request's outcome. If it is
+	// nil in that batch, the request changes no balance or adjustment
+	// (ErrNoChange), but the node still mirrors any batch-level AccountBlocks.
 	Accepted *domain.AdjustmentOutcomeAccepted
-	// Rejected carries the first reject on reject.
+	// Rejected is nil from adapters. The node fills it from a batch rejection.
 	Rejected *domain.AdjustmentOutcomeRejected
 	// AccountBlocks are the blocks the engine latched while committing the
 	// adjustment batch this result belongs to (an out-of-bounds force-set trips
@@ -168,18 +171,14 @@ type OrderResult struct {
 	Held bool
 }
 
-// BalanceOutcome is one per-asset account-adjustment outcome produced by the
-// engine. The asset is carried next to the outcome because the accepted payload
-// intentionally contains only values and deltas.
-//
-// Invariant: the engine emits at most one BalanceOutcome per asset. Downstream
-// persistence keys balance updates by asset on that basis (the node maps these
-// onto domain.BalanceSettlement for the atomic RecordOrderSettlement tx), so
-// duplicate-asset outcomes would double-count realized P&L. Aggregating multiple
-// per-asset outcomes is a deferred outcome-model rework.
+// BalanceOutcome groups an asset's movements, including all reported
+// proceeds currencies. Reservation and immediate settlement combine
+// same-asset legs by asset.
 type BalanceOutcome struct {
-	Asset   string                           `json:"asset"`
-	Outcome domain.AdjustmentOutcomeAccepted `json:"outcome"`
+	// BaseQuantity preserves the reservation base leg before same-asset merging.
+	BaseQuantity string                           `json:"-"`
+	Asset        string                           `json:"asset"`
+	Outcome      domain.AdjustmentOutcomeAccepted `json:"outcome"`
 }
 
 // ImmediateResult is the outcome of one SubmitImmediate call. On accept the
@@ -302,13 +301,11 @@ type OrderChainAdapter interface {
 	PrepareImmediateReservation(
 		domain.Order, asyncengine.OperationResult,
 	) (ImmediatePreparation, error)
-	// PrepareImmediateHeldReservation prepares a fill from the stored first-run
-	// reservation after validating a confirmed already-held re-run.
-	PrepareImmediateHeldReservation(domain.Order, asyncengine.OperationResult, HeldReservation) (ImmediatePreparation, error)
-	// PrepareForcedHeldImmediate builds a fill using the stored hold and the
-	// order's trade price, without a pre-trade run. An empty lock or an empty
-	// or zero quantity is an error.
-	PrepareForcedHeldImmediate(domain.Order, HeldReservation) (ImmediatePreparation, error)
+	// ValidateHeldRerun refuses new effects on an already-held reservation.
+	ValidateHeldRerun(asyncengine.OperationResult) error
+	// PrepareHeldImmediate builds the fill from the stored hold before any
+	// confirmed pre-trade re-run or forced settlement.
+	PrepareHeldImmediate(domain.Order, HeldReservation) (ImmediatePreparation, error)
 	PrepareImmediateDropCopy(
 		domain.Order, asyncengine.DropCopyResult,
 	) (ImmediatePreparation, error)
@@ -320,6 +317,23 @@ type OrderChainAdapter interface {
 	) (domain.CheckResult, error)
 }
 
+// SpendVolume applies one absolute trade cost, clamped to the remaining budget.
+// An overflowing cost exceeds every representable budget.
+func SpendVolume(budget param.Volume, trade model.ExecutionReportTrade) (after param.Volume, consumes, over bool, err error) {
+	spent, err := trade.Price().CalculateVolume(trade.Quantity())
+	if errors.Is(err, param.ErrOverflow) {
+		return param.NewVolumeZero(), true, true, nil
+	}
+	if err != nil {
+		return param.Volume{}, false, false, err
+	}
+	if spent.Compare(budget) > 0 {
+		return param.NewVolumeZero(), true, true, nil
+	}
+	after, err = budget.CheckedSub(spent)
+	return after, !spent.IsZero(), false, err
+}
+
 // AccountChainAdapter maps Officer execution-report and account-adjustment
 // values to the SDK account-chain surface and materializes the canonical
 // results exposed to chain hooks. The node owns chain ordering and persistence;
@@ -327,12 +341,19 @@ type OrderChainAdapter interface {
 type AccountChainAdapter interface {
 	// AccountID resolves an Officer account alias to its stable SDK chain key.
 	AccountID(domain.AccountID) (param.AccountID, error)
-	// ExecutionReportModel maps a report with reservationRemainder set to
-	// the order's recorded reservation remainder. It is never empty and is not
-	// the caller-reported leaves quantity.
+	// ExecutionReportModel derives the reservation before this report from
+	// the stored order and earlier trades, independently of caller leaves.
+	// Quantity orders pass the stored ReservedQuantity. Volume orders pass
+	// the budget left after replaying recorded trades. Only if its base
+	// projection at the lock price exceeds ReservedQuantity, pass the
+	// volume of ReservedQuantity at that price instead. A zero stored
+	// remainder on a volume order requires Volume(0).
+	// Only direct requests supply in.Lock. When len(in.Lock) == 0, use
+	// detail.Order.Lock. A bad caller lock or no lock at all is ErrInvalid.
+	// An unreadable stored lock is an internal error naming the order.
 	ExecutionReportModel(
 		in domain.ExecutionReportInput,
-		reservationRemainder string,
+		detail domain.OrderDetail,
 	) (model.ExecutionReport, error)
 	SettledExecutionReport(
 		domain.ExecutionReportInput,
@@ -342,6 +363,11 @@ type AccountChainAdapter interface {
 	AccountAdjustmentModels(
 		[]domain.AdjustmentRequest,
 	) ([]model.AccountAdjustment, error)
+	// AppliedAccountAdjustmentBatch returns one result per request in order on
+	// success and no results with a batch rejection. A successful batch may
+	// return no results only when no request carries a value (empty or
+	// bounds-only operations), which the node treats as no change; the node
+	// treats any other result count as a post-engine failure.
 	AppliedAccountAdjustmentBatch(
 		domain.AccountID,
 		[]domain.AdjustmentRequest,
@@ -515,9 +541,21 @@ type ExecutionReportResult struct {
 
 // BuildFunc builds an engine from a seed snapshot. The local node calls it at
 // construction and for administrative rebuilds. Production wires it to the app
-// engine adapter bound to a runtime-library path. A host replaces it like any
-// other part of the default composition: a SetNodeBuilder call after Register
-// passes its own BuildFunc to node.NewLocalNode.
+// engine adapter bound to a runtime-library path. A host replacing the adapter
+// calls SetNodeBuilder after Register and passes its BuildFunc to
+// node.NewLocalNode with its own backup.BalanceSeedCheck through
+// node.WithBalanceSeedCheck.
+//
+// Restores that write balances or change account status require that check.
+// The check runs synchronously inside the restore transaction, which holds
+// SQLite's single connection. The check must use only its arguments and
+// must never call the store or a running engine.
+// SDK refusal is a validation error. A missing or failed check is internal.
+//
+// A direct online restore that changes active short-sale proceeds, or clears
+// the average price or P&L halt of an open position and leaves neither, also
+// requires the check for every remaining active balance, even untouched
+// ones. Status changes require the check even for an empty set.
 type BuildFunc func(snap Snapshot) (Engine, error)
 
 // DictionaryResolver is the optional live dictionary capability of an Engine
@@ -592,6 +630,13 @@ type Engine interface {
 	// Rebuilds replace the engine-specific sink and resolver. Engines may share
 	// the underlying service across those rebuilds.
 	MarketDataSink() marketdata.Sink
+
+	// AccountingMark reads the engine-resolved mark for this account and
+	// instrument, accepting expired quotes. False means no mark; every other
+	// read failure is an error. The engine holds no archived account: for its
+	// position pass an empty one, which reads the quote every account shares. It
+	// never registers or pushes an instrument.
+	AccountingMark(ctx context.Context, account domain.AccountID, base, quote string) (param.Price, bool, error)
 
 	// Stop halts the engine and releases its engine-specific native resources. It
 	// must not close a market-data service the engine shares; that is

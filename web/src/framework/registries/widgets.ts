@@ -16,6 +16,14 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import type { ComponentType } from "react";
+import {
+  scopedEntryPermitted,
+  useAuth,
+  useHasPermission,
+  type AccountVisibility,
+  type EntryAccountScope,
+  type EntryPermissions,
+} from "../auth/auth-context";
 
 import { createOrderedRegistry } from "./store";
 
@@ -23,10 +31,12 @@ import { createOrderedRegistry } from "./store";
  * Dashboard widgets are ordered extension points. Register adds or replaces by
  * id, and unregister structurally removes an entry from future snapshots.
  */
-export interface WidgetEntry<Props = object> {
+export interface WidgetEntry<Props = object> extends EntryPermissions {
   id: string;
   order: number;
-  Component: ComponentType<Props>;
+  /** A widget consuming desk-wide totals requires unrestricted visibility. */
+  accountScope?: EntryAccountScope;
+  Component: ComponentType<Props & { visibility: AccountVisibility }>;
 }
 
 const widgets = createOrderedRegistry<WidgetEntry<object>>();
@@ -41,6 +51,17 @@ export function unregisterWidget(id: string): void {
 
 export function getWidgets(): readonly WidgetEntry<object>[] {
   return widgets.get();
+}
+
+/** Select the registered widgets the current caller may see. */
+export function usePermittedWidgets(ids?: readonly string[]) {
+  const hasPermission = useHasPermission();
+  const { visibility } = useAuth();
+  return getWidgets().filter(
+    (entry) =>
+      (ids === undefined || ids.includes(entry.id)) &&
+      scopedEntryPermitted(entry, hasPermission, visibility),
+  );
 }
 
 export function resetWidgets(): void {

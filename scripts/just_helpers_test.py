@@ -273,6 +273,98 @@ class SemgrepScanTests(unittest.TestCase):
         result = self.scan()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_incomplete_scan_fails_even_on_zero_exit(self) -> None:
+        for error in ("Timeout", ["PartialParsing", []]):
+            with self.subTest(error=error):
+
+                def report(
+                    args: list[str], error: object = error, **kwargs: object
+                ) -> None:
+                    path = Path(args[-1].removeprefix("--json-output="))
+                    path.write_text(
+                        json.dumps({"errors": [{"type": error, "path": "target.go"}]}),
+                        encoding="utf-8",
+                    )
+
+                args = helpers.build_parser().parse_args(["semgrep-scan", "semgrep"])
+                with (
+                    patch.object(helpers, "run", report),
+                    self.assertRaises(SystemExit),
+                ):
+                    args.func(args)
+
+    def test_hanging_scan_or_self_test_fails(self) -> None:
+        for phase in ("scan", "test"):
+            with self.subTest(phase=phase):
+                args = helpers.build_parser().parse_args(
+                    [
+                        f"semgrep-{phase}",
+                        sys.executable,
+                        "-c",
+                        "import time; time.sleep(20)",
+                    ]
+                )
+                with (
+                    patch.object(helpers, f"SEMGREP_{phase.upper()}_SECONDS", 0.1),
+                    self.assertRaisesRegex(SystemExit, "timed out"),
+                ):
+                    args.func(args)
+
+    def test_internal_financial_paths(self) -> None:
+        work = self.target.parent
+        for name in ("ib", "etoro", "newvenue", "marketdata"):
+            path = work / "internal" / name
+            path.mkdir(parents=True)
+            (path / "client.go").write_text(
+                f"package {name}\ntype order struct{{ Price float64 }}\n",
+                encoding="utf-8",
+            )
+        report = work / "scan.json"
+        result = subprocess.run(
+            [
+                str(self.semgrep),
+                "--config",
+                str(helpers.ROOT / "checks/semgrep/financial-types-go.yml"),
+                "--error",
+                "--disable-version-check",
+                "--metrics=off",
+                f"--json-output={report}",
+                ".",
+            ],
+            cwd=work,
+            timeout=60,
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        data = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(data["errors"], [])
+        self.assertEqual(
+            {Path(item["path"]).parent.name for item in data["results"]},
+            {"ib", "etoro", "newvenue"},
+        )
+
+    def test_sibling_private_key_declaration(self) -> None:
+        self.target.write_text(
+            'package target\nimport "fmt"\n'
+            "func (c *client) show() { fmt.Print(c.signer) }\n",
+            encoding="utf-8",
+        )
+        sibling = self.target.with_name("client.go")
+        sibling.write_text(
+            'package target\nimport "crypto/ecdsa"\n'
+            "type client struct { signer *ecdsa.PrivateKey }\n",
+            encoding="utf-8",
+        )
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            helpers.scan_packages(self.semgrep, self.target.parent)
+        self.assertEqual(failure.exception.returncode, 1)
+        sibling.write_text(
+            'package target\nimport "crypto/ecdsa"\n'
+            "type client struct { signer *ecdsa.PublicKey }\n",
+            encoding="utf-8",
+        )
+        helpers.scan_packages(self.semgrep, self.target.parent)
+
     def test_a_rule_that_does_not_parse_fails_the_scan_and_is_named(self) -> None:
         (self.rules / "broken.yaml").write_text(self.BROKEN_RULE, encoding="utf-8")
         result = self.scan()
@@ -638,6 +730,50 @@ class ResetServeTests(unittest.TestCase):
 
 
 class ServeRecipeTests(unittest.TestCase):
+    def test_exported_argument_is_expanded_once(self) -> None:
+        source = (helpers.ROOT / "justfile").read_text()
+        constants = "\n".join(
+            line
+            for line in source.splitlines()
+            if line.startswith(("arg_open :=", "arg_close :="))
+        )
+        value = "path with spaces \"quoted\" 'single' $HOME"
+        with tempfile.TemporaryDirectory() as directory:
+            recipe = Path(directory) / "justfile"
+            recipe.write_text(
+                constants
+                + "\nprobe $value:\n"
+                + '    "'
+                + sys.executable
+                + '" -c "import json,sys; print(json.dumps(sys.argv[1:]))" '
+                + "{{ arg_open }}value{{ arg_close }}\n"
+            )
+            if not helpers.is_windows():
+                result = subprocess.run(
+                    ["just", "--justfile", str(recipe), "probe", value],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(json.loads(result.stdout), [value])
+            windows = subprocess.run(
+                [
+                    "just",
+                    "--justfile",
+                    str(recipe),
+                    "--dry-run",
+                    'arg_open="%',
+                    'arg_close=%"',
+                    "probe",
+                    "space %NAME% $value",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertIn('"%value%"', windows.stderr)
+            self.assertNotIn("%NAME%", windows.stderr)
+
     def test_every_serve_recipe_forwards_sqlite_path_to_the_launcher(self) -> None:
         just = shutil.which("just")
         if just is None:
@@ -677,7 +813,14 @@ class ServeRecipeTests(unittest.TestCase):
                     if re.search(r"\brun-officer(-dev)?\b", line)
                 ]
                 self.assertEqual(len(launches), 1, dry_run.stderr)
-                self.assertEqual(launches[0][-3:], ["serve", "-sqlite-path", database])
+                self.assertEqual(
+                    launches[0][-3:],
+                    [
+                        "serve",
+                        "-sqlite-path",
+                        "%sqlite_path%" if helpers.is_windows() else "$sqlite_path",
+                    ],
+                )
                 self.assertEqual("--reset-init" in launches[0], "reset" in recipe)
 
 
@@ -983,12 +1126,37 @@ class PythonToolRecipeTests(RecipeTestCase):
                 return paths
             paths.update(derived)
 
+    def test_posix_quoting_is_unreachable_from_cmd(self) -> None:
+        def check(value: object) -> None:
+            if isinstance(value, dict):
+                for child in value.values():
+                    check(child)
+            if not isinstance(value, list):
+                return
+            if value[:2] == ["if", ["==", ["call", "os_family"], "windows"]]:
+                check(value[2])
+                if isinstance(value[3], list) and value[3][:2] == ["call", "quote"]:
+                    self.assertEqual(
+                        value[2],
+                        ["concatenate", '"', ["concatenate", value[3][2], '"']],
+                    )
+                return
+            self.assertNotEqual(value[:2], ["call", "quote"], value)
+            for child in value:
+                check(child)
+
+        dump = self.dump()
+        for section in ("assignments", "recipes"):
+            for name, value in dump[section].items():
+                with self.subTest(section=section, name=name):
+                    check(value)
+
     def test_recipe_path_interpolations_are_quoted(self) -> None:
         dump = self.dump()
         paths = self.path_variables(dump["assignments"])
         path_count = 0
         for name, recipe in dump["recipes"].items():
-            # Recipe parameters still use POSIX quote() on Windows.
+            # A recipe parameter shadows any assignment of the same name.
             recipe_paths = paths - {
                 parameter["name"] for parameter in recipe["parameters"]
             }
@@ -1018,6 +1186,13 @@ class PythonToolRecipeTests(RecipeTestCase):
                             "needs double quotes",
                         )
         self.assertGreater(path_count, 0, "no recipe path interpolations found")
+        recipe = dump["recipes"]["docker-build"]
+        tag = next(p for p in recipe["parameters"] if p["name"] == "tag")
+        self.assertTrue(tag["export"])
+        body = repr(recipe["body"])
+        self.assertIn("arg_open", body)
+        self.assertIn("arg_close", body)
+        self.assertNotIn("['variable', 'tag']", body)
 
     def venv_variables(self, assignments: dict[str, dict[str, object]]) -> set[str]:
         # The venv exists only once install-python-tools has run, so every
@@ -1055,57 +1230,73 @@ class PythonToolRecipeTests(RecipeTestCase):
 
 
 class LocalPitRecipeTests(RecipeTestCase):
-    def fixed_mode_go_calls(self, recipe: dict[str, object]) -> list[tuple[list, int]]:
-        dispatchers = ("_go-dev-mode", "_go-tool-dev-mode")
-        prior_count = recipe["priors"]
-        calls = [
-            (dependency["arguments"], min(index, prior_count))
-            for index, dependency in enumerate(recipe["dependencies"])
-            if dependency["recipe"] in dispatchers
-        ]
-        for command in self.body_commands(recipe):
-            if (
-                self.just_call(command)
-                and len(command) > 1
-                and command[1] in dispatchers
+    def test_debug_recipe_preserves_checkout_and_compiler_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            probe = Path(directory) / "probe.py"
+            probe.write_text(
+                "import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8"
+            )
+            checkout = "SDK path | with spaces"
+            result = subprocess.run(
+                [
+                    "just",
+                    "python=" + sys.executable,
+                    f'just_helper="{probe.as_posix()}"',
+                    "test-go-debug-dev",
+                    checkout,
+                ],
+                cwd=helpers.ROOT,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            library, test = map(json.loads, result.stdout.splitlines())
+            self.assertEqual(library, ["dylib-dev", "debug", checkout])
+            self.assertEqual(
+                test[:5], ["go-dev", "debug", checkout, "test", "-gcflags=all=-N -l"]
+            )
+
+    def test_go_and_tool_arguments_reach_the_process_verbatim(self) -> None:
+        flags = ["-run", "Order|Report", "-gcflags=all=-N", "-l", "'literal'"]
+        for helper, command in (("go", ["test"]), ("go-tool", ["lint"])):
+            with (
+                self.subTest(helper=helper),
+                patch.object(sys, "argv", ["helper", helper, *command, *flags]),
+                patch.object(helpers, "go_env", return_value={}),
+                patch.object(helpers, "run") as run,
             ):
-                calls.append((command[2:], prior_count))
-            elif (
-                len(command) >= 3
-                and command[1]
-                in (["variable", "just_helper"], "scripts/just_helpers.py")
-                and command[2] in ("go-dev", "go-tool-dev")
-            ):
-                calls.append((command[3:], prior_count))
-        return [
-            (arguments, prior_limit)
-            for arguments, prior_limit in calls
-            if arguments and isinstance(arguments[0], str)
-        ]
+                helpers.main()
+                prefix = ["go"] if helper == "go" else []
+                run.assert_called_once_with([*prefix, *command, *flags], env={})
 
     def test_go_against_local_pit_builds_the_library_first(self) -> None:
         recipes = self.recipes()
         subjects = 0
         for name, recipe in recipes.items():
-            calls = self.fixed_mode_go_calls(recipe)
-            if not calls:
-                continue
-            subjects += 1
-            for (mode, *arguments), prior_limit in calls:
-                with self.subTest(recipe=name, mode=mode):
-                    if (
-                        prior_limit < recipe["priors"]
-                        and "parallel" in recipe["attributes"]
-                    ):
-                        prior_limit = 0
+            if "pit_checkout_arg" in self.variables(recipe["body"]):
+                with self.subTest(recipe=name):
+                    self.assertIn(
+                        "pit_checkout",
+                        [p["name"] for p in recipe["parameters"] if p["export"]],
+                    )
+            for command in self.body_commands(recipe):
+                if (
+                    len(command) < 3
+                    or command[1]
+                    not in (["variable", "just_helper"], "scripts/just_helpers.py")
+                    or command[2] not in ("go-dev", "go-tool-dev")
+                ):
+                    continue
+                subjects += 1
+                with self.subTest(recipe=name):
+                    mode, *arguments = command[3:]
+                    self.assertIn(mode, ("debug", "release"))
                     self.assertTrue(arguments, f"{name} must pass a checkout to Go")
-                    checkout = arguments[0]
-                    if isinstance(checkout, list) and checkout[:2] == ["call", "quote"]:
-                        checkout = checkout[2]
+                    self.assertEqual(arguments[0], ["variable", "pit_checkout_arg"])
                     library_recipe = f"dylib-{mode}-dev"
                     libraries = [
                         dependency["arguments"]
-                        for dependency in recipe["dependencies"][:prior_limit]
+                        for dependency in recipe["dependencies"][: recipe["priors"]]
                         if dependency["recipe"] == library_recipe
                     ]
                     self.assertTrue(
@@ -1114,12 +1305,56 @@ class LocalPitRecipeTests(RecipeTestCase):
                         "before running Go",
                     )
                     self.assertIn(
-                        checkout,
-                        [arguments[0] for arguments in libraries if arguments],
-                        f"{name} must build {library_recipe} with Go checkout "
-                        f"{checkout!r}",
+                        ["variable", "pit_checkout"],
+                        [args[0] for args in libraries if args],
+                        f"{name} must build {library_recipe} with the same checkout",
                     )
         self.assertGreater(subjects, 0, "no recipe runs Go with a fixed local Pit mode")
+
+
+class SignOffTests(unittest.TestCase):
+    @unittest.skipIf(helpers.is_windows(), "Sign-off workflow runs on Ubuntu")
+    def test_merge_and_dependabot_exceptions_are_narrow(self) -> None:
+        workflow = (helpers.ROOT / ".github/workflows/ci.yml").read_text()
+        script = workflow[workflow.index("          set -euo pipefail") :]
+        script = script[
+            : script.index('          exit "$status"') + len('          exit "$status"')
+        ]
+        script = "\n".join(line[10:] for line in script.splitlines())
+        bot = "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>"
+        for author, trailer, expected in (
+            ("Human <human@example.com>", "Human <human@example.com>", 0),
+            ("Human <human@example.com>", "", 1),
+            (bot, "different sign-off", 0),
+            ("other[bot] <other@example.com>", "", 1),
+            ("dependabot[bot] <other@example.com>", "", 1),
+        ):
+            with self.subTest(author=author, trailer=trailer):
+                env = dict(
+                    os.environ,
+                    BASE="base",
+                    HEAD_SHA="head",
+                    TEST_AUTHOR=author,
+                    TEST_TRAILER=trailer,
+                )
+                stub = r"""git() {
+ if [ "$1" = rev-list ]; then
+  [ "$2" = --no-merges ] || return 2
+  echo contribution
+ elif [ "$3" = "--format=%an <%ae>" ]; then
+  printf '%s\n' "$TEST_AUTHOR"
+ else
+  printf '%s\n' "$TEST_TRAILER"
+ fi
+}
+"""
+                result = subprocess.run(
+                    ["bash", "-c", stub + script],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
 
 
 class CIRecipeTests(RecipeTestCase):

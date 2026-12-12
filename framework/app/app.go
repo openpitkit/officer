@@ -26,6 +26,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
+	"sync"
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/backend"
@@ -50,10 +52,11 @@ type StoreFactory func() (store.Store, error)
 
 // NodeBuilder builds the composition's node over the opened store, together
 // with the engine build function the node seeds and rebuilds from, and returns
-// the initial engine handle. Build rejects a result without a node or without
+// the initial engine handle. A local builder forwards the options to
+// node.NewLocalNode before wrapping the node. Build rejects a result without a node or without
 // an engine, and binds the realm-scoped services to the node's realm.
 type NodeBuilder func(
-	context.Context, store.Store, FatalShutdownHook,
+	context.Context, store.Store, FatalShutdownHook, ...node.LocalOption,
 ) (node.Node, engine.Engine, error)
 
 // NodeHook composes services over the opened store and built node.
@@ -241,7 +244,7 @@ func (b *Builder) RegisterMarketDataProvider(provider marketdata.Provider) error
 	return b.mdRegistry.Register(provider)
 }
 
-// RegisterTradingProvider adds or replaces a trading provider.
+// RegisterTradingProvider adds a trading provider. Duplicate types are rejected.
 func (b *Builder) RegisterTradingProvider(provider trading.Provider) error {
 	if b.tradingRegistry == nil {
 		b.tradingRegistry = trading.NewRegistry()
@@ -281,7 +284,20 @@ func (b *Builder) Build(
 	}
 	logger.Info("store migrated", "path", st.Path())
 
-	localNode, eng, err := b.nodeBuilder(ctx, st, fatalHook)
+	// The signer binds to the realm selected by the node builder. Install its
+	// factory before the builder can wrap the node; commands during startup
+	// report unconfigured until the realm's signer is ready.
+	var orderFactory node.OrderAttestorFactory
+	signerReady := make(chan struct{})
+	orderAttestor := node.WithOrderAttestor(func(ctx context.Context, n node.Node, op node.OrderOperation) (node.OrderAttestor, error) {
+		select {
+		case <-signerReady:
+			return orderFactory(ctx, n, op)
+		default:
+			return nil, signing.ErrNotConfigured
+		}
+	})
+	localNode, eng, err := b.nodeBuilder(ctx, st, fatalHook, orderAttestor)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("build node: %w", err), st.Close())
 	}
@@ -315,6 +331,8 @@ func (b *Builder) Build(
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("build signing service: %w", err), localNode.Close())
 	}
+	orderFactory = backend.NewOrderAttestor(signer)
+	close(signerReady)
 
 	manager, err := marketdata.NewManager(
 		b.mdRegistry,
@@ -336,20 +354,37 @@ func (b *Builder) Build(
 
 	mcpRegistry := frameworkmcp.NewToolRegistry()
 	var service backend.ControlPlane
+	var joinBlock sync.Mutex // Connections of one account may stop it at once.
 	runtime, err := trading.NewRuntime(b.tradingRegistry, realm, manager,
 		func(ctx context.Context, in domain.ExecutionReportInput) error {
 			_, _, err := service.ApplyExecutionReport(auth.ContextWithCaller(ctx, auth.SystemCaller()), in)
 			return err
 		},
 		func(ctx context.Context, account domain.AccountID, id domain.ExternalID, req domain.AdjustmentRequest) error {
-			record, err := service.ApplyAdjustment(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, id, req, domain.MissingAccountReject)
+			record, err := service.ApplyAdjustment(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, id, req, domain.MissingAccountReject, domain.MissingAssetCreate)
 			if err == nil && record.Rejected != nil {
 				return fmt.Errorf("%s: %w", record.Rejected.Reason, trading.ErrAdjustmentRejected)
 			}
 			return err
 		},
 		func(ctx context.Context, connection domain.ExternalID, feeID, reason string) error {
-			return localNode.RecordVenueFeeSkipped(ctx, connection, feeID, reason, auth.SystemCaller())
+			return localNode.RecordVenueFeeSkipped(ctx, node.NewMutationKey(), connection, feeID, reason, auth.SystemCaller())
+		},
+		func(ctx context.Context, account domain.AccountID, reason string) error {
+			ctx = auth.ContextWithCaller(ctx, auth.SystemCaller())
+			joinBlock.Lock()
+			defer joinBlock.Unlock()
+			current, _, err := service.GetAccountState(ctx, account)
+			if err != nil {
+				return err
+			}
+			// A block keeps one reason, and the operator needs every one.
+			if strings.Contains(current.BlockReason, reason) {
+				reason = current.BlockReason
+			} else if current.BlockReason != "" {
+				reason = current.BlockReason + "; " + reason
+			}
+			return service.BlockAccount(ctx, account, domain.NormalizeReason(reason), domain.MissingAccountReject)
 		}, logger)
 	if err != nil {
 		manager.Stop()
@@ -530,7 +565,7 @@ func (a *App) RecordServiceLifecycle(
 	if err != nil {
 		return fmt.Errorf("app: service lifecycle request: %w", err)
 	}
-	return a.node.AppendAudit(ctx, store.AuditEntry{
+	return a.node.AppendAudit(ctx, node.NewMutationKey(), store.AuditEntry{
 		Action: action,
 		Detail: detail,
 	}, caller)
@@ -554,25 +589,13 @@ func (a *App) Close() error {
 	return nil
 }
 
-// RunMCPStdio serves the registered MCP surface over stdio.
-func (a *App) RunMCPStdio(ctx context.Context, caller domain.Caller) error {
-	return frameworkmcp.RunStdio(
-		ctx,
-		a.mcpRegistry,
-		a.source,
-		a.version,
-		a.authorizer,
-		caller,
-	)
-}
-
 // BuildServeHandler builds the HTTP route tree for serve mode. Extra routes
 // are registered before the runtime route manifest and router are built.
 func (a *App) BuildServeHandler(
 	logs httpx.LogSource,
 	mcpPath string,
 	extraRoutes ...httpx.Route,
-) (http.Handler, error) {
+) (*httpx.ServeHandler, error) {
 	var spa fs.FS
 	if a.spaFactory != nil {
 		var err error
@@ -617,9 +640,10 @@ func (a *App) BuildServeHandler(
 		AccessMode:       routes.AccessMode,
 	})
 	if err != nil {
+		mcpHandler.OnShutdown()
 		return nil, fmt.Errorf("build router: %w", err)
 	}
-	return router, nil
+	return &httpx.ServeHandler{Handler: router, OnShutdown: mcpHandler.OnShutdown}, nil
 }
 
 // officerVersion is the build's Officer version from backend.Version, served

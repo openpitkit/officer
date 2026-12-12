@@ -117,6 +117,24 @@ describe("published officer defaults", () => {
     }
   });
 
+  it("contains render errors and reports them to the host", () => {
+    const failure = new Error("render failed");
+    const onError = vi.fn();
+    function Broken() {
+      throw failure;
+    }
+    const view = render(
+      React.createElement(
+        officer.ShellErrorBoundary,
+        { fallback: "Unavailable", onError },
+        React.createElement(Broken),
+      ),
+      { onCaughtError: () => {} },
+    );
+    expect(view.getByText("Unavailable")).toBeTruthy();
+    expect(onError).toHaveBeenCalledWith(failure, expect.anything());
+  });
+
   it("explicitly initializes the shared i18next with the panel detector", async () => {
     await officer.initOfficerI18n();
 
@@ -124,6 +142,17 @@ describe("published officer defaults", () => {
     expect(i18next.modules.languageDetector).toBeDefined();
     expect(i18next.t("common:nav.accounts", { lng: "en" })).toBe("Accounts");
     expect(localStorage.getItem("pit-officer-lang")).toBe(i18next.language);
+    const host = render(React.createElement(officer.LocaleProvider));
+    expect(document.documentElement.lang).toBe(i18next.language);
+    host.unmount();
+    for (const language of ["en", "ru"]) {
+      officer.registerLocaleResources(language, "host", { title: language });
+    }
+    officer.unregisterLocaleResources("en", "host");
+    expect(i18next.hasResourceBundle("en", "host")).toBe(false);
+    expect(i18next.hasResourceBundle("ru", "host")).toBe(true);
+    expect(i18next.hasResourceBundle("en", "common")).toBe(true);
+    officer.unregisterLocaleResources("ru", "host");
   });
 
   it("registers the same entries as the open panel", () => {
@@ -136,6 +165,7 @@ describe("published officer defaults", () => {
   it("provides shared input widgets to hosts through the built package", async () => {
     await officer.initOfficerI18n();
     expect(officer.TextField).toBeTypeOf("function");
+    expect(officer.DependentsDeleteDialog).toBeTypeOf("function");
     expect(officer.AssetCodeField).toBeTypeOf("function");
     const onChange = vi.fn();
     const user = userEvent.setup();
@@ -151,8 +181,12 @@ describe("published officer defaults", () => {
     await user.type(input, "-12.50");
     expect(input.value).toBe("-12.50");
     expect(onChange).toHaveBeenLastCalledWith("-12.50");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
     await user.type(input, "x");
-    expect(input.value).toBe("-12.50");
+    // The host gets the refused text too and has to validate it.
+    expect(input.value).toBe("-12.50x");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(onChange).toHaveBeenLastCalledWith("-12.50x");
   });
 
   it("uses the account scope and session provided through the package", () => {
@@ -199,9 +233,8 @@ describe("published officer defaults", () => {
     expect(officer.getNav("primary").map(({ id }) => id)).toEqual([
       "positions",
       "orders",
-      "assets",
     ]);
-    expect(officer.getNav("footer")).toEqual([]);
+    expect(officer.getNav("footer").map(({ id }) => id)).toEqual(["assets"]);
     expect(officer.getPage("accounts")).toBeUndefined();
     expect(officer.getWidgets()).toEqual([]);
     for (const kind of rowActionScopes) {

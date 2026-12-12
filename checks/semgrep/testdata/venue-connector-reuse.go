@@ -36,9 +36,15 @@ import (
 	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
+// ruleid: okx-current-websocket-port
+const retiredOKXFeed = "wss://ws.okx.com:8443/ws/v5/public"
+
+// ok: okx-current-websocket-port
+const currentOKXFeed = "wss://ws.okx.com/ws/v5/public"
+
 func reconnect() {
 	for attempt := 0; ; attempt++ {
-		// ruleid: shared-venue-stream-lifecycle
+		// ruleid: shared-venue-stream-lifecycle, shared-feed-stream-lifecycle
 		time.Sleep(backoff.Delay(attempt, time.Second, time.Minute))
 	}
 }
@@ -133,7 +139,9 @@ func inspectCredentialField(field string) {
 }
 
 func inspectConstantCredentialFields(fields map[string]string, field string) {
+	// ruleid: shared-vendor-credentials
 	const apiSecretField = "apiSecret"
+	// ruleid: shared-vendor-credentials
 	const passphraseField = "passphrase"
 
 	// ruleid: shared-vendor-credentials
@@ -212,7 +220,7 @@ func localRedirectPolicy(*http.Request, []*http.Request) error {
 
 func privateHTTPPolicies(client *http.Client) {
 	ctx := context.Background()
-	// ruleid: shared-vendor-stream-dial
+	// ruleid: shared-vendor-stream-dial, shared-vendor-http-redirect
 	websocket.Dial(ctx, "wss://vendor.example", &websocket.DialOptions{HTTPClient: &http.Client{CheckRedirect: vendorhttp.RefuseRedirect}})
 	// ruleid: shared-vendor-stream-dial
 	websocket.Dial(ctx, "wss://vendor.example", &websocket.DialOptions{})
@@ -247,8 +255,8 @@ func privateHTTPPolicies(client *http.Client) {
 	_ = http.Client{CheckRedirect: nil}
 	// ruleid: shared-vendor-http-redirect
 	_ = http.Client{Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return nil }}
-	// ok: shared-vendor-http-redirect
-	_ = &http.Client{CheckRedirect: vendorhttp.RefuseRedirect}
+	// ruleid: shared-vendor-http-redirect
+	_ = &http.Client{Transport: client.Transport, CheckRedirect: vendorhttp.RefuseRedirect}
 	// ruleid: shared-vendor-http-redirect
 	client.CheckRedirect = vendorhttp.RefuseRedirect
 	// ok: shared-vendor-http-redirect
@@ -467,3 +475,33 @@ var localRequestErrorLiteral = func() {
 	}
 	_ = privateRequestError{}
 }
+
+func copiedPingLoop() {
+	// ruleid: shared-stream-ping
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+}
+
+func venueCopies(ch byte, raw string) {
+	// ruleid: shared-venue-digits
+	_ = ch < '0' || ch > '9'
+	// ruleid: shared-venue-runtime
+	_, _ = fwtrading.NewRuntime(registry, realm, nil, sink, adjust, skip, block, logger)
+	var route map[string]string
+	// ruleid: shared-venue-route
+	_ = json.Unmarshal([]byte(raw), &route)
+	// ruleid: shared-venue-decimal
+	_, _ = decimal.NewFromString(number.String())
+	// ok: shared-venue-route
+	_ = json.Unmarshal([]byte(raw), &credentials)
+}
+
+func logVenueError(redactor *strings.Replacer, closeErr error) {
+	// ruleid: venue-stream-log-redaction
+	slog.Debug("close stream", "error", closeErr)
+	// ok: venue-stream-log-redaction
+	slog.Debug("close stream", "error", redactor.Replace(closeErr.Error()))
+}
+
+// ruleid: shared-vendor-credentials
+const fieldFromAnotherFile = "apiKeyId"

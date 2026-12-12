@@ -23,6 +23,7 @@ import (
 
 	"go.openpit.dev/officer/framework/auth"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 )
 
@@ -64,7 +65,7 @@ func (s *Service) CreateAsset(
 	if err != nil {
 		return domain.Asset{}, err
 	}
-	return s.node.CreateAsset(ctx, asset, caller)
+	return s.node.CreateAsset(ctx, node.NewMutationKey(), asset, caller)
 }
 
 // UpdateAsset validates the old and new asset metadata and updates the asset,
@@ -90,7 +91,7 @@ func (s *Service) UpdateAsset(
 	}
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
-	return s.node.UpdateAsset(ctx, oldCode, asset, caller)
+	return s.node.UpdateAsset(ctx, node.NewMutationKey(), oldCode, asset, caller)
 }
 
 // --- Asset classes ---------------------------------------------------------
@@ -137,7 +138,7 @@ func (s *Service) CreateAssetClass(
 	if err != nil {
 		return domain.AssetClass{}, err
 	}
-	return s.node.CreateAssetClass(ctx, class, caller)
+	return s.node.CreateAssetClass(ctx, node.NewMutationKey(), class, caller)
 }
 
 // UpdateAssetClass validates the old and new class metadata and updates the
@@ -161,7 +162,7 @@ func (s *Service) UpdateAssetClass(
 	if err != nil {
 		return domain.AssetClass{}, err
 	}
-	return s.node.UpdateAssetClass(ctx, oldCode, class, caller)
+	return s.node.UpdateAssetClass(ctx, node.NewMutationKey(), oldCode, class, caller)
 }
 
 // DeleteAssetClass validates the code and removes the class, clearing the asset
@@ -183,7 +184,7 @@ func (s *Service) DeleteAssetClass(ctx context.Context, code string, force bool)
 			return err
 		}
 	}
-	return s.node.DeleteAssetClass(ctx, code, force, caller)
+	return s.node.DeleteAssetClass(ctx, node.NewMutationKey(), code, force, caller)
 }
 
 // DeleteAsset validates the code and removes the asset, cascading dependents
@@ -209,7 +210,7 @@ func (s *Service) DeleteAsset(ctx context.Context, code string, force bool) erro
 	defer s.marketDataMu.Unlock()
 
 	n := s.node
-	if err := n.DeleteAsset(ctx, code, force, caller); err != nil {
+	if err := n.DeleteAsset(ctx, node.NewMutationKey(), code, force, caller); err != nil {
 		return err
 	}
 	// Both delete modes re-apply the market-data configuration. A forced delete

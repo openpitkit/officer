@@ -19,11 +19,11 @@ The run mode is not configured here - it comes from the subcommand.
 | `PIT_OFFICER_HTTP_ADDR` | `-http-addr` | `127.0.0.1:0` | `serve`; also read by `healthcheck` as the fallback address when no runtime-state file is found |
 | `PIT_OFFICER_ALLOWED_HOSTS` | - | _(empty)_ | `serve`; every subcommand refuses to start on an invalid value |
 | `PIT_OFFICER_SQLITE_PATH` | `-sqlite-path` | `pit-officer.db` | all subcommands; a non-release build derives its own database file from it; it alone determines the runtime-state directory |
-| `OPENPIT_RUNTIME_LIBRARY_PATH` | `-runtime-library-path` | _(empty)_ | `mcp`, `serve` |
+| `OPENPIT_RUNTIME_LIBRARY_PATH` | `-runtime-library-path` | _(empty)_ | `serve` |
 | `PIT_OFFICER_OPEN_BROWSER` | `-open-browser` | `true` | `serve` |
-| `PIT_OFFICER_MASTER_KEY` | - | _(empty)_ | `mcp`, `serve` |
-| `PIT_OFFICER_MASTER_KEY_FILE` | `-master-key-file` | _(empty)_ | `mcp`, `serve` |
-| `PIT_OFFICER_INIT_CONFIG` | `-init <path>` | _(empty)_ | `mcp`, `serve`; requires unfinished setup |
+| `PIT_OFFICER_MASTER_KEY` | - | _(empty)_ | `serve` |
+| `PIT_OFFICER_MASTER_KEY_FILE` | `-master-key-file` | _(empty)_ | `serve` |
+| `PIT_OFFICER_INIT_CONFIG` | `-init <path>` | _(empty)_ | `serve`; requires unfinished setup |
 
 ## Unattended first run
 
@@ -57,15 +57,10 @@ keeps its interactive behavior.
 
 ## Subcommands
 
-`pit-officer` carries four:
+`pit-officer` carries three:
 
 - `serve` - the always-on service: dashboard, REST API, and MCP over streamable
   HTTP. It binds `127.0.0.1:0` - loopback, OS-assigned free port.
-- `mcp` - a local stdio
-  [MCP](https://modelcontextprotocol.io/docs/getting-started/intro) server,
-  launched on demand by an MCP client. No network listener is opened. A
-  non-release build requires its own database to have been prepared through
-  `serve` first; it deletes no database copies (see Non-release builds).
 - `dashboard` - print a running instance's URLs and open it in the browser; it
   reads the address `serve` published next to the database, so both need the
   same database path.
@@ -104,11 +99,10 @@ state, so a restore keeps the state, the password, the tokens, and the sessions.
 In `setup`, `/healthz`, `/docs` and its files, `/api/openapi.yaml`, and the
 panel's static files answer. `GET /app/api/v1/session`, the four setup routes,
 and the panel mirror's routes marked `duringSetup` answer; public sign-in and
-recovery routes refuse with `503` `setup_required`. The stdio `mcp` subcommand
-works in `setup` as in the other modes and asks for no credentials.
+recovery routes refuse with `503` `setup_required`.
 
 Completing setup in `token` or switching to it sets the panel password,
-8 to 256 characters, and issues both tokens.
+issues both tokens and requires a [valid new password](api.md#panel-access).
 `GET /app/api/v1/access/tokens/{kind}` answers a token and
 `POST /app/api/v1/access/tokens/{kind}/regenerate` reissues it; a reissued token
 replaces the old one at once. Switching to `open` deletes the password, both
@@ -199,9 +193,15 @@ DST minute runs once; a missing daily minute is skipped. The task skips boundari
 missed while stopped or more than one minute late instead of erasing later P&L.
 
 The standalone task `reset_realized_account_pnl` takes empty arguments `{}`.
-Each account commits independently through the same serialized Engine operation
-as manual reset, including from unset or halted realized P&L. Accounts already
-blocked stay blocked. Newly raised Engine blocks are persisted.
+Each account commits independently, including from unset or halted realized
+P&L. Active accounts use the serialized Engine operation for manual reset.
+For an archived account the task resets stored realized P&L to zero without
+loading the account into the Engine. It checks status under the engine gate,
+so a concurrent archive does not skip the boundary. Both paths contribute to
+the job result counts with the same audit and retry rules. The result carries
+selected, applied, already-recorded and failed counts and duration. The audit
+provides per-account evidence. Existing blocks remain in effect. Newly raised
+Engine blocks are persisted.
 
 A successful reset atomically persists the account snapshot, audit and receipt
 identified by run ID and live account identity. Retry preserves later fills of
@@ -236,25 +236,46 @@ file as described next.
 ## Non-release builds
 
 Only the official image for a version tag is a release build. `edge`, `dev`,
-local builds and local images are non-release builds. Non-release `serve` and
-`mcp` refuse to start without a valid build commit. See the
+local builds and local images are non-release builds. Non-release `serve`
+refuses to start without a valid build commit. See the
 [development notes](development.md#building-without-just) for how builds set it.
 
-A non-release build uses `<sqlite path>.non-release-<commit>` for its own
-database. The configured SQLite path must be a plain file path: `:memory:`,
-`file:` URIs and paths with query parameters are refused. The build never
-changes the release database. Its own path must be a regular file; a symlink
+An explicit `-sqlite-path` argument turns off the isolation described in this
+section: the build opens that exact file, even the release database, asks for no
+database choice and deletes no other build's files. See
+[Choose a database when running the binary](quickstart.md#choose-a-database-when-running-the-binary).
+
+Without that argument, a non-release build uses
+`<sqlite path>.non-release-<commit>` for its own database and never changes the
+release database. The configured SQLite path must be a plain file path:
+`:memory:`, `file:` URIs and paths with query parameters are refused. The
+build's own path must be a regular file; a symlink
 or another file type is refused with `is not a regular file (links and other
 file types are refused): remove that path before starting`. A hard link or
 mount referring to the release file is refused with `is the release file
 itself: remove that path before starting`.
 
-Run only one Officer per data directory at a time. At startup, non-release
+On Windows, the database and backup directories must grant access only to the
+account running Officer. SQLite sidecars and backup snapshots inherit directory
+permissions when created.
+
+Run only one Officer per data directory at a time. Officer takes an
+exclusive OS lock before loading the database. A second instance on the same
+database fails at startup. A database with multiple hard links is refused, and
+on Windows so is such a sidecar; remove the other links or replace the file with
+a copy. Mount the data directory into a container, never the database file
+alone: the journal and the lock live beside it. Connect clients to the running
+HTTP API or its
+`/mcp` endpoint. On Unix leave the hidden `.<database>.officer-lock` file in
+place. The OS releases ownership on exit, even after a crash. Other SQLite
+clients can still access the database. Writes wait up to five seconds for
+an ordinary SQLite lock before returning an internal error.
+
+At startup, non-release
 `serve` deletes every `<sqlite path>.non-release-*` entry except its own file
 and its SQLite sidecars. These files hold stored secrets. Starting `serve` of
 another commit deletes the copies of other commits, even the copy of a build
-that is still running. Only `serve` deletes old copies, and only at startup;
-`mcp` deletes nothing. A release build opens only the configured path and
+that is still running. A release build opens only the configured path and
 deletes no copies.
 
 When its own file is absent, non-release `serve` shows a database choice before
@@ -286,11 +307,6 @@ trading requires a separate panel confirmation; see [Trading](api.md#trading).
 For what answers before the database choice is ready, see
 [Mount points](api.md#mount-points).
 
-Non-release `mcp` refuses to start without its own file, reporting
-`non-release database "<path>" is missing: choose the database on the first
-screen of pit-officer serve`. Run `serve` of the same build with the same
-configured SQLite path and make the choice first.
-
 For non-release archive restrictions and restore summaries, see
 [Backups](api.md#backups).
 
@@ -301,11 +317,10 @@ The OpenPit SDK loads its native runtime once, at process start: the library
 variable is unset. Nothing later in the process can change it, so set the
 variable in the environment that starts `pit-officer`.
 
-`-runtime-library-path` does not choose the runtime. When it is set, `mcp` and
-`serve` compare it with the library the SDK reports it loaded - the flag's
-surrounding whitespace trimmed and its path cleaned, so `/a/b/` and `/a/b`
-match - and refuse to start, naming both, when they differ. The container image
-leaves both unset.
+`-runtime-library-path` checks the library the SDK loaded. When the flag is
+set, `serve` trims surrounding whitespace and cleans the path before comparing
+it to the loaded library's path. For example, `/a/b/` matches `/a/b`. A mismatch
+prevents startup and reports both paths. The container image leaves both unset.
 
 With `OPENPIT_RUNTIME_LIBRARY_PATH` unset, the SDK extracts its embedded runtime
 into the OS user cache directory, or into `OPENPIT_RUNTIME_CACHE_DIR` when that
@@ -394,6 +409,15 @@ Officer does not migrate and exits with an error naming the copy path.
 Non-release builds and new databases take no copy. Officer never deletes a
 copy; the panel lists copies for download and deletion. The volume must
 support hard links.
+
+There is no migration back. An earlier release does not refuse a database that a
+newer one has used: it may fail to start, or it ignores what only the newer one
+stores, such as archived accounts and short-sale proceeds. To go back, start the
+earlier release on a new, empty database and restore there the backup made
+before the upgrade. If Officer exits during that restore, start it again and
+check that the accounts are there. Leave the newer database as it is: it is the
+way forward again. For Docker, see
+[Upgrade Officer](quickstart.md#upgrade-officer).
 
 Startup refuses a database whose shared and application migration records
 disagree, either because it was

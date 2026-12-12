@@ -108,7 +108,7 @@ func TestTradingRoutesSuccess(t *testing.T) {
 		{"settings", "PUT", tradingPath + "/settings", `{"label":"Renamed","credentials":{ "key": "` + tradingSecret + `" }}`, snapshot, "settings", 200},
 		{"enabled", "PUT", tradingPath + "/enabled", `{"enabled":true}`, `{"enabled":true}`, "enabled", 200},
 		{"check", "POST", tradingPath + "/check", "", `{"check":{"venueIdentity":"venue-1","venueStatus":"ACTIVE"}}`, "check", 200},
-		{"instrument", "PUT", tradingPath + "/instruments", `{"externalSymbol":"AAPL","baseAsset":"AAPL","quoteAsset":"USD","enabled":true}`, snapshot, "instrument", 200},
+		{"instrument", "PUT", tradingPath + "/instruments?missingAsset=create", `{"externalSymbol":"AAPL","baseAsset":"AAPL","quoteAsset":"USD","enabled":true}`, snapshot, "instrument", 200},
 		{"delete-instrument", "DELETE", tradingPath + "/instruments?externalSymbol=AAPL", "", "", "delete-instrument", 204},
 		{"verify", "POST", tradingPath + "/verify-symbol", `{"externalSymbol":"AAPL"}`, `{"verification":{"supported":true,"exists":true,"tradable":true}}`, "verify", 200},
 		{"search", "POST", tradingPath + "/search-symbols", `{"query":"apple"}`, `{"supported":true,"matches":[{"symbol":"AAPL","tradable":true}]}`, "search", 200},
@@ -118,7 +118,7 @@ func TestTradingRoutesSuccess(t *testing.T) {
 		{"delete-access-group", "DELETE", tradingPath + "/access?accountGroup=desk", "", "", "delete-access", 204},
 		{"fee-account", "PUT", tradingPath + "/fee-account", `{"account":"acc-1"}`, snapshot, "fee-account", 200},
 		{"delete-fee-account", "DELETE", tradingPath + "/fee-account", "", "", "fee-account", 204},
-		{"destinations", "GET", "/accounts/acc-1/trading-destinations?mode=paper", "", `{"destinations":[{"connection":"connection-1","label":"Paper","provider":"alpaca","mode":"paper","enabled":false,"venueAccount":"","state":"stopped"}]}`, "destinations", 200},
+		{"destinations", "GET", "/accounts/acc-1/trading-destinations?mode=paper", "", `{"destinations":[{"volumeOrders":false,"connection":"connection-1","label":"Paper","provider":"alpaca","mode":"paper","enabled":false,"venueAccount":"","state":"stopped"}]}`, "destinations", 200},
 	} {
 		for _, mount := range []string{"/api/v1", "/app/api/v1"} {
 			t.Run(tc.name+mount, func(t *testing.T) {
@@ -240,10 +240,10 @@ func TestTradingRequiredFields(t *testing.T) {
 		{"POST", "/trading/connections", create, "mode"},
 		{"POST", "/trading/connections", create, "credentials"},
 		{"PUT", tradingPath + "/enabled", `{"enabled":true}`, "enabled"},
-		{"PUT", tradingPath + "/instruments", instrument, "externalSymbol"},
-		{"PUT", tradingPath + "/instruments", instrument, "baseAsset"},
-		{"PUT", tradingPath + "/instruments", instrument, "quoteAsset"},
-		{"PUT", tradingPath + "/instruments", instrument, "enabled"},
+		{"PUT", tradingPath + "/instruments?missingAsset=create", instrument, "externalSymbol"},
+		{"PUT", tradingPath + "/instruments?missingAsset=create", instrument, "baseAsset"},
+		{"PUT", tradingPath + "/instruments?missingAsset=create", instrument, "quoteAsset"},
+		{"PUT", tradingPath + "/instruments?missingAsset=create", instrument, "enabled"},
 		{"POST", tradingPath + "/verify-symbol", `{"externalSymbol":"AAPL"}`, "externalSymbol"},
 		{"POST", tradingPath + "/search-symbols", `{"query":"apple"}`, "query"},
 		{"PUT", tradingPath + "/access", `{"account":"acc-1"}`, "account"},
@@ -407,7 +407,7 @@ func TestTradingOptionalFieldsAndEmptyCollections(t *testing.T) {
 		`{"account":"","accountGroup":"desk","venueAccount":"sub-g","group":""},`+
 		`{"account":"acc-1","accountGroup":"","venueAccount":"sub-1","group":"desk"},`+
 		`{"account":"acc-2","accountGroup":"","venueAccount":"","group":""}]`, 1)
-	providers := `{"type":"alpaca","title":"Alpaca","executionPolicy":false,"venueAccounts":true,"verifiesSymbols":true,"searchesSymbols":true,"unlinkedFees":true,"liveOnly":false}`
+	providers := `{"type":"alpaca","title":"Alpaca","executionPolicy":false,"volumeOrders":false,"venueAccounts":true,"verifiesSymbols":true,"searchesSymbols":true,"unlinkedFees":true,"liveOnly":false}`
 	assertTradingJSON(t, rec, 200, `{"trading":{"providers":[`+providers+`],"connections":[`+expected+`]}}`)
 	svc.tradingStatus.Providers[0].LiveOnly = true
 	liveOnlyProviders := strings.Replace(providers, `"liveOnly":false`, `"liveOnly":true`, 1)
@@ -416,7 +416,7 @@ func TestTradingOptionalFieldsAndEmptyCollections(t *testing.T) {
 	svc.tradingStatus.Providers[0].LiveOnly = false
 	svc.tradingDestinations[0].State = "unavailable"
 	svc.tradingDestinations[0].Error = "keys unavailable"
-	assertTradingJSON(t, callTrading(t, svc, "/api/v1", "GET", "/accounts/acc-1/trading-destinations?mode=live", ""), 200, `{"destinations":[{"connection":"connection-1","label":"Paper","provider":"alpaca","mode":"paper","enabled":false,"venueAccount":"","state":"unavailable","error":"keys unavailable"}]}`)
+	assertTradingJSON(t, callTrading(t, svc, "/api/v1", "GET", "/accounts/acc-1/trading-destinations?mode=live", ""), 200, `{"destinations":[{"volumeOrders":false,"connection":"connection-1","label":"Paper","provider":"alpaca","mode":"paper","enabled":false,"venueAccount":"","state":"unavailable","error":"keys unavailable"}]}`)
 	svc.tradingVerification.Details = "listed"
 	assertTradingJSON(t, callTrading(t, svc, "/api/v1", "POST", tradingPath+"/verify-symbol", `{"externalSymbol":"AAPL"}`), 200, `{"verification":{"supported":true,"exists":true,"tradable":true,"details":"listed"}}`)
 	svc.tradingSearch.Matches[0] = trading.SymbolMatch{Symbol: "AAPL", Name: "Apple", Class: "equity", Exchange: "NASDAQ", Tradable: true}
@@ -464,7 +464,7 @@ func TestTradingSnapshotErrors(t *testing.T) {
 			svc := tradingFixture(t)
 			svc.tradingSnapshotErr = fmt.Errorf("snapshot failed: %w", domain.ErrUpstream)
 			rec := callTrading(t, svc, mount, "PUT", tradingPath+"/settings", `{"label":"Renamed"}`)
-			assertTradingJSON(t, rec, 502, `{"error":{"code":"upstream","message":"The provider couldn't complete the request. Check your provider access and the request, then try again."}}`)
+			assertTradingJSON(t, rec, 502, `{"error":{"code":"upstream","message":"The provider couldn't complete the request."}}`)
 			if strings.Join(svc.tradingCalls, ",") != "settings,get" || svc.tradingLabel != "Renamed" {
 				t.Fatalf("mutation did not precede the snapshot: calls=%v", svc.tradingCalls)
 			}
@@ -744,7 +744,7 @@ func TestOpenAPITradingContract(t *testing.T) {
 		"TradingCredentials:\n      type: object", "route:\n          type: object",
 		"enum: [acknowledged, refused, unknown]", "SendVenueOrderRequest:",
 		"SendVenueOrderResponse:", "required: [route]", "operationId: sendLiveOrder",
-		"enum: [paper, live]", "enum: [running, degraded, unavailable, stopped]",
+		"enum: [paper, live]", "enum: [connecting, running, degraded, unavailable, stopped]",
 		"non_release_confirmation_required",
 		"nonReleaseConfirmed:",
 		"NonReleaseConfirmationOrForeignRequestError:",

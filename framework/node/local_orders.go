@@ -18,6 +18,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -38,30 +39,30 @@ import (
 
 func recordOrderSubmissionWithAttestation(
 	ctx context.Context,
-	realm store.RealmStore,
+	journal store.TradingJournal,
 	o domain.Order,
 	submitted domain.OrderEvent,
 	apply func(domain.Order) (domain.OrderSettlement, error),
 	attest store.EventAttestor,
 ) (domain.Order, error) {
 	if attest == nil {
-		return realm.RecordOrderSubmission(ctx, o, submitted, apply)
+		return journal.RecordOrderSubmission(ctx, o, submitted, apply)
 	}
-	return realm.RecordOrderSubmissionWithAttestation(
+	return journal.RecordOrderSubmissionWithAttestation(
 		ctx, o, submitted, apply, attest,
 	)
 }
 
 func recordOrderSettlementWithAttestation(
 	ctx context.Context,
-	realm store.RealmStore,
+	journal store.TradingJournal,
 	st domain.OrderSettlement,
 	attest store.EventAttestor,
 ) (domain.ExternalID, error) {
 	if attest == nil {
-		return realm.RecordOrderSettlement(ctx, st)
+		return journal.RecordOrderSettlement(ctx, st)
 	}
-	return realm.RecordOrderSettlementWithAttestation(ctx, st, attest)
+	return journal.RecordOrderSettlementWithAttestation(ctx, st, attest)
 }
 
 var errOrderSubmissionChainAborted = errors.New(
@@ -101,7 +102,7 @@ func readOrderAccount(
 	if !ok {
 		return domain.Account{}, fmt.Errorf("read account block state: account %q: %w", code, domain.ErrNotFound)
 	}
-	return account, nil
+	return account, account.RequireActive()
 }
 
 func beginOrderSubmission(
@@ -110,6 +111,9 @@ func beginOrderSubmission(
 	draft domain.Order,
 	submitted domain.OrderEvent,
 	attest store.EventAttestor,
+	authorize OrderAuthorizer,
+	mode string,
+	caller domain.Caller,
 ) (*orderSubmissionBridge, domain.Order, error) {
 	started := make(chan domain.Order, 1)
 	bridge := &orderSubmissionBridge{
@@ -124,6 +128,16 @@ func beginOrderSubmission(
 		return nil, domain.Order{}, err
 	}
 	bridge.accountBlocked, bridge.accountIdentity = account.Blocked, account.EngineAccountID
+	var concrete domain.Order
+	if authorize != nil && attest != nil {
+		sign := attest
+		attest = func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+			if err := authorize(ctx, domain.AttestationRequestSubmit, mode, bridge.accountIdentity, concrete, caller); err != nil {
+				return domain.EventAttestation{}, false, err
+			}
+			return sign(ctx, event)
+		}
+	}
 	go func() {
 		order, err := recordOrderSubmissionWithAttestation(
 			ctx,
@@ -131,6 +145,12 @@ func beginOrderSubmission(
 			draft,
 			submitted,
 			func(persisted domain.Order) (domain.OrderSettlement, error) {
+				concrete = persisted
+				if authorize != nil {
+					if err := authorize(ctx, domain.AttestationRequestSubmit, mode, bridge.accountIdentity, persisted, caller); err != nil {
+						return domain.OrderSettlement{}, err
+					}
+				}
 				started <- persisted
 				select {
 				case settlement := <-bridge.settlement:
@@ -208,15 +228,19 @@ func validatePersistedOrderChainInput(
 		field = "amount value"
 	case persisted.Price != draft.Price:
 		field = "price"
+	case persisted.ReservedQuantity != draft.ReservedQuantity:
+		field = "reserved quantity"
+	case !bytes.Equal(persisted.Lock, draft.Lock):
+		field = "lock"
 	case persisted.DropCopy != draft.DropCopy:
 		field = "drop-copy mode"
 	default:
 		return nil
 	}
-	return fmt.Errorf(
-		"store: persisted order %s does not match chain input",
-		field,
-	)
+	return domain.Internal(fmt.Errorf(
+		"store: persisted order %s does not match chain input for order %s",
+		field, persisted.ExternalID,
+	))
 }
 
 type submitOrderChainState struct {
@@ -234,6 +258,7 @@ type submitImmediateChainState struct {
 	bridge              *orderSubmissionBridge
 	order               domain.Order
 	result              engine.ImmediateResult
+	reservationFields   []domain.AuditDetailField
 	preparation         engine.ImmediatePreparation
 	attest              store.EventAttestor
 	err                 error
@@ -243,6 +268,15 @@ type submitImmediateChainState struct {
 	heldReviewCompleted bool
 }
 
+func (s *submitImmediateChainState) acceptImmediate(preparation engine.ImmediatePreparation) (asyncengine.Decision, error) {
+	s.reservationFields, _, s.err = reportReservation(preparation.ExecutionReport, &s.order, true)
+	if s.err != nil {
+		return asyncengine.DecisionRollback, s.err
+	}
+	s.preparation = preparation
+	return asyncengine.DecisionCommit, nil
+}
+
 // SubmitOrder runs pre-trade and caller persistence in one account chain and
 // one store transaction. On accept it records pre_trade_accepted and committed,
 // persists the lock, engine opening leaves, balance outcomes, and committed
@@ -250,26 +284,31 @@ type submitImmediateChainState struct {
 // review it commits the reservation when held, leaving the funds held while
 // awaiting review; otherwise it rolls the reservation back. It records
 // pre_trade_review with awaiting_review status, audits the decision, and
-// returns Reviews through SubmitOrderWithAttestation. missing decides whether
+// returns the recorded review marks. missing decides whether
 // an order for an account Officer does not know yet registers that account or
 // is rejected.
 func (n *localNode) SubmitOrder(
-	ctx context.Context, o domain.Order,
-	missing domain.MissingAccountPolicy, caller domain.Caller,
-) (domain.Order, error) {
-	order, _, err := n.submitOrder(ctx, o, missing, caller, nil, nil)
-	return order, err
-}
-
-func (n *localNode) SubmitOrderWithAttestation(
-	ctx context.Context,
-	o domain.Order,
-	missing domain.MissingAccountPolicy,
-	caller domain.Caller,
-	destination *domain.TradingDestination,
-	attestFor func(domain.Order, engine.OrderResult) store.EventAttestor,
-) (domain.Order, engine.OrderResult, error) {
-	return n.submitOrder(ctx, o, missing, caller, destination, attestFor)
+	ctx context.Context, _ MutationKey, o domain.Order, missing domain.MissingAccountPolicy,
+	caller domain.Caller, destination *domain.TradingDestination,
+) (OrderOutcome, error) {
+	var factory OrderAttestor
+	if !o.DropCopy {
+		var err error
+		factory, err = n.prepareAttestation(ctx, OrderOperation{
+			RequestType: domain.AttestationRequestSubmit, Mode: domain.SubmitModeHold, Caller: caller, Order: o.ExternalID,
+		})
+		if err != nil {
+			return OrderOutcome{}, err
+		}
+	}
+	var recorded *domain.OrderEvent
+	attest := factory.captureEvent(domain.AttestationRequestSubmit, &recorded)
+	order, decision, err := n.submitOrder(ctx, o, missing, caller, destination, attest.hold())
+	if err != nil {
+		return OrderOutcome{}, err
+	}
+	return OrderOutcome{Order: order, AttestedEvent: recorded, Verdict: decision.Verdict,
+		Rejects: decision.Rejects, Reviews: decision.Reviews}, nil
 }
 
 func (n *localNode) submitOrder(
@@ -282,6 +321,12 @@ func (n *localNode) submitOrder(
 ) (resultOrder domain.Order, resultDecision engine.OrderResult, resultErr error) {
 	ctx, finish := PostCommitNotifications(ctx)
 	defer n.finishSubmitReviewNotifications(ctx, finish, &resultOrder, &resultDecision.Reviews, caller, &resultErr)
+	if err := n.authorizeOrder(ctx, domain.AttestationRequestSubmit, domain.SubmitModeHold, o, caller); err != nil {
+		return domain.Order{}, engine.OrderResult{}, err
+	}
+	if err := o.ValidateDecimalTexts(); err != nil {
+		return domain.Order{}, engine.OrderResult{}, err
+	}
 	// Resolve the account and register both order assets before the chain source
 	// is converted to its stable SDK identifiers.
 	if err := n.ensureAccountAndAssetsRegisteredExclusive(
@@ -296,6 +341,9 @@ func (n *localNode) submitOrder(
 	}
 	defer done()
 
+	if err := n.rejectArchivedAccount(ctx, o.Account); err != nil {
+		return domain.Order{}, engine.OrderResult{}, err
+	}
 	draft := submittedOrderDraft(o, caller)
 	source, err := eng.OrderModel(draft, engine.ReviewFlags{})
 	if err != nil {
@@ -324,8 +372,14 @@ func (n *localNode) submitOrder(
 			return nil, state.err
 		}
 		state.ctx = context.WithoutCancel(state.ctx)
+		duplicates, checkErr := n.duplicateOrderRejects(state.ctx, draft)
+		if checkErr != nil {
+			state.err = checkErr
+			return nil, checkErr
+		}
 		bridge, persisted, beginErr := beginOrderSubmission(
-			state.ctx, n.realm, draft, submitted, attestSubmitted,
+			state.ctx, n.realm, draft, submitted, attestSubmitted, n.orderAuthorizer,
+			domain.SubmitModeHold, caller,
 		)
 		if beginErr != nil {
 			state.err = beginErr
@@ -340,6 +394,14 @@ func (n *localNode) submitOrder(
 		}
 		state.bridge = bridge
 		state.order = persisted
+		if len(duplicates) != 0 {
+			state.result = engine.OrderResult{Verdict: domain.VerdictReject, Rejects: duplicates}
+			if attestFor != nil {
+				state.attest = attestFor(state.order, state.result)
+			}
+			state.order, state.err = n.recordDuplicateOrder(state.ctx, bridge, persisted, duplicates, caller)
+			return nil, state.err
+		}
 		return state, nil
 	}
 	builder := asyncengine.Chain(source, begin)
@@ -487,6 +549,9 @@ func (n *localNode) submitOrder(
 		return nil
 	})
 	_, chainErr := runner.Run(ctx, eng.AsyncEngine()).Await(context.Background())
+	if errors.Is(state.err, errDuplicateOrderRejected) && errors.Is(chainErr, errDuplicateOrderRejected) {
+		return state.order, state.result, nil
+	}
 	if runErr := accountChainRunError(
 		"submit order", state.err, chainErr,
 	); runErr != nil {
@@ -653,6 +718,12 @@ func openingLeavesFromOutcomes(
 				order.Side,
 			)
 		}
+		if order.BaseAsset == order.QuoteAsset {
+			if outcome.BaseQuantity == "" {
+				return "", fmt.Errorf("engine: missing same-asset reservation base quantity")
+			}
+			candidate = outcome.BaseQuantity
+		}
 		if candidate == "" {
 			continue
 		}
@@ -812,21 +883,27 @@ var errImmediateHeldReviewCompleted = errors.New("immediate held review complete
 // without a hold.
 // missing is handled as in SubmitOrder. The backend audits the issued approval.
 func (n *localNode) SubmitImmediate(
-	ctx context.Context, o domain.Order,
-	missing domain.MissingAccountPolicy, caller domain.Caller,
-) (domain.Order, engine.ImmediateResult, error) {
-	return n.submitImmediate(ctx, o, missing, caller, nil, nil)
-}
-
-func (n *localNode) SubmitImmediateWithAttestation(
-	ctx context.Context,
-	o domain.Order,
-	missing domain.MissingAccountPolicy,
-	caller domain.Caller,
-	destination *domain.TradingDestination,
-	attestFor func(domain.Order, engine.ImmediateResult) store.EventAttestor,
-) (domain.Order, engine.ImmediateResult, error) {
-	return n.submitImmediate(ctx, o, missing, caller, destination, attestFor)
+	ctx context.Context, _ MutationKey, o domain.Order, missing domain.MissingAccountPolicy,
+	caller domain.Caller, destination *domain.TradingDestination,
+) (OrderOutcome, engine.ImmediateResult, error) {
+	var factory OrderAttestor
+	if !o.DropCopy {
+		var err error
+		factory, err = n.prepareAttestation(ctx, OrderOperation{
+			RequestType: domain.AttestationRequestSubmit, Mode: domain.SubmitModeImmediate, Caller: caller, Order: o.ExternalID,
+		})
+		if err != nil {
+			return OrderOutcome{}, engine.ImmediateResult{}, err
+		}
+	}
+	var recorded *domain.OrderEvent
+	attest := factory.captureEvent(domain.AttestationRequestSubmit, &recorded)
+	order, decision, err := n.submitImmediate(ctx, o, missing, caller, destination, attest.immediate())
+	if err != nil {
+		return OrderOutcome{}, engine.ImmediateResult{}, err
+	}
+	return OrderOutcome{Order: order, AttestedEvent: recorded, Verdict: decision.Verdict,
+		Rejects: decision.Rejects, Reviews: decision.Reviews}, decision, nil
 }
 
 func (n *localNode) submitImmediate(
@@ -847,6 +924,12 @@ func (n *localNode) submitImmediate(
 				"submit immediate: price is required because an immediate "+
 					"order settles at its own price and a market order has none")
 	}
+	if err := n.authorizeOrder(ctx, domain.AttestationRequestSubmit, domain.SubmitModeImmediate, o, caller); err != nil {
+		return domain.Order{}, engine.ImmediateResult{}, err
+	}
+	if err := o.ValidateDecimalTexts(); err != nil {
+		return domain.Order{}, engine.ImmediateResult{}, err
+	}
 	// Resolve the account and register both order assets before converting the
 	// chain source (see SubmitOrder).
 	if err := n.ensureAccountAndAssetsRegisteredExclusive(
@@ -861,6 +944,9 @@ func (n *localNode) submitImmediate(
 	}
 	defer done()
 
+	if err := n.rejectArchivedAccount(ctx, o.Account); err != nil {
+		return domain.Order{}, engine.ImmediateResult{}, err
+	}
 	draft := submittedOrderDraft(o, caller)
 	source, err := eng.OrderModel(draft, engine.ReviewFlags{})
 	if err != nil {
@@ -887,8 +973,14 @@ func (n *localNode) submitImmediate(
 			return nil, state.err
 		}
 		state.ctx = context.WithoutCancel(state.ctx)
+		duplicates, checkErr := n.duplicateOrderRejects(state.ctx, draft)
+		if checkErr != nil {
+			state.err = checkErr
+			return nil, checkErr
+		}
 		bridge, persisted, beginErr := beginOrderSubmission(
-			state.ctx, n.realm, draft, submitted, attestSubmitted,
+			state.ctx, n.realm, draft, submitted, attestSubmitted, n.orderAuthorizer,
+			domain.SubmitModeImmediate, caller,
 		)
 		if beginErr != nil {
 			state.err = beginErr
@@ -901,8 +993,21 @@ func (n *localNode) submitImmediate(
 			state.err = fmt.Errorf("submit immediate: %w", validateErr)
 			return nil, state.err
 		}
+		if validateErr := validateImmediateOrder(persisted, false); validateErr != nil {
+			bridge.abortAndWait()
+			state.err = fmt.Errorf("submit immediate: %w", validateErr)
+			return nil, state.err
+		}
 		state.bridge = bridge
 		state.order = persisted
+		if len(duplicates) != 0 {
+			state.result = engine.ImmediateResult{Verdict: domain.VerdictReject, Rejects: duplicates}
+			if attestFor != nil {
+				state.attest = attestFor(state.order, state.result)
+			}
+			state.order, state.err = n.recordDuplicateOrder(state.ctx, bridge, persisted, duplicates, caller)
+			return nil, state.err
+		}
 		return state, nil
 	}
 	builder := asyncengine.Chain(source, begin)
@@ -974,8 +1079,7 @@ func (n *localNode) submitImmediate(
 						)
 						return asyncengine.DecisionRollback, state.err
 					}
-					state.preparation = preparation
-					return asyncengine.DecisionCommit, nil
+					return state.acceptImmediate(preparation)
 				},
 			},
 		)
@@ -999,6 +1103,7 @@ func (n *localNode) submitImmediate(
 					}
 					switch preparation.Verdict {
 					case domain.VerdictAccept:
+						return state.acceptImmediate(preparation)
 					case domain.VerdictReview:
 						state.result = engine.ImmediateResult{
 							Verdict: preparation.Verdict, Reviews: preparation.Reviews,
@@ -1033,8 +1138,6 @@ func (n *localNode) submitImmediate(
 						state.err = fmt.Errorf("submit immediate: unknown reservation verdict %q", preparation.Verdict)
 						return asyncengine.DecisionRollback, state.err
 					}
-					state.preparation = preparation
-					return asyncengine.DecisionCommit, nil
 				},
 			},
 		)
@@ -1116,7 +1219,7 @@ func (n *localNode) submitImmediate(
 		_ context.Context, state *submitImmediateChainState,
 	) error {
 		state.err = n.auditImmediateSubmission(
-			state.ctx, o.Account, state.order, state.result, caller,
+			state.ctx, o.Account, state.order, state.result, state.reservationFields, caller,
 			state.bridge.accountIdentity, submissionAuditAction(state.order),
 		)
 		return state.err
@@ -1144,6 +1247,9 @@ func (n *localNode) submitImmediate(
 		return nil
 	})
 	_, chainErr := runner.Run(ctx, eng.AsyncEngine()).Await(context.Background())
+	if errors.Is(state.err, errDuplicateOrderRejected) && errors.Is(chainErr, errDuplicateOrderRejected) {
+		return state.order, state.result, nil
+	}
 	if state.heldReviewCompleted && errors.Is(chainErr, errImmediateHeldReviewCompleted) {
 		return state.order, state.result, nil
 	}
@@ -1160,6 +1266,7 @@ func (n *localNode) auditImmediateSubmission(
 	account domain.AccountID,
 	order domain.Order,
 	result engine.ImmediateResult,
+	fields []domain.AuditDetailField,
 	caller domain.Caller,
 	identity domain.EngineAccountID,
 	action domain.AuditAction,
@@ -1178,8 +1285,6 @@ func (n *localNode) auditImmediateSubmission(
 			fmt.Errorf("immediate execution report missing"),
 		)
 	}
-	// The adapter-built report request carries the reservation remainder sent
-	// to the SDK.
 	reported := executionReportInputFromRequest(*result.ExecutionReport)
 	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action:          domain.AuditActionExecutionReport,
@@ -1187,9 +1292,8 @@ func (n *localNode) auditImmediateSubmission(
 		AccountIdentity: identity,
 		Detail: executionReportDetail(
 			reported,
-			reported.LeavesQuantity,
 			domain.OrderStatusFilled,
-			len(result.Blocks),
+			len(result.Blocks), fields...,
 		),
 	}); err != nil {
 		return n.fatalPostEnginePersistence(
@@ -1257,18 +1361,20 @@ func chainRootCause(err error) error {
 // ConfirmOrder records a history-only confirmation for an untouched workflow
 // order. It never calls the engine or changes the order, lock, or balances.
 func (n *localNode) ConfirmOrder(
-	ctx context.Context, order domain.ExternalID, caller domain.Caller,
-) (domain.Order, error) {
-	return n.confirmOrder(ctx, order, caller, nil)
-}
-
-func (n *localNode) ConfirmOrderWithAttestation(
-	ctx context.Context,
-	order domain.ExternalID,
-	caller domain.Caller,
-	attest store.EventAttestor,
-) (domain.Order, error) {
-	return n.confirmOrder(ctx, order, caller, attest)
+	ctx context.Context, _ MutationKey, order domain.ExternalID, caller domain.Caller,
+) (OrderOutcome, error) {
+	var recorded *domain.OrderEvent
+	attest, err := n.storedAttestor(ctx, OrderOperation{
+		RequestType: domain.AttestationRequestConfirm, Caller: caller, Order: order,
+	}, &recorded)
+	if err != nil {
+		return OrderOutcome{}, err
+	}
+	stored, err := n.confirmOrder(ctx, order, caller, attest, &recorded)
+	if err != nil {
+		return OrderOutcome{}, err
+	}
+	return OrderOutcome{Order: stored, AttestedEvent: recorded}, err
 }
 
 func (n *localNode) confirmOrder(
@@ -1276,8 +1382,9 @@ func (n *localNode) confirmOrder(
 	order domain.ExternalID,
 	caller domain.Caller,
 	attest store.EventAttestor,
+	recorded **domain.OrderEvent,
 ) (domain.Order, error) {
-	routeDetail, err := n.realm.GetOrder(ctx, order)
+	route, err := n.routeOrder(ctx, order, domain.AttestationRequestConfirm, caller)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("get order: %w", err)
 	}
@@ -1293,16 +1400,16 @@ func (n *localNode) confirmOrder(
 		confirmed domain.Order
 		err       error
 	}
-	account, found, err := n.realm.GetAccount(ctx, routeDetail.Order.Account)
+	account, found, err := n.realm.GetAccount(ctx, route.Account)
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("read account for confirmation: %w", err)
 	}
 	if !found {
 		return domain.Order{}, fmt.Errorf(
-			"account %q: %w", routeDetail.Order.Account, domain.ErrNotFound,
+			"account %q: %w", route.Account, domain.ErrNotFound,
 		)
 	}
-	source, err := eng.AccountID(routeDetail.Order.Account)
+	source, err := eng.AccountID(route.Account)
 	if err != nil {
 		return domain.Order{}, err
 	}
@@ -1366,18 +1473,19 @@ func (n *localNode) confirmOrder(
 			state.err = err
 			return err
 		}
-		events, err := n.realm.ListOrderEvents(state.ctx, order)
-		if err != nil {
-			state.err = fmt.Errorf("list order events: %w", err)
-			return state.err
-		}
+		events := detail.Events
 		if err := requireNoExecutionReportActivity(order, events); err != nil {
 			state.err = err
 			return err
 		}
-		if orderEventExists(events, domain.OrderEventConfirmed) {
-			state.confirmed = detail.Order
-			return nil
+		for _, event := range events {
+			if event.Type == domain.OrderEventConfirmed {
+				if event.Attestation != nil {
+					*recorded = &event
+				}
+				state.confirmed = detail.Order
+				return nil
+			}
 		}
 		if _, err := recordOrderSettlementWithAttestation(
 			state.ctx,
@@ -1421,26 +1529,28 @@ func (n *localNode) confirmOrder(
 }
 
 // CancelOrder forwards a terminal execution report for an untouched workflow
-// order. Caller leaves update history when supplied; the engine receives the
-// order's own recorded reservation remainder. The stored engine lock is
-// restored.
+// order with its stored lock. Caller leaves update history when supplied. For
+// quantity orders, the SDK receives the stored base reserve. For volume
+// orders, it receives the quote budget left after recorded trades, capped by
+// the stored base reserve at the lock price.
 func (n *localNode) CancelOrder(
-	ctx context.Context,
+	ctx context.Context, _ MutationKey,
 	order domain.ExternalID,
-	leavesQuantity string,
+	leavesQuantity, reason string,
 	caller domain.Caller,
-) (domain.Order, engine.ExecutionReportResult, error) {
-	return n.cancelOrder(ctx, order, leavesQuantity, caller, nil)
-}
-
-func (n *localNode) CancelOrderWithAttestation(
-	ctx context.Context,
-	order domain.ExternalID,
-	leavesQuantity string,
-	caller domain.Caller,
-	attest store.EventAttestor,
-) (domain.Order, engine.ExecutionReportResult, error) {
-	return n.cancelOrder(ctx, order, leavesQuantity, caller, attest)
+) (OrderOutcome, engine.ExecutionReportResult, error) {
+	var recorded *domain.OrderEvent
+	attest, err := n.storedAttestor(ctx, OrderOperation{
+		RequestType: domain.AttestationRequestCancel, Caller: caller, Order: order, Reason: reason,
+	}, &recorded)
+	if err != nil {
+		return OrderOutcome{}, engine.ExecutionReportResult{}, err
+	}
+	stored, result, err := n.cancelOrder(ctx, order, leavesQuantity, caller, attest)
+	if err != nil {
+		return OrderOutcome{}, engine.ExecutionReportResult{}, err
+	}
+	return OrderOutcome{Order: stored, AttestedEvent: recorded}, result, err
 }
 
 func (n *localNode) cancelOrder(
@@ -1451,7 +1561,7 @@ func (n *localNode) cancelOrder(
 	attest store.EventAttestor,
 ) (domain.Order, engine.ExecutionReportResult, error) {
 	ctx = context.WithoutCancel(ctx)
-	routeDetail, err := n.realm.GetOrder(ctx, order)
+	route, err := n.routeOrder(ctx, order, domain.AttestationRequestCancel, caller)
 	if err != nil {
 		return domain.Order{}, engine.ExecutionReportResult{}, fmt.Errorf(
 			"get order: %w", err,
@@ -1462,21 +1572,24 @@ func (n *localNode) cancelOrder(
 		return domain.Order{}, engine.ExecutionReportResult{}, err
 	}
 	defer done()
-	source, err := eng.AccountID(routeDetail.Order.Account)
+	source, err := eng.AccountID(route.Account)
 	if err != nil {
 		return domain.Order{}, engine.ExecutionReportResult{}, err
 	}
 	operation := cancelReportOperation{
 		name: "cancellation",
 		prepare: func() (domain.Order, error) {
-			detail, err := n.realm.GetOrder(ctx, order)
+			current, err := n.realm.GetOrderState(ctx, order)
 			if err != nil {
 				return domain.Order{}, fmt.Errorf("get order: %w", err)
 			}
-			if err := domain.RequireOrderModifiable(detail.Order.Status, false); err != nil {
+			if current.Account != route.Account {
+				return domain.Order{}, fmt.Errorf("order %q account changed from %q to %q", order, route.Account, current.Account)
+			}
+			if err := domain.RequireOrderModifiable(current.Status, false); err != nil {
 				return domain.Order{}, err
 			}
-			return detail.Order, nil
+			return current, nil
 		},
 		audit: func(state *executionReportChainState) store.AuditEntry {
 			return store.AuditEntry{
@@ -1484,13 +1597,12 @@ func (n *localNode) cancelOrder(
 				Account:         state.in.Account,
 				AccountIdentity: domain.EngineAccountID(source.Handle()),
 				Detail: executionReportDetail(
-					state.in, state.reservationRemainder,
-					domain.OrderStatusCancelled, len(state.result.Blocks),
+					state.in, domain.OrderStatusCancelled, len(state.result.Blocks), state.reservationFields...,
 				),
 			}
 		},
 	}
-	return n.cancelOrderReport(ctx, eng, source, routeDetail.Order.Account,
+	return n.cancelOrderReport(ctx, eng, source, route.Account,
 		order, leavesQuantity, caller, attest, operation)
 }
 
@@ -1539,7 +1651,6 @@ func (n *localNode) cancelOrderReport(
 			QuoteAsset:     stored.QuoteAsset,
 			Side:           stored.Side,
 			LeavesQuantity: leavesQuantity,
-			Lock:           append([]byte(nil), stored.Lock...),
 			OrderStatus:    domain.OrderStatusCancelled,
 		}
 		if _, err := domain.ExecutionReportRequiresEngine(state.in); err != nil {
@@ -1548,18 +1659,12 @@ func (n *localNode) cancelOrderReport(
 			)
 			return nil, state.err
 		}
-		state.reservationRemainder, err = executionReservedQuantity(
-			state.in, domain.OrderDetail{Order: stored},
-		)
-		if err != nil {
-			state.err = fmt.Errorf(
-				"build %s reservation remainder: %w", operation.name, domain.Internal(err),
-			)
-			return nil, state.err
+		if err := validateReportOrder(stored, "", false); err != nil {
+			state.err = err
+			return nil, err
 		}
-		state.request = domain.ExecutionReportRequestFromInput(state.in)
 		state.report, err = eng.ExecutionReportModel(
-			state.in, state.reservationRemainder,
+			state.in, domain.OrderDetail{Order: stored},
 		)
 		if err != nil {
 			state.err = fmt.Errorf(
@@ -1567,6 +1672,8 @@ func (n *localNode) cancelOrderReport(
 			)
 			return nil, state.err
 		}
+		state.in.Lock = append([]byte(nil), stored.Lock...)
+		state.request = domain.ExecutionReportRequestFromInput(state.in)
 		return state, nil
 	}
 	persist := func(state *executionReportChainState) error {
@@ -1578,7 +1685,7 @@ func (n *localNode) cancelOrderReport(
 		persistence := stampExecutionReportPersistence(
 			*state.result.Persistence, caller, state.request,
 		)
-		reservedQuantity, err := reservationAfterOutcomes(state.order, persistence.Balances)
+		reservedQuantity, err := reservationAfterOutcomes(state.order, persistence, state.consumesReservation)
 		if err != nil {
 			return n.fatalPostEnginePersistence("record "+operation.name+" reservation", account, err)
 		}
@@ -1654,15 +1761,6 @@ func requireNoExecutionReportActivity(
 	return nil
 }
 
-func orderEventExists(events []domain.OrderEvent, eventType domain.OrderEventType) bool {
-	for _, event := range events {
-		if event.Type == eventType {
-			return true
-		}
-	}
-	return false
-}
-
 func submittedOrderDraft(o domain.Order, caller domain.Caller) domain.Order {
 	o.Source = caller.Source
 	o.Principal = caller.Principal
@@ -1710,7 +1808,7 @@ func immediateAcceptedSettlement(
 		),
 	)
 	events = append(events, persistence.Events...)
-	reservedQuantity, err := reservationAfterOutcomes(order, persistence.Balances)
+	reservedQuantity, err := reservationAfterOutcomes(order, persistence, false)
 	if err != nil {
 		return domain.OrderSettlement{}, err
 	}
@@ -1753,36 +1851,16 @@ func executionReportInputFromRequest(
 	}
 }
 
-// ensureAutoCreatedAssets creates and publishes missing base and quote assets,
-// then reports whether either was newly created.
-func (n *localNode) ensureAutoCreatedAssets(
-	ctx context.Context, baseAsset string, quoteAsset string,
-	operation string, caller domain.Caller,
-) (bool, error) {
-	created := false
-	for _, code := range []string{baseAsset, quoteAsset} {
-		if code == "" {
-			continue
-		}
-		assetCreated, err := n.ensureAutoCreatedAsset(ctx, code, operation, caller)
-		if err != nil {
-			return false, err
-		}
-		created = created || assetCreated
-	}
-	return created, nil
-}
-
-func (n *localNode) ensureAutoCreatedAsset(
-	ctx context.Context, code string, operation string, caller domain.Caller,
-) (bool, error) {
+func (n *localNode) publishMissingAsset(
+	ctx context.Context, code string, operation string, caller domain.Caller, reason domain.AuditDetailCode,
+) error {
 	if _, ok, err := n.realm.GetAsset(ctx, code); err != nil {
-		return false, fmt.Errorf("read asset for %s: %w", operation, err)
+		return fmt.Errorf("read asset for %s: %w", operation, err)
 	} else if ok {
-		return false, nil
+		return nil
 	}
 	if err := domain.ValidateAsset(code); err != nil {
-		return false, err
+		return err
 	}
 	resolver := n.currentEngine()
 	if err := n.realm.CreateAssetClass(ctx, domain.AssetClass{
@@ -1790,17 +1868,21 @@ func (n *localNode) ensureAutoCreatedAsset(
 		Title: autoCreatedAssetClassTitle,
 		Notes: autoCreatedAssetClassNotes,
 	}); err != nil && !errors.Is(err, domain.ErrAlreadyExists) {
-		return false, fmt.Errorf("create auto-created asset class: %w", err)
+		return fmt.Errorf("create auto-created asset class: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx)
 	asset, err := n.realm.CreateAsset(ctx, domain.Asset{
 		Code:       code,
 		AssetClass: autoCreatedAssetClassCode,
 	})
 	if err != nil {
 		if errors.Is(err, domain.ErrAlreadyExists) {
-			return false, nil
+			return nil
 		}
-		return false, fmt.Errorf("create auto-created asset %s: %w", code, err)
+		return fmt.Errorf("create auto-created asset %s: %w", code, err)
 	}
 	if err := resolver.AddAssetResolverEntry(asset); err != nil {
 		return n.rollbackAutoCreatedAssetPublication(
@@ -1809,34 +1891,34 @@ func (n *localNode) ensureAutoCreatedAsset(
 			fmt.Errorf("publish auto-created asset for %s: %w", operation, err),
 		)
 	}
-	if err := n.audit(context.WithoutCancel(ctx), caller, store.AuditEntry{
+	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action: domain.AuditActionCreateAsset,
 		Asset:  code,
-		Detail: domain.NewAuditDetail(domain.AuditDetailAutoCreateAsset, domain.AuditDetailParams{
+		Detail: domain.NewAuditDetail(reason, domain.AuditDetailParams{
 			"asset":     code,
 			"operation": operation,
 		}),
 	}); err != nil {
-		return false, n.fatalPostEngineAuditByCode(
+		return n.fatalPostEngineAuditByCode(
 			"audit auto-created asset", "asset", asset.Code,
 			fmt.Errorf("audit auto-created asset: %w", err),
 		)
 	}
-	return true, nil
+	return nil
 }
 
 func (n *localNode) rollbackAutoCreatedAssetPublication(
 	ctx context.Context,
 	asset domain.Asset,
 	cause error,
-) (bool, error) {
+) error {
 	durableCtx := context.WithoutCancel(ctx)
 	if err := n.realm.DeleteAsset(durableCtx, asset.Code, false); err == nil {
 		// The auto-create store write already committed before publication failed,
 		// so this is a post-commit failure even though the rollback restored a
 		// consistent state: ErrAlreadyExists from the resolver describes an internal
 		// store/engine desync, not something the caller did wrong.
-		return false, internalPostCommitNodeMutationError(cause)
+		return internalPostCommitNodeMutationError(cause)
 	} else {
 		reconcileErr := n.rebuildEngineFromStore(durableCtx)
 		combined := errors.Join(
@@ -1844,7 +1926,7 @@ func (n *localNode) rollbackAutoCreatedAssetPublication(
 			fmt.Errorf("rollback auto-created asset %q: %w", asset.Code, err),
 			reconcileErr,
 		)
-		return false, n.fatalPostEngineAuditByCode(
+		return n.fatalPostEngineAuditByCode(
 			"rollback auto-created asset publication",
 			"asset",
 			asset.Code,

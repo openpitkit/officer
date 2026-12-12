@@ -60,7 +60,7 @@ type backupRestoreTestNode struct {
 }
 
 func (n *backupRestoreTestNode) ExportBackup(
-	context.Context, backup.Scope, domain.Caller,
+	context.Context, node.MutationKey, backup.Scope, domain.Caller,
 ) (backup.Archive, error) {
 	n.exportCalls++
 	return backup.Archive{}, nil
@@ -173,7 +173,7 @@ func (n *backupRestoreTestNode) ListMarketDataInstruments(
 }
 
 func (n *backupRestoreTestNode) RestoreBackup(
-	_ context.Context,
+	_ context.Context, _ node.MutationKey,
 	archive backup.Archive,
 	opts backup.RestoreOptions,
 	_ domain.Caller,
@@ -222,7 +222,7 @@ func (n *backupRestoreTestNode) RestoreBackup(
 }
 
 func (n *backupRestoreTestNode) ResetDatabase(
-	context.Context, domain.Caller,
+	context.Context, node.MutationKey, domain.Caller,
 ) (marketdata.Sink, error) {
 	if n.operationCalls != nil {
 		*n.operationCalls = append(*n.operationCalls, "node.reset")

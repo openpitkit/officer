@@ -19,7 +19,6 @@ package trading
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -36,6 +35,8 @@ import (
 	"go.openpit.dev/officer/internal/openalgo"
 )
 
+const openAlgoStrategy = "Pit Officer"
+
 var (
 	_ fwtrading.Connector        = (*openAlgoConnector)(nil)
 	_ health.StatusReporting     = (*openAlgoConnector)(nil)
@@ -51,7 +52,7 @@ type openAlgoConnector struct {
 	client       *openalgo.Client
 	mode         domain.TradingMode
 	url          string
-	redact       *strings.Replacer
+	redact       *secret.Redactor
 	wsURL        string
 	apiKey       string
 	closedMu     sync.Mutex
@@ -103,8 +104,8 @@ type openAlgoOrderInput struct {
 }
 
 func openAlgoOrder(order fwtrading.Order) (openAlgoOrderInput, error) {
-	var route map[string]string
-	if json.Unmarshal([]byte(order.Route), &route) != nil || len(route) != 1 ||
+	route, ok := decodeRoute[string](order.Route)
+	if !ok || len(route) != 1 ||
 		(route["product"] != "CNC" && route["product"] != "MIS") {
 		return openAlgoOrderInput{}, fmt.Errorf("%w: OpenAlgo route requires product CNC or MIS", fwtrading.ErrRejected)
 	}
@@ -137,7 +138,7 @@ func openAlgoOrder(order fwtrading.Order) (openAlgoOrderInput, error) {
 	input := openAlgoOrderInput{
 		quantity: quantity,
 		request: openalgo.PlaceOrderRequest{
-			Strategy: "Pit Officer", Symbol: instrument.Symbol, Exchange: instrument.Exchange,
+			Strategy: openAlgoStrategy, Symbol: instrument.Symbol, Exchange: instrument.Exchange,
 			Action: action, Product: route["product"], Quantity: quantity.String(),
 			PriceType: "MARKET",
 		},
@@ -202,11 +203,11 @@ func (c *openAlgoConnector) PreCheck(ctx context.Context, order fwtrading.Order)
 		}
 		return err
 	}
-	lot, err := decimal.NewFromString(string(info.LotSize))
+	lot, err := domain.ParseEngineDecimal(string(info.LotSize))
 	if err != nil || !lot.IsPositive() {
 		return errors.New("openalgo: venue lot size must be a positive decimal")
 	}
-	tick, err := decimal.NewFromString(string(info.TickSize))
+	tick, err := domain.ParseEngineDecimal(string(info.TickSize))
 	if err != nil || !tick.IsPositive() {
 		return errors.New("openalgo: venue tick size must be a positive decimal")
 	}
@@ -290,7 +291,7 @@ func (c *openAlgoConnector) Lookup(ctx context.Context, ref fwtrading.OrderRef) 
 		})
 		return fwtrading.Snapshot{}, true, fmt.Errorf("openalgo: lookup requires a venue order id: %w", domain.ErrUpstream)
 	}
-	status, err := c.client.OrderStatus(ctx, ref.VenueOrderID)
+	status, err := c.client.OrderStatus(ctx, ref.VenueOrderID, openAlgoStrategy)
 	if err != nil {
 		if errors.Is(err, openalgo.ErrInvalidResponse) {
 			c.reportLookupDiagnostic(ref, venueLookupUnparsable("OpenAlgo returned an order status Officer cannot read."))

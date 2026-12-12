@@ -97,7 +97,7 @@ func TestUpdateAccountRenamesIdentityWithDependentsAndImmutableAudit(t *testing.
 		t.Fatalf("NewLocalNode: %v", err)
 	}
 	t.Cleanup(func() { _ = n.Close() })
-	signer, err := appsigning.New(realm)
+	signer, err := appsigning.New(ctx, realm)
 	if err != nil {
 		t.Fatalf("signing.New: %v", err)
 	}

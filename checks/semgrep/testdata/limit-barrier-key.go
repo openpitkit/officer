@@ -2870,7 +2870,7 @@ func persistedLimit[Limit domain.KeyedLimit](
 	return limit, nil
 }
 
-// Negative source: framework/node/local_restore_online.go:343.
+// Negative source: framework/domain/limit_key.go:43.
 // ok: limit-key-literal, limit-target-literal, limit-key-string-join, limit-key-axis-compare, limit-key-sql
 func limitMap[Limit domain.KeyedLimit](limits []Limit) (map[domain.LimitKey]Limit, error) {
 	// ok: limit-key-literal, limit-target-literal, limit-key-string-join, limit-key-axis-compare, limit-key-sql

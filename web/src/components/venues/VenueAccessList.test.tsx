@@ -25,7 +25,11 @@ import {
   VenueAccessList,
   type VenueAccessListProps,
 } from "@/components/venues";
-import { AUTOCOMPLETE_SUGGESTION_LIMIT } from "@/framework";
+import {
+  allowAllAuth,
+  AUTOCOMPLETE_SUGGESTION_LIMIT,
+  AuthProvider,
+} from "@/framework";
 import i18n from "@/i18n";
 import {
   readStoredPreference,
@@ -60,20 +64,26 @@ const PAGED_GRANTS = [
   ...PAGED_ACCOUNTS.map((code) => account(code)),
 ];
 
+/** Renders the list under a host that allows every route except `denied`. */
 function renderList(
   props: Partial<VenueAccessListProps> & Pick<VenueAccessListProps, "grants">,
+  denied: string[] = [],
 ) {
   const onRevoke = vi.fn();
   const list = (next: Partial<VenueAccessListProps>) => (
-    <I18nextProvider i18n={i18n}>
-      <VenueAccessList
-        showVenueAccount={false}
-        busy={false}
-        onRevoke={onRevoke}
-        {...props}
-        {...next}
-      />
-    </I18nextProvider>
+    <AuthProvider
+      value={{ ...allowAllAuth, can: (id) => !denied.includes(id) }}
+    >
+      <I18nextProvider i18n={i18n}>
+        <VenueAccessList
+          showVenueAccount={false}
+          busy={false}
+          onRevoke={onRevoke}
+          {...props}
+          {...next}
+        />
+      </I18nextProvider>
+    </AuthProvider>
   );
   const { rerender } = render(list({}));
   return {
@@ -423,5 +433,17 @@ describe("VenueAccessList", () => {
     } finally {
       errorLog.mockRestore();
     }
+  });
+
+  it("offers no revoke and no actions column without trading.access.delete, keeping the grants listed", () => {
+    renderList({ grants: [group("desk"), account("alpha")] }, [
+      "trading.access.delete",
+    ]);
+    expect(visibleSubjects()).toEqual([]);
+    expect(
+      table().queryByRole("columnheader", { name: "Actions" }),
+    ).not.toBeInTheDocument();
+    expect(table().getByText("desk")).toBeInTheDocument();
+    expect(table().getByText("alpha")).toBeInTheDocument();
   });
 });

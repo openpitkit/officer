@@ -1,6 +1,6 @@
 {
   "title": "Аудит",
-  "description": "Журнал аудита плоскости управления: все изменения счетов и лимитов, сначала новые. Для каждой операции фиксируются актор, действие, источник и краткое описание.",
+  "description": "Проверяйте, кто, когда и как менял счета или лимиты. Последние записи показываются первыми.",
   "actions": {
     "pageSize": {
       "ariaLabel": "Размер страницы",
@@ -42,13 +42,13 @@
     "source": "Источник",
     "detail": "Детали",
     "columnDescriptions": {
-      "externalId": "В этом столбце показан неизменяемый ID записи аудита.",
-      "time": "В этом столбце показано, когда событие аудита было записано.",
-      "actor": "В этом столбце показан оператор или интеграция, вызвавшие событие.",
-      "action": "В этом столбце показан тип операции аудита.",
-      "account": "В этом столбце показан счёт, затронутый событием, если он указан.",
-      "source": "В этом столбце показано, откуда пришло событие: из панели, REST, MCP или другого источника.",
-      "detail": "В этом столбце показано краткое человекочитаемое описание события."
+      "externalId": "Постоянный ID для поиска записи аудита и ссылки на неё.",
+      "time": "Время регистрации действия в часовом поясе панели.",
+      "actor": "Оператор или интеграция, вызвавшие событие. Прочерк означает, что актор не зафиксирован.",
+      "action": "Действие в журнале, например блокировка счёта или изменение барьера.",
+      "account": "Счёт, которого касается действие. Прочерк означает, что счёт в записи не указан.",
+      "source": "Источник действия, например панель, API, MCP или система.",
+      "detail": "Подробности действия, например затронутая группа или причина блокировки."
     }
   },
   "empty": {
@@ -68,6 +68,8 @@
     "set_account_notes": "Изменение примечаний счёта {{account}}",
     "delete_account": "Удаление счёта {{account}}",
     "delete_account_force_refused": "Принудительное удаление счёта {{account}} отклонено: {{refusal}}",
+    "archive_account": "Счёт {{account}} перенесён в архив",
+    "reactivate_account": "Счёт {{account}} возвращён в работу",
     "update_account": "Обновление счёта {{account}}",
     "rename_account_new_record": "Обновление счёта {{from}} → {{to}} (запись под новым кодом)",
     "rename_account_old_record": "Обновление счёта {{from}} → {{to}} (запись под прежним кодом)",
@@ -101,6 +103,7 @@
     "delete_group_currency_refused": "Удаление группы {{group}} с валютой {{currency}} отклонено: {{refusal}}",
     "create_asset": "Создание актива {{asset}}",
     "auto_create_asset": "Автоматическое создание актива {{asset}} операцией {{operation}}",
+    "create_asset_on_request": "Актив {{asset}} создан по запросу при выполнении операции {{operation}}",
     "update_asset": "Обновление актива {{asset}}",
     "rename_asset_new_record": "Обновление актива {{from}} → {{to}} (запись под новым кодом)",
     "rename_asset_old_record": "Обновление актива {{from}} → {{to}} (запись под прежним кодом)",
@@ -116,7 +119,7 @@
     "delete_limit": "Удаление лимита {{policy}} ({{scope}})",
     "create_trading_connection": "Создание торгового подключения {{connection}} ({{provider}}, {{connectionMode}})",
     "update_trading_connection_settings": "Обновление настроек торгового подключения {{connection}}",
-    "set_test_execution_policy": "Замена политики тестового исполнения торгового подключения {{connection}}: ревизия {{oldRevision}} → {{newRevision}}",
+    "set_test_execution_policy": "Замена политики исполнения торгового подключения {{connection}}: ревизия {{oldRevision}} → {{newRevision}}",
     "enable_trading_connection": "Включение торгового подключения {{connection}}",
     "disable_trading_connection": "Отключение торгового подключения {{connection}}",
     "upsert_trading_instrument": "Сохранение инструмента {{connection}}/{{symbol}}",
@@ -165,6 +168,10 @@
     "set_access_mode_token": "Токен и пароль",
     "issue_api_token": "Токен API",
     "issue_agent_token": "Токен агента",
+    "save_role": "Роль {{role}} сохранена; разрешения: {{permissions}}",
+    "set_principal_access": "Доступ субъекта {{principal}} ({{principalTitle}}) установлен; роли: {{roles}}; разрешено: {{grants}}; запрещено: {{denies}}",
+    "set_principal_state": "Состояние субъекта {{principal}} ({{principalTitle}}) установлено: {{state}}",
+    "remove_principal": "Субъект {{principal}} ({{principalTitle}}) удалён",
     "generate_signing_key": "Генерация ключа подписи {{key}}",
     "import_signing_key": "Импорт ключа подписи {{key}}, формат {{format}}",
     "enable_esign": "Включение eSign",
@@ -179,6 +186,7 @@
     "activity_adjustment_accepted": "Корректировка {{asset}}: принята",
     "activity_adjustment_rejected": "Корректировка {{asset}}: отклонена",
     "reset_account_pnl": "Реализованный P&L счёта {{account}} сброшен в 0; предыдущее значение {{previousPnl}}",
+    "reset_accounts_pnl": "Реализованный P&L сброшен на {{applied}} из {{selected}} счетов за {{durationMs}} мс. Ранее выполнено {{recorded}}. Ошибок {{failed}}.",
     "reset_account_pnl_previous_halt": "Реализованный P&L счёта {{account}} сброшен в 0; предыдущее значение {{previousPnl}}; причина остановки расчёта P&L до сброса: {{previousHalt}}"
   },
   "detailField": {
@@ -192,10 +200,13 @@
     "max_quantity": "макс. количество",
     "max_notional": "макс. номинал",
     "max_position": "макс. позиция",
+    "max_short": "макс. короткая позиция",
     "currency": "валюта",
     "lower_bound": "нижняя граница",
     "upper_bound": "верхняя граница",
     "mode": "режим",
+    "reservedAmountBefore": "резерв, переданный до отчёта (в единицах ордера)",
+    "reservedAmountKind": "единица ордера",
     "reservationRemainder": "остаток резерва",
     "overfill": "переисполнение",
     "preReportReserveQty": "резерв до отчёта",

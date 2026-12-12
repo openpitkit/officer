@@ -29,10 +29,18 @@ import {
   type DisplayPreferencesContextValue,
   type TradeStyle,
 } from "@/theme/display-context";
+import { MAX_DECIMAL_PLACES, type ShownDecimals } from "@/i18n/format";
 import {
   readStoredPreference,
   writeStoredPreference,
 } from "@/lib/browserStorage";
+
+const DECIMAL_PLACES_STORAGE_KEY = "pit-officer-decimal-places";
+const TRAILING_ZEROS_STORAGE_KEY = "pit-officer-trailing-zeros";
+
+/** A count of digits as text, or "all". */
+type StoredPlaces = "all" | `${number}`;
+type StoredZeros = "shown" | "hidden";
 
 function isDensityMode(value: string | null): value is DensityMode {
   return value === "comfortable" || value === "compact" || value === "terminal";
@@ -40,6 +48,28 @@ function isDensityMode(value: string | null): value is DensityMode {
 
 function isTradeStyle(value: string | null): value is TradeStyle {
   return value === "tape" || value === "ladder";
+}
+
+function isStoredPlaces(value: string | null): value is StoredPlaces {
+  return (
+    value === "all" ||
+    (value !== null &&
+      /^(?:0|[1-9][0-9]?)$/.test(value) &&
+      Number(value) <= MAX_DECIMAL_PLACES)
+  );
+}
+
+function isStoredZeros(value: string | null): value is StoredZeros {
+  return value === "shown" || value === "hidden";
+}
+
+function readStoredDecimals(): ShownDecimals {
+  const places = readStored(DECIMAL_PLACES_STORAGE_KEY, "all", isStoredPlaces);
+  const zeros = readStored(TRAILING_ZEROS_STORAGE_KEY, "shown", isStoredZeros);
+  return {
+    places: places === "all" ? null : Number(places),
+    hideZeros: zeros === "hidden",
+  };
 }
 
 function readStored<T extends string>(
@@ -82,6 +112,8 @@ export function DisplayPreferencesProvider({
   const [tradeStyle, setTradeStyleState] = useState<TradeStyle>(() =>
     readStored(tradeStyleStorageKey, defaultTradeStyle, isTradeStyle),
   );
+  const [decimals, setDecimalsState] =
+    useState<ShownDecimals>(readStoredDecimals);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -105,9 +137,25 @@ export function DisplayPreferencesProvider({
     [tradeStyleStorageKey],
   );
 
+  const setDecimals = useCallback((next: ShownDecimals) => {
+    setDecimalsState(next);
+    persist(
+      DECIMAL_PLACES_STORAGE_KEY,
+      next.places === null ? "all" : String(next.places),
+    );
+    persist(TRAILING_ZEROS_STORAGE_KEY, next.hideZeros ? "hidden" : "shown");
+  }, []);
+
   const value = useMemo<DisplayPreferencesContextValue>(
-    () => ({ density, tradeStyle, setDensity, setTradeStyle }),
-    [density, tradeStyle, setDensity, setTradeStyle],
+    () => ({
+      density,
+      tradeStyle,
+      setDensity,
+      setTradeStyle,
+      decimals,
+      setDecimals,
+    }),
+    [density, tradeStyle, setDensity, setTradeStyle, decimals, setDecimals],
   );
 
   return (

@@ -18,6 +18,7 @@
 import type { LucideIcon } from "lucide-react";
 import { useId } from "react";
 
+import { DetailsLink } from "@/components/DetailsLink";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -27,6 +28,11 @@ export interface ChoiceCard<Choice extends string> {
   title: string;
   /** What choosing it means, under the title. */
   description: string;
+  /**
+   * The page that explains the option, linked under the description. Opening
+   * it selects nothing, and it stays open to a disabled card.
+   */
+  detailsHref?: string;
   icon: LucideIcon;
   /** A mark under the description, such as "Recommended". */
   badge?: string;
@@ -73,19 +79,23 @@ export function ChoiceCards<Choice extends string>({
         const unavailableId = `${name}-${option.value}-unavailable`;
         const Icon = option.icon;
         const off = disabled || option.unavailable !== undefined;
+        // Opacity on the whole card would dim its link, which still works.
+        const dimsWhole = disabled && option.detailsHref === undefined;
+        const dimsText =
+          option.unavailable !== undefined || (disabled && !dimsWhole);
         return (
           <label
             key={option.value}
             className={cn(
               "flex flex-col gap-1.5 rounded-card border px-4 py-3 transition-[background-color,border-color] duration-[180ms]",
-              "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-bg",
+              "has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-ring has-[input:focus-visible]:ring-offset-2 has-[input:focus-visible]:ring-offset-bg",
               checked
                 ? "border-accent bg-accent-dim shadow-[inset_0_0_0_1px_var(--accent)]"
                 : "border-border bg-surface",
               off
                 ? "cursor-not-allowed"
                 : "cursor-pointer hover:border-border-hover",
-              disabled && "opacity-50",
+              dimsWhole && "opacity-50",
               !checked && !off && "hover:bg-card-hover-bg",
             )}
           >
@@ -109,7 +119,7 @@ export function ChoiceCards<Choice extends string>({
             <span
               className={cn(
                 "flex items-center gap-2.5",
-                option.unavailable !== undefined && "opacity-50",
+                dimsText && "opacity-50",
               )}
             >
               <span
@@ -139,11 +149,14 @@ export function ChoiceCards<Choice extends string>({
                 id={descriptionId}
                 className={cn(
                   "text-xs text-muted-lt",
-                  option.unavailable !== undefined && "opacity-50",
+                  dimsText && "opacity-50",
                 )}
               >
                 {option.description}
               </span>
+              {option.detailsHref !== undefined && (
+                <DetailsLink href={option.detailsHref} titleId={titleId} />
+              )}
               {option.badge !== undefined && (
                 <Badge id={badgeId} variant="ok" className="w-fit">
                   {option.badge}

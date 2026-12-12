@@ -25,6 +25,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.openpit.dev/openpit/param"
+
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/engine"
 	"go.openpit.dev/officer/framework/marketdata"
@@ -78,7 +80,7 @@ func TestUpsertMarketDataInstrumentKeepsEngineAndSink(t *testing.T) {
 	}
 
 	before := n.CurrentMarketDataSink()
-	if err := n.UpsertMarketDataInstrument(ctx, instrument, testCaller); err != nil {
+	if err := n.UpsertMarketDataInstrument(ctx, NewMutationKey(), instrument, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("UpsertMarketDataInstrument: %v", err)
 	}
 	after := n.CurrentMarketDataSink()
@@ -143,13 +145,13 @@ func TestUpsertMarketDataInstrumentRejectedByRestartWritesNothing(t *testing.T) 
 
 	n.restarting.Store(true)
 	t.Cleanup(func() { n.restarting.Store(false) })
-	err = n.UpsertMarketDataInstrument(ctx, domain.MarketDataInstrument{
+	err = n.UpsertMarketDataInstrument(ctx, NewMutationKey(), domain.MarketDataInstrument{
 		Instance:       instance.ExternalID,
 		ExternalSymbol: "BTCUSDT",
 		BaseAsset:      "BTC",
 		QuoteAsset:     "USDT",
 		Enabled:        true,
-	}, testCaller)
+	}, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrEngineRestarting) {
 		t.Fatalf("UpsertMarketDataInstrument error = %v, want ErrEngineRestarting", err)
 	}
@@ -203,13 +205,13 @@ func TestLocalNode_AgentMarketDataInstrumentEnable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateMarketDataInstance: %v", err)
 		}
-		if err := n.UpsertMarketDataInstrument(ctx, domain.MarketDataInstrument{
+		if err := n.UpsertMarketDataInstrument(ctx, NewMutationKey(), domain.MarketDataInstrument{
 			Instance:       instance.ExternalID,
 			ExternalSymbol: "BTCUSDT",
 			BaseAsset:      "BTC",
 			QuoteAsset:     "USDT",
 			Enabled:        enabled,
-		}, testCaller); err != nil {
+		}, testCaller, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("UpsertMarketDataInstrument: %v", err)
 		}
 		return n, instance.ExternalID
@@ -233,7 +235,7 @@ func TestLocalNode_AgentMarketDataInstrumentEnable(t *testing.T) {
 			t.Fatalf("ListAudit before the refusal: %v", err)
 		}
 		requireLoosening(t, "SetMarketDataInstrumentEnabled(true)",
-			n.SetMarketDataInstrumentEnabled(ctx, instance, "BTCUSDT", true, agentCaller))
+			n.SetMarketDataInstrumentEnabled(ctx, NewMutationKey(), instance, "BTCUSDT", true, agentCaller))
 		if storedEnabled(t, n, instance) {
 			t.Fatal("the refused enable enabled the instrument")
 		}
@@ -249,7 +251,7 @@ func TestLocalNode_AgentMarketDataInstrumentEnable(t *testing.T) {
 		t.Parallel()
 		n, instance := newInstrumentNode(t, true)
 		if err := n.SetMarketDataInstrumentEnabled(
-			ctx, instance, "BTCUSDT", false, agentCaller,
+			ctx, NewMutationKey(), instance, "BTCUSDT", false, agentCaller,
 		); err != nil {
 			t.Fatalf("SetMarketDataInstrumentEnabled(false): %v", err)
 		}
@@ -262,7 +264,7 @@ func TestLocalNode_AgentMarketDataInstrumentEnable(t *testing.T) {
 			t.Parallel()
 			n, instance := newInstrumentNode(t, false)
 			if err := n.SetMarketDataInstrumentEnabled(
-				ctx, instance, "BTCUSDT", true, caller,
+				ctx, NewMutationKey(), instance, "BTCUSDT", true, caller,
 			); err != nil {
 				t.Fatalf("SetMarketDataInstrumentEnabled(true): %v", err)
 			}
@@ -308,6 +310,10 @@ type marketDataTestEngine struct {
 }
 
 func (e *marketDataTestEngine) MarketDataSink() marketdata.Sink { return e.sink }
+
+func (*marketDataTestEngine) AccountingMark(context.Context, domain.AccountID, string, string) (param.Price, bool, error) {
+	return param.Price{}, false, nil
+}
 
 type marketDataTestSink struct{}
 

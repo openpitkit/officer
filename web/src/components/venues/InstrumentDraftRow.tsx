@@ -78,10 +78,11 @@ export function InstrumentDraftRow({
       <div className="flex gap-2">
         <div className="min-w-0 flex-1">
           <ClearableInput
+            trim={true}
             value={draft.externalSymbol}
             onClear={() => onDraftChange({ externalSymbol: "" })}
             clearLabel={t("common:filters.clearField")}
-            onChange={(e) => onDraftChange({ externalSymbol: e.target.value })}
+            onValueChange={(next) => onDraftChange({ externalSymbol: next })}
             placeholder={t("instrument.externalSymbol")}
             disabled={busy}
           />
@@ -104,6 +105,7 @@ export function InstrumentDraftRow({
       <div className="flex flex-col gap-y-1">
         {baseSuggestions ? (
           <Autocomplete
+            trim={true}
             value={draft.baseAsset}
             onChange={(baseAsset) => onDraftChange({ baseAsset })}
             suggestions={baseSuggestions}
@@ -114,10 +116,11 @@ export function InstrumentDraftRow({
           />
         ) : (
           <ClearableInput
+            trim={true}
             value={draft.baseAsset}
             onClear={() => onDraftChange({ baseAsset: "" })}
             clearLabel={t("common:filters.clearField")}
-            onChange={(e) => onDraftChange({ baseAsset: e.target.value })}
+            onValueChange={(next) => onDraftChange({ baseAsset: next })}
             placeholder={t("instrument.baseAsset")}
             disabled={busy}
           />
@@ -132,6 +135,7 @@ export function InstrumentDraftRow({
           <div className="min-w-0 flex-1">
             {quoteSuggestions ? (
               <Autocomplete
+                trim={true}
                 value={draft.quoteAsset}
                 onChange={(quoteAsset) => onDraftChange({ quoteAsset })}
                 suggestions={quoteSuggestions}
@@ -142,10 +146,11 @@ export function InstrumentDraftRow({
               />
             ) : (
               <ClearableInput
+                trim={true}
                 value={draft.quoteAsset}
                 onClear={() => onDraftChange({ quoteAsset: "" })}
                 clearLabel={t("common:filters.clearField")}
-                onChange={(e) => onDraftChange({ quoteAsset: e.target.value })}
+                onValueChange={(next) => onDraftChange({ quoteAsset: next })}
                 placeholder={t("instrument.quoteAsset")}
                 disabled={busy}
               />

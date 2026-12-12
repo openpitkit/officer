@@ -89,7 +89,7 @@ func (s *sqliteStore) writePreMigrationCopy(ctx context.Context) (result error) 
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temporary file: %w", err)
 	}
-	if err := Snapshot(ctx, s.path, tmpPath); err != nil {
+	if err := Snapshot(ctx, s.databaseFile, tmpPath); err != nil {
 		return fmt.Errorf("snapshot database: %w", err)
 	}
 	if err := os.Chmod(tmpPath, databaseFileMode); err != nil {
@@ -105,6 +105,10 @@ func (s *sqliteStore) writePreMigrationCopy(ctx context.Context) (result error) 
 // ListPreMigrationCopies lists only regular files with this database's exact
 // copy name and a valid UTC timestamp, newest first. Symlinks are ignored.
 func ListPreMigrationCopies(databasePath string) ([]PreMigrationCopy, error) {
+	databasePath, err := absoluteDatabasePath(databasePath)
+	if err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(filepath.Dir(databasePath))
 	if err != nil {
 		return nil, fmt.Errorf("store: list pre-migration copies: %w", err)
@@ -186,6 +190,10 @@ func RemovePreMigrationCopy(databasePath, name string) error {
 }
 
 func preMigrationCopyPath(databasePath, name string) (string, os.FileInfo, error) {
+	databasePath, err := absoluteDatabasePath(databasePath)
+	if err != nil {
+		return "", nil, err
+	}
 	if _, err := preMigrationCopyTime(databasePath, name); err != nil {
 		return "", nil, err
 	}

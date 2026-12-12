@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"testing"
@@ -78,6 +79,37 @@ func TestBybitCredentialsCategory(t *testing.T) {
 	}
 	if _, err := bybitCategoryFromCredentials(`{"category":"wallet"}`); err == nil {
 		t.Fatal("bybitCategoryFromCredentials invalid category error = nil")
+	}
+}
+
+func TestBybitSpotSubscriptionFrames(t *testing.T) {
+	t.Parallel()
+	subs := make([]bybitSubscription, 21)
+	for i := range subs {
+		subs[i].topic = fmt.Sprintf("tickers.PAIR%d", i)
+	}
+	for category, sizes := range map[string][]int{"spot": {10, 10, 1}, "linear": {21}} {
+		conn := &fakeBybitConn{}
+		c := bybitConnector{category: category}
+		if err := c.subscribeTopics(t.Context(), conn, subs); err != nil {
+			t.Fatal(err)
+		}
+		if len(conn.writes) != len(sizes) {
+			t.Fatalf("%s: got %d frames", category, len(conn.writes))
+		}
+		next := 0
+		for i, frame := range conn.writes {
+			var request bybitOpRequest
+			if err := json.Unmarshal(frame, &request); err != nil || len(request.Args) != sizes[i] || request.Op != "subscribe" {
+				t.Fatalf("frame %s: %v", frame, err)
+			}
+			for _, topic := range request.Args {
+				if topic != subs[next].topic {
+					t.Fatalf("topic %d: %s", next, topic)
+				}
+				next++
+			}
+		}
 	}
 }
 
@@ -405,6 +437,8 @@ func TestBybitConnector_PingsAndUsesCategoryURL(t *testing.T) {
 
 func TestBybitConnector_ResetsBackoffAfterRead(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeBybitSubscriptions(t, []fwmarketdata.Subscription{
 		{External: "BTCUSDT", Base: testMarketDataAssetID("BTC"), Quote: testMarketDataAssetID("USDT")},
@@ -425,6 +459,10 @@ func TestBybitConnector_ResetsBackoffAfterRead(t *testing.T) {
 		dial: func(context.Context, string) (bybitConn, error) {
 			mu.Lock()
 			defer mu.Unlock()
+			if dials == len(conns) {
+				cancel()
+				return nil, ctx.Err()
+			}
 			conn := conns[dials]
 			dials++
 			return conn, nil
@@ -442,7 +480,7 @@ func TestBybitConnector_ResetsBackoffAfterRead(t *testing.T) {
 
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	go func() {
-		connector.run(context.Background(), subs, ch)
+		connector.run(ctx, subs, ch)
 		close(ch)
 	}()
 
@@ -453,8 +491,8 @@ func TestBybitConnector_ResetsBackoffAfterRead(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("len(got) = %d, want 3", len(got))
 	}
-	if len(delays) != 2 {
-		t.Fatalf("delays = %v, want two reconnect sleeps", delays)
+	if len(delays) != 3 {
+		t.Fatalf("delays = %v, want three reconnect sleeps", delays)
 	}
 	for i, delay := range delays {
 		if delay != time.Millisecond {

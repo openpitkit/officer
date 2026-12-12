@@ -24,7 +24,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -32,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	"go.openpit.dev/officer/framework/secret"
 	"go.openpit.dev/officer/internal/apikey"
 	"go.openpit.dev/officer/internal/vendorhttp"
 )
@@ -81,7 +81,7 @@ func (e *APIError) Error() string {
 type Client struct {
 	baseURL     string
 	credentials Credentials
-	redact      *strings.Replacer
+	redact      *secret.Redactor
 	httpClient  *http.Client
 	now         func() time.Time
 }
@@ -90,7 +90,7 @@ type Client struct {
 // httpClient and the connection's secret.CredentialRedactor replacer are
 // required by Signed; neither has a default.
 func NewClient(baseURL string, credentials Credentials,
-	redact *strings.Replacer, httpClient *http.Client,
+	redact *secret.Redactor, httpClient *http.Client,
 ) *Client {
 	httpClient = vendorhttp.CopyClient(httpClient)
 	return &Client{
@@ -165,7 +165,10 @@ func (c *Client) Signed(ctx context.Context, method, path string,
 		}
 	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		payload, err := io.ReadAll(resp.Body)
+		payload, err := vendorhttp.ReadResponse(resp.StatusCode, resp.Body)
+		if errors.Is(err, vendorhttp.ErrTruncated) {
+			return resp.StatusCode, &APIError{Status: resp.StatusCode, Message: vendorhttp.ErrTruncated.Error()}
+		}
 		if err != nil {
 			return resp.StatusCode, c.wrap("read error response", err,
 				signedRedactor)

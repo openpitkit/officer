@@ -25,6 +25,7 @@ import (
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/framework/mcp/catalog"
+	"go.openpit.dev/officer/framework/node"
 )
 
 // McpCommand is one MCP command's catalogue metadata paired with its resolved
@@ -94,7 +95,7 @@ func (s *Service) SetMcpAccess(
 	if err != nil {
 		return err
 	}
-	return s.node.SetMcpAccess(ctx, command, enabled, caller)
+	return s.node.SetMcpAccess(ctx, node.NewMutationKey(), command, enabled, caller)
 }
 
 // Setting returns the stored value of one realm-wide setting from the group
@@ -110,7 +111,7 @@ func (s *Service) SetSetting(ctx context.Context, key, value string) error {
 	if err != nil {
 		return err
 	}
-	return s.node.SetSetting(ctx, key, value, caller)
+	return s.node.SetSetting(ctx, node.NewMutationKey(), key, value, caller)
 }
 
 func (s *Service) hasCommand(command string) bool {

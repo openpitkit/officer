@@ -32,10 +32,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/health"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/backoff"
+	"go.openpit.dev/officer/internal/vendorhttp"
 )
 
 const (
@@ -141,11 +143,13 @@ func NewFinnhubConnector(
 	}, nil
 }
 
+type finnhubSettings struct {
+	Token string `json:"token"`
+}
+
 func parseFinnhubToken(raw string) (string, error) {
-	var payload struct {
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+	var payload finnhubSettings
+	if err := decodeProviderSettings(raw, &payload); err != nil {
 		return "", fmt.Errorf("finnhub credentials: %w", err)
 	}
 	token := strings.TrimSpace(payload.Token)
@@ -156,7 +160,7 @@ func parseFinnhubToken(raw string) (string, error) {
 }
 
 func dialFinnhub(ctx context.Context, streamURL string) (finnhubConn, error) {
-	conn, _, err := websocket.Dial(ctx, streamURL, nil)
+	conn, err := vendorhttp.DialStream(ctx, "finnhub", streamURL)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +190,7 @@ func (c *finnhubConnector) SetStatusReporter(report health.StatusReporter) {
 
 func (c *finnhubConnector) reportStatus(ok bool, errMsg string) {
 	if c.report != nil {
-		c.report(ok, errMsg)
+		c.report(ok, streamTokenFilter(c.token)(errMsg))
 	}
 }
 
@@ -197,7 +201,7 @@ func (c *finnhubConnector) SetDiagnosticReporter(report health.DiagnosticReporte
 
 func (c *finnhubConnector) reportDiag(diag health.Diagnostic) {
 	if c.diagReport != nil {
-		c.diagReport(diag)
+		c.diagReport(health.Redact(diag, streamTokenFilter(c.token)))
 	}
 }
 
@@ -538,21 +542,10 @@ func (c *finnhubConnector) Subscribe(
 func (c *finnhubConnector) run(
 	ctx context.Context, subs []finnhubSubscription, out chan<- fwmarketdata.QuoteUpdate,
 ) {
-	attempt := 0
-	for {
-		delivered, err := c.stream(ctx, subs, out)
-		if err == nil || errors.Is(err, context.Canceled) {
-			return
-		}
-		if delivered {
-			attempt = 0
-		}
-		c.reportStatus(false, "stream error: "+err.Error())
-		attempt++
-		if err := c.sleep(ctx, backoff.Delay(attempt, c.reconnectMin, c.reconnectMax)); err != nil {
-			return
-		}
-	}
+	backoff.RunStream(ctx, c.reconnectMin, c.reconnectMax, c.sleep,
+		func() (bool, error) { return c.stream(ctx, subs, out) },
+		func(err error) { c.reportStatus(false, "stream error: "+err.Error()) },
+	)
 }
 
 func (c *finnhubConnector) stream(
@@ -699,11 +692,7 @@ func redactFinnhubStreamError(err error, token string) error {
 		return &redacted
 	}
 
-	token = strings.TrimSpace(token)
-	if token == "" || !strings.Contains(err.Error(), token) {
-		return err
-	}
-	return errors.New(strings.ReplaceAll(err.Error(), token, "REDACTED"))
+	return errors.New(streamTokenFilter(strings.TrimSpace(token))(err.Error()))
 }
 
 func redactFinnhubStreamURL(rawURL string) string {
@@ -753,7 +742,7 @@ type finnhubCryptoCacheEntry struct {
 
 var (
 	finnhubCryptoCacheMu sync.Mutex
-	finnhubHTTPClient    = http.DefaultClient
+	finnhubHTTPClient    = vendorhttp.CopyClient(http.DefaultClient)
 	// finnhubCryptoCache holds each venue's crypto catalogue keyed by exchange.
 	// The catalogue is the same for every token, so it is shared process-wide and
 	// refreshed per finnhubCryptoCacheTTL.

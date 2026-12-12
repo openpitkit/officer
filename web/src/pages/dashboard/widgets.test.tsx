@@ -15,7 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { render, screen } from "@testing-library/react";
+import type * as DashboardModule from "@/components/dashboard";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,12 +26,15 @@ import type {
   MarketDataInstance,
   MarketDataInstrument,
   MarketDataStatus,
+  McpCommand,
   Overview,
   TradingConnection,
   TradingSnapshot,
 } from "@/api/types";
 import { useAudit } from "@/api/useAudit";
 import { useMarketData } from "@/api/useMarketData";
+import { useMcpAccess } from "@/api/useMcpAccess";
+import type { LoadState } from "@/api/usePolling";
 import { useTrading } from "@/api/useTrading";
 import {
   DashboardItemChips,
@@ -43,21 +47,23 @@ import {
   type DashboardStatusCardProps,
 } from "@/components/dashboard";
 import { setAccountScope } from "@/lib/accountScope";
+import { renderWithApi as render } from "@/test/apiClient";
 import {
   AuditStrip,
   CountsRow,
   MarketDataCard,
+  McpAccessCard,
   TradingConnectionsCard,
 } from "@/pages/dashboard/widgets";
 
 vi.mock("@/api/useAudit", () => ({ useAudit: vi.fn() }));
 vi.mock("@/api/useMarketData", () => ({ useMarketData: vi.fn() }));
+vi.mock("@/api/useMcpAccess", () => ({ useMcpAccess: vi.fn() }));
 vi.mock("@/api/useTrading", () => ({ useTrading: vi.fn() }));
 // Spies that render the real widgets: the market data cases read the
 // rendered card, the trading cases read what the page passes.
 vi.mock("@/components/dashboard", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@/components/dashboard")>();
+  const actual = await importOriginal<typeof DashboardModule>();
   return {
     ...actual,
     DashboardItemChips: vi.fn(actual.DashboardItemChips),
@@ -144,7 +150,7 @@ describe("MarketDataCard", () => {
 
   it("clips a source error and otherwise names its latest diagnostic", () => {
     const diagnostic = {
-      level: "error",
+      level: "error" as const,
       code: "auth",
       kind: "auth",
       detail: "",
@@ -244,7 +250,7 @@ describe("MarketDataCard", () => {
       ]),
     );
 
-    expect(screen.getByText("MAN/USD")).toHaveClass("text-muted");
+    expect(screen.getByText("MAN/USD")).toHaveClass("text-muted-lt");
     expect(screen.queryByText(/stale/)).not.toBeInTheDocument();
   });
 
@@ -254,6 +260,234 @@ describe("MarketDataCard", () => {
     await userEvent.click(screen.getByRole("button"));
 
     expect(screen.getByText("market data page")).toBeInTheDocument();
+  });
+});
+
+function command(name: string, fields: Partial<McpCommand> = {}): McpCommand {
+  return {
+    name,
+    title: `${name} from the host`,
+    agentDescription: "",
+    mutating: false,
+    protective: false,
+    implemented: true,
+    enabled: true,
+    ...fields,
+  };
+}
+
+const changes = { mutating: true };
+const dangerous = { mutating: true, protective: true };
+
+function renderMcpCard(load: LoadState<McpCommand[]>) {
+  vi.mocked(useMcpAccess).mockReturnValue({
+    load,
+    reload: vi.fn(),
+    publish: vi.fn(),
+  });
+  return render(
+    <MemoryRouter>
+      <Routes>
+        <Route path="/" element={<McpAccessCard />} />
+        <Route path="/mcp-access" element={<p>mcp access page</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+const readyMcp = (...data: McpCommand[]) => ({
+  state: "ready" as const,
+  data,
+  error: null,
+});
+
+describe("McpAccessCard", () => {
+  const disclosure = () => screen.queryByRole("button", { name: /MCP access/ });
+
+  it("counts the enabled commands and those that change data, leaving out operator-only ones", () => {
+    renderMcpCard(
+      readyMcp(
+        command("list_orders"),
+        command("cancel", dangerous),
+        command("send_paper_order", changes),
+        command("create_account", dangerous),
+        command("delete_account", { ...dangerous, enabled: false }),
+      ),
+    );
+
+    expect(screen.getByText(/^4 enabled/)).toBeInTheDocument();
+    expect(screen.getByText("2 change data")).toHaveClass(
+      "font-semibold",
+      "text-[var(--warn)]",
+    );
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("does not highlight that nothing changes data", () => {
+    renderMcpCard(
+      readyMcp(command("list_orders"), command("create_account", dangerous)),
+    );
+
+    expect(screen.getByText("0 change data")).not.toHaveClass(
+      "text-[var(--warn)]",
+    );
+  });
+
+  it("says in red that real trading is allowed", () => {
+    renderMcpCard(readyMcp(command("send_live_order", dangerous)));
+
+    expect(disclosure()).toHaveTextContent(
+      "Paper trading: off · Real trading: allowed",
+    );
+    expect(screen.getByText("allowed")).toHaveClass(
+      "font-semibold",
+      "text-[var(--danger)]",
+    );
+  });
+
+  it("says calmly that paper trading is allowed and real trading is off", () => {
+    renderMcpCard(
+      readyMcp(
+        command("send_paper_order", changes),
+        command("send_live_order", { ...dangerous, enabled: false }),
+      ),
+    );
+
+    expect(disclosure()).toHaveTextContent(
+      "Paper trading: allowed · Real trading: off",
+    );
+    expect(screen.getByText("allowed")).toHaveClass("font-semibold");
+    expect(screen.getByText("allowed")).not.toHaveClass("text-[var(--danger)]");
+    expect(screen.getByText("off")).toHaveClass("text-muted-lt");
+  });
+
+  it("does not say that trading is off while a host's own command may trade", () => {
+    renderMcpCard(
+      readyMcp(
+        command("desk_flatten", changes),
+        command("send_live_order", { ...dangerous, enabled: false }),
+      ),
+    );
+
+    expect(disclosure()).toHaveTextContent(/1 enabled · 1 changes data$/);
+  });
+
+  it("still says that paper trading is allowed beside a host's own command", () => {
+    renderMcpCard(
+      readyMcp(
+        command("desk_flatten", changes),
+        command("send_paper_order", changes),
+      ),
+    );
+
+    expect(disclosure()).toHaveTextContent(
+      /2 change data · Paper trading: allowed$/,
+    );
+  });
+
+  // Each piece wraps whole, so a separator outside one may get its own line.
+  it("ends every piece but the last with its separator", () => {
+    renderMcpCard(readyMcp(command("cancel", changes)));
+
+    expect(screen.getByText("1 enabled ·")).toBeInTheDocument();
+    expect(screen.getByText("1 changes data").parentElement).toHaveTextContent(
+      /^1 changes data ·$/,
+    );
+    expect(
+      screen
+        .getAllByText("off")
+        .map((state) => state.parentElement?.textContent),
+    ).toEqual(["Paper trading: off\u00a0·", "Real trading: off"]);
+  });
+
+  it("opens the phrases of the enabled commands by group, seen and changed apart", async () => {
+    const user = userEvent.setup();
+    renderMcpCard(
+      readyMcp(
+        command("desk_flatten", changes),
+        command("send_live_order", dangerous),
+        command("send_paper_order", changes),
+        command("list_orders"),
+        command("create_account", dangerous),
+        command("health"),
+        command("delete_account", { ...dangerous, enabled: false }),
+      ),
+    );
+    expect(disclosure()).toHaveAttribute("aria-expanded", "false");
+    expect(disclosure()).not.toHaveAttribute("aria-controls");
+
+    await user.click(disclosure()!);
+
+    expect(disclosure()).toHaveAttribute("aria-expanded", "true");
+    const table = screen.getByRole("table", { name: "MCP access" });
+    expect(disclosure()).toHaveAttribute("aria-controls", table.id);
+    const rows = within(table)
+      .getAllByRole("row")
+      .map((row) =>
+        [...(row as HTMLTableRowElement).cells].map((cell) => {
+          const phrases = within(cell).queryAllByRole("listitem");
+          return phrases.length > 0
+            ? phrases.map((phrase) => phrase.textContent)
+            : cell.textContent;
+        }),
+      );
+    expect(rows).toEqual([
+      ["Area", "Agent can see", "Agent can change"],
+      ["Accounts and groups", "-", ["Create an accountoperator only"]],
+      [
+        "Orders and trades",
+        ["List of orders"],
+        ["Place an order on a paper account", "Place an order with real money"],
+      ],
+      ["Audit and service", ["Whether Officer is working"], "-"],
+      ["Other commands", "-", ["desk_flatten from the host"]],
+    ]);
+    expect(screen.getByText("Place an order with real money")).toHaveClass(
+      "text-[var(--danger)]",
+    );
+    expect(screen.getByText("Create an account")).toHaveClass("text-muted-lt");
+
+    await user.click(disclosure()!);
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it.each<{ when: string; load: LoadState<McpCommand[]>; shows: string }>([
+    {
+      when: "while loading",
+      load: { state: "loading", data: null, error: null },
+      shows: "MCP access",
+    },
+    {
+      when: "on an error",
+      load: { state: "error", data: null, error: "offline" },
+      shows: "offline",
+    },
+    {
+      when: "with nothing enabled",
+      load: readyMcp(command("cancel", { ...dangerous, enabled: false })),
+      shows: "No commands enabled",
+    },
+  ])("has nothing to open $when, only the link", async ({ load, shows }) => {
+    renderMcpCard(load);
+
+    expect(screen.getByText(shows)).toBeInTheDocument();
+    expect(disclosure()).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "All commands" }));
+    expect(screen.getByText("mcp access page")).toBeInTheDocument();
+  });
+
+  it("keeps its table open under a stale mark", async () => {
+    const user = userEvent.setup();
+    renderMcpCard({ ...readyMcp(command("list_orders")), error: "offline" });
+
+    await user.click(disclosure()!);
+
+    expect(screen.getByText("Stale data")).toBeInTheDocument();
+    expect(screen.getByText("List of orders")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "All commands" }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -572,5 +806,66 @@ describe("Dashboard widgets with accounts hidden", () => {
 
     expect(screen.queryByText("Main desk")).toBeNull();
     expect(screen.getByText("set the order rate limit")).toBeInTheDocument();
+  });
+});
+
+describe("Dashboard cards under split rights", () => {
+  const ready = <T,>(data: T) => ({
+    load: { state: "ready" as const, data, error: null },
+    reload: vi.fn(),
+  });
+
+  it("drops the market-data card and its read while its route is denied", () => {
+    useMarketDataMock.mockReturnValue(ready(marketData([])));
+    const { container } = render(
+      <MemoryRouter>
+        <MarketDataCard />
+      </MemoryRouter>,
+      { auth: { can: (id) => id !== "market-data.list.get" } },
+    );
+
+    expect(useMarketDataMock).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByText("Market data")).not.toBeInTheDocument();
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("drops the trading card and its read while its route is denied", () => {
+    useTradingMock.mockReturnValue(ready({ providers: [], connections: [] }));
+    const { container } = render(
+      <MemoryRouter>
+        <TradingConnectionsCard />
+      </MemoryRouter>,
+      { auth: { can: (id) => id !== "trading.list.get" } },
+    );
+
+    expect(useTradingMock).toHaveBeenLastCalledWith(false);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("drops the audit strip and its read while its route is denied", () => {
+    vi.mocked(useAudit).mockReturnValue(ready([auditEntry]));
+    const { container } = render(
+      <MemoryRouter>
+        <AuditStrip />
+      </MemoryRouter>,
+      { auth: { can: (id) => id !== "audit.list.get" } },
+    );
+
+    expect(vi.mocked(useAudit).mock.lastCall?.[4]).toBe(false);
+    expect(screen.queryByText("set the order rate limit")).toBeNull();
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("keeps a card whose own route is allowed while a neighbour route is denied", () => {
+    useMarketDataMock.mockReturnValue(ready(marketData([])));
+    render(
+      <MemoryRouter>
+        <MarketDataCard />
+      </MemoryRouter>,
+      { auth: { can: (id) => id !== "trading.list.get" } },
+    );
+
+    expect(useMarketDataMock).toHaveBeenLastCalledWith(true);
+    expect(screen.getByText("Market data")).toBeInTheDocument();
   });
 });

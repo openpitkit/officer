@@ -24,13 +24,14 @@ import (
 	"bytes"
 	"compress/flate"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
 	"time"
 
-	"github.com/shopspring/decimal"
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/web/httpapi/dto"
 )
 
 // Entity identifies one business CSV schema.
@@ -77,11 +78,11 @@ var (
 	groupHeader   = []string{"code", "title", "currency", "notes", "blocked", "block_reason"}
 	accountHeader = []string{
 		"code", "title", "group_code", "currency", "pnl", "pnl_halt_reason", "notes", "blocked",
-		"block_reason",
+		"block_reason", "archived",
 	}
 	positionHeader = []string{
 		"account_code", "asset", "available", "held", "incoming",
-		"realized_pnl", "realized_pnl_halt_reason", "average_entry_price",
+		"realized_pnl", "realized_pnl_halt_reason", "average_entry_price", "short_proceeds",
 	}
 	orderHeader = []string{
 		"id", "at", "account_code", "source", "principal",
@@ -145,7 +146,7 @@ func EncodeAccounts(rows []domain.Account, delimiter Delimiter) ([]byte, error) 
 	for _, row := range rows {
 		out = append(out, []string{
 			row.Code.String(), row.Title, row.GroupCode, row.Currency,
-			row.Pnl, string(row.PnlHaltReason), row.Notes, formatBool(row.Blocked), row.BlockReason,
+			row.Pnl, string(row.PnlHaltReason), row.Notes, formatBool(row.Blocked), row.BlockReason, formatBool(row.Archived),
 		})
 	}
 	return writeCSV(out, delimiter)
@@ -157,9 +158,17 @@ func EncodePositions(rows []domain.Balance, delimiter Delimiter) ([]byte, error)
 	out := make([][]string, 0, len(rows)+1)
 	out = append(out, positionHeader)
 	for _, row := range rows {
+		proceeds := ""
+		if len(row.ShortProceeds) != 0 {
+			encoded, err := json.Marshal(dto.ToShortProceedsDTOs(row.ShortProceeds))
+			if err != nil {
+				return nil, fmt.Errorf("encode short proceeds: %w", err)
+			}
+			proceeds = string(encoded)
+		}
 		out = append(out, []string{
 			string(row.Account), row.Asset, row.Available, row.Held,
-			row.Incoming, row.RealizedPnl, string(row.RealizedPnlHaltReason), row.AverageEntryPrice,
+			row.Incoming, row.RealizedPnl, string(row.RealizedPnlHaltReason), row.AverageEntryPrice, proceeds,
 		})
 	}
 	return writeCSV(out, delimiter)
@@ -291,7 +300,7 @@ func csvFieldIsFormula(field string) bool {
 	if bare == "" || !strings.ContainsRune(formulaLeaders, rune(bare[0])) {
 		return false
 	}
-	if _, err := decimal.NewFromString(bare); err == nil {
+	if _, err := domain.ParseEngineDecimal(bare); err == nil {
 		return false
 	}
 	return true

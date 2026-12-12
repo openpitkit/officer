@@ -63,11 +63,16 @@ func handleCreateAccount(svc backend.ControlPlane) http.HandlerFunc {
 		if !httpx.DecodeBody(w, r, &req) {
 			return
 		}
+		missingAsset, err := missingAssetQuery(r, req.Currency)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
 		account, err := svc.CreateAccount(r.Context(), domain.Account{
 			Code:     domain.AccountID(req.Code),
 			Title:    req.Title,
 			Currency: req.Currency,
-		})
+		}, missingAsset)
 		if err != nil {
 			httpx.WriteErr(w, err)
 			return
@@ -76,7 +81,8 @@ func handleCreateAccount(svc backend.ControlPlane) http.HandlerFunc {
 	}
 }
 
-// handleGetAccount handles GET /api/v1/accounts/{id}.
+// handleGetAccount returns the account and its scoped barriers alongside
+// the realm-wide duplicate order limit for GET /api/v1/accounts/{code}.
 func handleGetAccount(svc backend.ControlPlane) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := httpx.PathAccountID(r)
@@ -172,6 +178,27 @@ func handleUnblockAccount(svc backend.ControlPlane) http.HandlerFunc {
 			return
 		}
 		if err := svc.UnblockAccount(r.Context(), id, missing); err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		writeAccount(w, svc, r, id)
+	}
+}
+
+func handleAccountStatus(svc backend.ControlPlane) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := httpx.PathAccountID(r)
+		if err != nil {
+			httpx.WriteBadRequestProblem(w, err.Error(), "url_encoding")
+			return
+		}
+		var req struct {
+			Status domain.AccountStatus `json:"status"`
+		}
+		if !httpx.DecodeBody(w, r, &req) {
+			return
+		}
+		if err := svc.SetAccountStatus(r.Context(), id, req.Status); err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}
@@ -283,18 +310,37 @@ func handleSetAccountCurrency(svc backend.ControlPlane) http.HandlerFunc {
 			httpx.WriteBadRequestProblem(w, err.Error(), "url_encoding")
 			return
 		}
-		var req struct {
-			Currency string `json:"currency"`
-		}
-		if !httpx.DecodeBody(w, r, &req) {
+		currency, ok := decodeCurrency(w, r)
+		if !ok {
 			return
 		}
-		if err := svc.SetAccountCurrency(r.Context(), id, req.Currency); err != nil {
+		missingAsset, err := missingAssetQuery(r, currency)
+		if err != nil {
+			httpx.WriteErr(w, err)
+			return
+		}
+		if err := svc.SetAccountCurrency(r.Context(), id, currency, missingAsset); err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}
 		writeAccount(w, svc, r, id)
 	}
+}
+
+// decodeCurrency reads the body of a currency edit. An empty currency clears the
+// tier, so an omitted one is refused rather than taken for it.
+func decodeCurrency(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var req struct {
+		Currency *string `json:"currency"`
+	}
+	if !httpx.DecodeBody(w, r, &req) {
+		return "", false
+	}
+	if req.Currency == nil {
+		httpx.WriteValidationProblem(w, "currency is required", "/currency", "required")
+		return "", false
+	}
+	return *req.Currency, true
 }
 
 // handleSetAccountNotes handles PUT /api/v1/accounts/{id}/notes.

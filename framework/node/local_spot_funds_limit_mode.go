@@ -69,7 +69,7 @@ func (n *localNode) SpotFundsLimitMode(ctx context.Context) (domain.SpotFundsLim
 	state := domain.SpotFundsLimitModeState{Mode: mode, Stored: stored}
 	var candidates []domain.AccountID
 	for _, account := range accounts {
-		if account.EffectiveCurrency == "" {
+		if !account.Archived && account.EffectiveCurrency == "" {
 			candidates = append(candidates, account.Code)
 		}
 	}
@@ -95,7 +95,7 @@ func (n *localNode) SpotFundsLimitMode(ctx context.Context) (domain.SpotFundsLim
 }
 
 func (n *localNode) SetSpotFundsLimitMode(
-	ctx context.Context, mode domain.SpotFundsLimitMode, caller domain.Caller,
+	ctx context.Context, _ MutationKey, mode domain.SpotFundsLimitMode, caller domain.Caller,
 ) error {
 	if err := domain.ValidateSpotFundsLimitMode(mode); err != nil {
 		return err
@@ -156,7 +156,7 @@ func (n *localNode) applySpotFundsLimitMode(
 		}
 		return err
 	}
-	if err := n.audit(context.WithoutCancel(ctx), caller, entry); err != nil {
+	if err := n.audit(ctx, caller, entry); err != nil {
 		return n.fatalPostEngineAuditByCode(
 			"audit spot funds limit mode", "policy", domain.PolicySpotFundsLimitMode,
 			fmt.Errorf("audit %s: %w", entry.Action, err),

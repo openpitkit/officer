@@ -39,6 +39,7 @@ export function Acknowledgement({
   return (
     <label className="flex items-center gap-2 pt-1 text-sm font-medium text-text">
       <Input
+        trim={false}
         type="checkbox"
         className="h-4 w-4"
         checked={acknowledged}

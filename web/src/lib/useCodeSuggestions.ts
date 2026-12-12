@@ -49,8 +49,7 @@ export function useCodeSuggestions(
     signal: AbortSignal,
   ) => Promise<{ code: string }[]>,
 ): { codes: string[]; failed: boolean } {
-  const debouncedQuery = useDebouncedValue(query, DEFAULT_SEARCH_DEBOUNCE_MS);
-  const trimmed = debouncedQuery.trim();
+  const trimmed = useDebouncedValue(query.trim(), DEFAULT_SEARCH_DEBOUNCE_MS);
   const canFetch = enabled && trimmed !== "";
   const [codes, setCodes] = useState<string[]>([]);
   const [failed, setFailed] = useState(false);

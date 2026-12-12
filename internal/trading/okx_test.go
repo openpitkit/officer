@@ -711,14 +711,14 @@ func FuzzOKXClientIDRoundTrip(f *testing.F) {
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		coid := base64.RawURLEncoding.EncodeToString(raw)
-		id, err := okxClientID(coid)
+		id, err := spotClientID(coid)
 		if len(raw) != 16 {
 			if !errors.Is(err, fwtrading.ErrRejected) {
 				t.Fatal("invalid byte length accepted")
 			}
 			return
 		}
-		back, own := okxOfficerID(id)
+		back, own := spotOfficerID(id)
 		if err != nil || len(id) != 32 || id != strings.ToLower(id) || !own || back != coid {
 			t.Fatal("client id round trip")
 		}

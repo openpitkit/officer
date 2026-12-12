@@ -72,19 +72,30 @@ func newOrderReviewTestNode(t *testing.T, mode string, held ...bool) (*localNode
 	base := newFakeEngine()
 	n, _ := newTestNode(t, base)
 	t.Cleanup(func() { _ = n.Close() })
+	withHold := len(held) > 0 && held[0]
+	if withHold {
+		// Synthetic review snapshots include unchanged fields without deltas
+		// to exercise routing independently of the initial balances.
+		syntheticHold := []engine.BalanceOutcome{
+			{Asset: "AAPL", Outcome: domain.AdjustmentOutcomeAccepted{IncomingDelta: "1", IncomingResult: "1", BalanceResult: "0", HeldResult: "0"}},
+			{Asset: "USD", Outcome: domain.AdjustmentOutcomeAccepted{HeldDelta: "100", HeldResult: "100", BalanceResult: "900", IncomingResult: "0"}},
+		}
+		base.submitOutcomes = syntheticHold
+	}
+	return submitReviewFixture(t, n, base, mode, withHold)
+}
+
+func submitReviewFixture(t *testing.T, n *localNode, base *fakeEngine, mode string, held bool) (*localNode, *verdictAfterReservationEngine, domain.Order) {
+	t.Helper()
 	eng := &verdictAfterReservationEngine{
 		fakeEngine: base, verdict: domain.VerdictReview, confirmedVerdict: domain.VerdictAccept,
 		reviews: []domain.ReviewMark{{OrderReject: domain.OrderReject{Code: "order_size_limit"}, Mode: domain.RuleModeReviewWithoutHold}},
 	}
-	if len(held) > 0 && held[0] {
+	if held {
 		eng.held = true
 		eng.reviews[0].Mode = domain.RuleModeReviewWithHold
 		base.submitLock = fakeStoredLock(t)
 		base.submitSettlementLockPrice = "100"
-		base.submitOutcomes = []engine.BalanceOutcome{
-			{Asset: "AAPL", Outcome: domain.AdjustmentOutcomeAccepted{IncomingDelta: "1", IncomingResult: "1", BalanceResult: "0", HeldResult: "0"}},
-			{Asset: "USD", Outcome: domain.AdjustmentOutcomeAccepted{HeldDelta: "100", HeldResult: "100", BalanceResult: "900", IncomingResult: "0"}},
-		}
 	}
 	n.engine = eng
 	order := domain.Order{
@@ -93,10 +104,14 @@ func newOrderReviewTestNode(t *testing.T, mode string, held ...bool) (*localNode
 	}
 	var err error
 	if mode == domain.SubmitModeHold {
-		order, err = n.SubmitOrder(context.Background(), order, domain.MissingAccountCreate, testCaller)
+		var submitted OrderOutcome
+		submitted, err = n.SubmitOrder(context.Background(), NewMutationKey(), order, domain.MissingAccountCreate, testCaller, nil)
+		order = submitted.Order
 	} else {
 		var result engine.ImmediateResult
-		order, result, err = n.SubmitImmediate(context.Background(), order, domain.MissingAccountCreate, testCaller)
+		var submitted OrderOutcome
+		submitted, result, err = n.SubmitImmediate(context.Background(), NewMutationKey(), order, domain.MissingAccountCreate, testCaller, nil)
+		order = submitted.Order
 		if eng.held && err == nil && (!reflect.DeepEqual(result.Lock, eng.submitLock) || result.SettlementLockPrice != "100" || result.ExecutionReport != nil) {
 			t.Fatalf("held immediate result lost lock estimate or executed: %+v", result)
 		}
@@ -109,12 +124,10 @@ func newOrderReviewTestNode(t *testing.T, mode string, held ...bool) (*localNode
 
 func confirmReviewForTest(n *localNode, mode string, id domain.ExternalID, attest store.EventAttestor) (domain.Order, domain.Verdict, error) {
 	if mode == domain.SubmitModeHold {
-		order, result, err := n.ConfirmOrderReview(context.Background(), id, testCaller,
-			func(domain.Order, engine.OrderResult) store.EventAttestor { return attest })
+		order, result, err := n.confirmOrderReview(context.Background(), id, testCaller, func(domain.Order, engine.OrderResult) store.EventAttestor { return attest })
 		return order, result.Verdict, err
 	}
-	order, result, err := n.ConfirmImmediateReview(context.Background(), id, testCaller,
-		func(domain.Order, engine.ImmediateResult) store.EventAttestor { return attest })
+	order, result, err := n.confirmImmediateReview(context.Background(), id, testCaller, func(domain.Order, engine.ImmediateResult) store.EventAttestor { return attest })
 	return order, result.Verdict, err
 }
 
@@ -127,7 +140,7 @@ func TestLocalNode_HeldReviewSubmitAndConfirm(t *testing.T) {
 			if waiting.Status != domain.OrderStatusAwaitingReview || detail.Review == nil || !detail.Review.Held || waiting.Leaves != "1" || waiting.ReservedQuantity != "1" || !reflect.DeepEqual(waiting.Lock, eng.submitLock) {
 				t.Fatalf("held submit lost reservation: %+v, review=%+v", waiting, detail.Review)
 			}
-			if len(eng.execReportLeaves) != 0 || len(detail.Trades) != 0 || len(detail.Events) != 2 || detail.Events[1].Type != domain.OrderEventPreTradeReview {
+			if len(eng.execReportModels) != 0 || len(detail.Trades) != 0 || len(detail.Events) != 2 || detail.Events[1].Type != domain.OrderEventPreTradeReview {
 				t.Fatalf("held submit executed or lost review event: %+v", detail)
 			}
 			rows := reviewTestAudit(t, n, domain.AuditActionSubmitOrder)
@@ -161,8 +174,8 @@ func TestLocalNode_HeldReviewSubmitAndConfirm(t *testing.T) {
 				if err != nil || confirmed.Status != domain.OrderStatusCommitted || confirmed.Leaves != waiting.Leaves || confirmed.ReservedQuantity != waiting.ReservedQuantity || !reflect.DeepEqual(confirmed.Lock, waiting.Lock) || !reflect.DeepEqual(after, before) {
 					t.Fatalf("venue confirm rewrote hold: %+v, balances=%+v, %v", confirmed, after, err)
 				}
-			} else if confirmed.Status != domain.OrderStatusFilled || confirmed.ReservedQuantity != "0" || len(eng.execReportLeaves) != 1 {
-				t.Fatalf("immediate confirm did not fill: %+v, reports=%+v", confirmed, eng.execReportLeaves)
+			} else if confirmed.Status != domain.OrderStatusFilled || confirmed.ReservedQuantity != "0" || len(eng.execReportModels) != 1 {
+				t.Fatalf("immediate confirm did not fill: %+v, reports=%+v", confirmed, eng.execReportModels)
 			}
 			if reviewTestDetail(t, n, waiting.ExternalID).Review != nil {
 				t.Fatal("held confirm kept review row")
@@ -248,16 +261,14 @@ func forceReviewForTest(
 	attestFor func(domain.Order) store.EventAttestor,
 ) (domain.Order, domain.Verdict, error) {
 	if mode == domain.SubmitModeHold {
-		order, result, err := n.ForceOrderReview(context.Background(), id, testCaller,
-			func(order domain.Order, _ engine.OrderResult) store.EventAttestor {
-				return attestFor(order)
-			})
-		return order, result.Verdict, err
-	}
-	order, result, err := n.ForceImmediateReview(context.Background(), id, testCaller,
-		func(order domain.Order, _ engine.ImmediateResult) store.EventAttestor {
+		order, result, err := n.forceOrderReview(context.Background(), id, testCaller, func(order domain.Order, _ engine.OrderResult) store.EventAttestor {
 			return attestFor(order)
 		})
+		return order, result.Verdict, err
+	}
+	order, result, err := n.forceImmediateReview(context.Background(), id, testCaller, func(order domain.Order, _ engine.ImmediateResult) store.EventAttestor {
+		return attestFor(order)
+	})
 	return order, result.Verdict, err
 }
 
@@ -301,11 +312,11 @@ func TestLocalNode_HeldReviewForce(t *testing.T) {
 			}
 			if mode == domain.SubmitModeHold {
 				after, err := n.ListBalances(context.Background(), waiting.Account, "")
-				if err != nil || forced.Status != domain.OrderStatusCommitted || forced.Leaves != waiting.Leaves || forced.ReservedQuantity != waiting.ReservedQuantity || !reflect.DeepEqual(forced.Lock, waiting.Lock) || !reflect.DeepEqual(before, after) || len(eng.execReportLeaves) != 0 || len(detail.Trades) != 0 || len(attested) != 2 {
+				if err != nil || forced.Status != domain.OrderStatusCommitted || forced.Leaves != waiting.Leaves || forced.ReservedQuantity != waiting.ReservedQuantity || !reflect.DeepEqual(forced.Lock, waiting.Lock) || !reflect.DeepEqual(before, after) || len(eng.execReportModels) != 0 || len(detail.Trades) != 0 || len(attested) != 2 {
 					t.Fatalf("force hold changed reservation: %+v, balances=%+v, %v", forced, after, err)
 				}
 			} else {
-				if forced.Status != domain.OrderStatusFilled || forced.Leaves != "0" || forced.ReservedQuantity != "0" || !reflect.DeepEqual(forced.Lock, waiting.Lock) || len(eng.execReportLeaves) != 1 || len(detail.Trades) != 1 || detail.Trades[0].Quantity != waiting.ReservedQuantity || detail.Trades[0].Price != waiting.Price || len(reviewTestAudit(t, n, domain.AuditActionExecutionReport)) != 1 {
+				if forced.Status != domain.OrderStatusFilled || forced.Leaves != "0" || forced.ReservedQuantity != "0" || !reflect.DeepEqual(forced.Lock, waiting.Lock) || len(detail.Trades) != 1 || detail.Trades[0].Quantity != waiting.ReservedQuantity || detail.Trades[0].Price != waiting.Price || len(reviewTestAudit(t, n, domain.AuditActionExecutionReport)) != 1 {
 					t.Fatalf("force immediate did not fill held quantity: %+v, detail=%+v", forced, detail)
 				}
 				if len(eng.execReportModels) != 1 {
@@ -320,8 +331,8 @@ func TestLocalNode_HeldReviewForce(t *testing.T) {
 					t.Fatal("forced report lost stored quantity or trade price")
 				}
 				lock, err := pretrade.NewLockFromMsgPack(waiting.Lock)
-				if err != nil || !reflect.DeepEqual(fill.Lock(), lock.Bytes()) || !reflect.DeepEqual(eng.execReportLeaves, []string{"0"}) {
-					t.Fatalf("forced report lost stored lock or zero leaves: %v", err)
+				if err != nil || !reflect.DeepEqual(fill.Lock(), lock.Bytes()) {
+					t.Fatalf("forced report lost stored lock: %v", err)
 				}
 			}
 			rows := reviewTestAudit(t, n, domain.AuditActionForceOrderReview)
@@ -363,7 +374,7 @@ func TestLocalNode_HeldReviewForceGroupRead(t *testing.T) {
 					if err == nil || !strings.Contains(err.Error(), "read force account group") || !errors.Is(err, cause) || errors.Is(err, domain.ErrConflict) {
 						t.Fatalf("force group read error = %v; want wrapped read failure", err)
 					}
-					if builds != 0 || eng.preTradeCalls != calls || len(eng.reviewFlags) != models || len(eng.heldReservations) != 0 || len(eng.execReportLeaves) != 0 || !reflect.DeepEqual(before, after) || len(reviewTestAudit(t, n, domain.AuditActionForceOrderReview)) != 0 || len(reviewTestAudit(t, n, domain.AuditActionExecutionReport)) != 0 {
+					if builds != 0 || eng.preTradeCalls != calls || len(eng.reviewFlags) != models || len(eng.heldReservations) != 0 || len(eng.execReportModels) != 0 || !reflect.DeepEqual(before, after) || len(reviewTestAudit(t, n, domain.AuditActionForceOrderReview)) != 0 || len(reviewTestAudit(t, n, domain.AuditActionExecutionReport)) != 0 {
 						t.Fatal("group read failure changed waiting order, audited or called engine/attestor")
 					}
 					return
@@ -396,12 +407,10 @@ func TestLocalNode_HeldReviewForceRequestCancelled(t *testing.T) {
 			var err error
 			wantStatus := domain.OrderStatusCommitted
 			if mode == domain.SubmitModeHold {
-				order, _, err = n.ForceOrderReview(ctx, waiting.ExternalID, testCaller,
-					nil)
+				order, _, err = n.forceOrderReview(ctx, waiting.ExternalID, testCaller, nil)
 			} else {
 				wantStatus = domain.OrderStatusFilled
-				order, _, err = n.ForceImmediateReview(ctx, waiting.ExternalID, testCaller,
-					nil)
+				order, _, err = n.forceImmediateReview(ctx, waiting.ExternalID, testCaller, nil)
 			}
 			if err != nil || ctx.Err() != context.Canceled || order.Status != wantStatus || len(fatals) != 0 {
 				t.Fatalf("cancelled force request: order=%+v err=%v ctx=%v fatals=%v", order, err, ctx.Err(), fatals)
@@ -456,7 +465,7 @@ func TestLocalNode_HeldReviewForceRefusals(t *testing.T) {
 					}
 				}
 				afterBalances, listErr := n.ListBalances(context.Background(), waiting.Account, "")
-				if listErr != nil || eng.preTradeCalls != calls || len(eng.reviewFlags) != models || len(eng.heldReservations) != 0 || len(eng.execReportLeaves) != 0 || !reflect.DeepEqual(before, reviewTestDetail(t, n, waiting.ExternalID)) || !reflect.DeepEqual(balances, afterBalances) || len(reviewTestAudit(t, n, domain.AuditActionForceOrderReview)) != 0 || len(reviewTestAudit(t, n, domain.AuditActionExecutionReport)) != 0 {
+				if listErr != nil || eng.preTradeCalls != calls || len(eng.reviewFlags) != models || len(eng.heldReservations) != 0 || len(eng.execReportModels) != 0 || !reflect.DeepEqual(before, reviewTestDetail(t, n, waiting.ExternalID)) || !reflect.DeepEqual(balances, afterBalances) || len(reviewTestAudit(t, n, domain.AuditActionForceOrderReview)) != 0 || len(reviewTestAudit(t, n, domain.AuditActionExecutionReport)) != 0 {
 					t.Fatal("refused force changed state, audited or called engine")
 				}
 			})
@@ -476,7 +485,7 @@ func TestLocalNode_HeldReviewForceConcurrentDecisions(t *testing.T) {
 						<-start
 						var err error
 						if i == 1 && other == "cancel" {
-							_, err = n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
+							_, err = n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
 						} else if i == 1 && other == "confirm" {
 							_, _, err = confirmReviewForTest(n, mode, waiting.ExternalID, nil)
 						} else {
@@ -563,11 +572,10 @@ func TestLocalNode_HeldReviewForceImmediateFailure(t *testing.T) {
 			}
 			var fatals []error
 			n.fatal = func(err error) { fatals = append(fatals, err) }
-			_, _, err := n.ForceImmediateReview(context.Background(), waiting.ExternalID, testCaller,
-				func(domain.Order, engine.ImmediateResult) store.EventAttestor {
-					t.Error("failed force built attestor")
-					return nil
-				})
+			_, _, err := n.forceImmediateReview(context.Background(), waiting.ExternalID, testCaller, func(domain.Order, engine.ImmediateResult) store.EventAttestor {
+				t.Error("failed force built attestor")
+				return nil
+			})
 			if err == nil {
 				t.Fatal("failed force succeeded")
 			}
@@ -575,11 +583,108 @@ func TestLocalNode_HeldReviewForceImmediateFailure(t *testing.T) {
 				if len(fatals) != 1 || !strings.Contains(err.Error(), "fill is unsettled") || (failure == "settle" && !strings.Contains(err.Error(), cause.Error())) {
 					t.Fatalf("entered report failure must be fatal and unsettled: err=%v fatals=%v", err, fatals)
 				}
-			} else if len(fatals) != 0 || !errors.Is(err, cause) || strings.Contains(err.Error(), "fill is unsettled") || len(eng.execReportLeaves) != 0 {
+			} else if len(fatals) != 0 || !errors.Is(err, cause) || strings.Contains(err.Error(), "fill is unsettled") || len(eng.execReportModels) != 0 {
 				t.Fatalf("prepare failure must leave a retryable hold: err=%v fatals=%v", err, fatals)
 			}
 			if !reflect.DeepEqual(before, reviewTestDetail(t, n, waiting.ExternalID)) || len(reviewTestAudit(t, n, domain.AuditActionForceOrderReview)) != 0 || len(reviewTestAudit(t, n, domain.AuditActionExecutionReport)) != 0 {
 				t.Fatal("failed force changed waiting order or audit")
+			}
+		})
+	}
+}
+
+func TestImmediateMissingReservation(t *testing.T) {
+	testImmediateReservationRefusal(t, "", "no reserved amount")
+}
+
+func TestImmediateWrongReservationKind(t *testing.T) {
+	testImmediateReservationRefusal(t, domain.OrderAmountKindVolume, "reserved amount kind volume, want quantity")
+	t.Run("volume", func(t *testing.T) {
+		testImmediateReservationRefusal(t, domain.OrderAmountKindQuantity, "reserved amount kind quantity, want volume")
+	})
+}
+
+func testImmediateReservationRefusal(t *testing.T, kind domain.OrderAmountKind, want string) {
+	t.Helper()
+	ctx := context.Background()
+	paths := []string{"submit", "drop-copy", "confirm", "held", "force"}
+	if kind == domain.OrderAmountKindQuantity {
+		paths = []string{"submit", "drop-copy"}
+	}
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			var n *localNode
+			var eng *fakeEngine
+			var before domain.OrderDetail
+			order := persistedAccountMismatchOrder(path == "drop-copy")
+			order.ExternalID = "invalid-reservation"
+			submit := path == "submit" || path == "drop-copy"
+			if submit {
+				if kind == domain.OrderAmountKindQuantity {
+					order.AmountKind = domain.OrderAmountKindVolume
+				}
+				eng = newFakeEngine()
+				n, _ = newTestNode(t, eng)
+				t.Cleanup(func() { _ = n.Close() })
+			} else {
+				var review *verdictAfterReservationEngine
+				n, review, order = newOrderReviewTestNode(t, domain.SubmitModeImmediate, path != "confirm")
+				eng = review.fakeEngine
+				before = reviewTestDetail(t, n, order.ExternalID)
+			}
+			eng.omitImmediateAmount = kind == ""
+			eng.immediateAmountKind = kind
+			var fatalErr, err error
+			n.fatal = func(cause error) { fatalErr = cause }
+			switch path {
+			case "submit", "drop-copy":
+				_, _, err = n.SubmitImmediate(ctx, NewMutationKey(), order, domain.MissingAccountCreate, testCaller, nil)
+			case "confirm", "held":
+				_, _, err = n.confirmImmediateReview(ctx, order.ExternalID, testCaller, nil)
+			case "force":
+				_, _, err = n.forceImmediateReview(ctx, order.ExternalID, testCaller, nil)
+			}
+			if err == nil || !strings.Contains(err.Error(), want) || fatalErr != nil || len(eng.execReportModels) != 0 {
+				t.Fatalf("want preparation refusal, got %v, fatal %v, reports %d", err, fatalErr, len(eng.execReportModels))
+			}
+			after, err := n.realm.GetOrder(ctx, order.ExternalID)
+			if submit {
+				if !errors.Is(err, domain.ErrNotFound) {
+					t.Fatalf("order persisted after refusal: %v", err)
+				}
+			} else if err != nil || !reflect.DeepEqual(before, after) {
+				t.Fatalf("review changed after refusal: %v", err)
+			}
+		})
+	}
+}
+
+func TestCorruptImmediateReviewStopsBeforeTrading(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		held, force bool
+		change      func(*domain.Order)
+	}{
+		{"missing price", true, false, func(o *domain.Order) { o.Price = "" }},
+		{"forced price", true, true, func(o *domain.Order) { o.Price = "junk" }},
+		{"forced amount", true, true, func(o *domain.Order) { o.AmountValue = "-1" }},
+		{"forced side", true, true, func(o *domain.Order) { o.Side = "" }},
+		{"forced base", true, true, func(o *domain.Order) { o.BaseAsset = "" }},
+		{"unheld reserve", false, false, func(o *domain.Order) { o.ReservedQuantity = "1" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, eng, waiting := newOrderReviewTestNode(t, domain.SubmitModeImmediate, tc.held)
+			n.realm = &corruptReportRealm{RealmStore: n.realm, change: tc.change}
+			calls := eng.preTradeCalls
+			var err error
+			if tc.force {
+				_, _, err = n.forceImmediateReview(context.Background(), waiting.ExternalID, testCaller, nil)
+			} else {
+				_, _, err = n.confirmImmediateReview(context.Background(), waiting.ExternalID, testCaller, nil)
+			}
+			if err == nil || errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), waiting.ExternalID.String()) ||
+				eng.preTradeCalls != calls || len(eng.execReportModels) != 0 {
+				t.Fatalf("corrupt review: %v, pre-trade calls %d, reports %d", err, eng.preTradeCalls-calls, len(eng.execReportModels))
 			}
 		})
 	}
@@ -593,11 +698,15 @@ func TestLocalNode_HeldReviewRefusals(t *testing.T) {
 				before := reviewTestDetail(t, n, waiting.ExternalID)
 				rows := reviewTestAudit(t, n, domain.AuditActionConfirmOrderReview)
 				original := n.realm
+				calls, reports := eng.preTradeCalls, len(eng.execReportModels)
 				n.realm = &changedHeldReviewRealm{RealmStore: original, zero: scenario == "zero"}
 				_, _, err := confirmReviewForTest(n, mode, waiting.ExternalID, nil)
 				n.realm = original
 				if err == nil || (scenario != "zero" && !errors.Is(err, domain.ErrConflict)) || (scenario == "zero" && !strings.Contains(err.Error(), "no reserved quantity")) {
 					t.Fatalf("held %s error = %v", scenario, err)
+				}
+				if eng.preTradeCalls != calls || len(eng.execReportModels) != reports {
+					t.Fatalf("corrupt review called pre-trade %d times and applied %d reports", eng.preTradeCalls-calls, len(eng.execReportModels)-reports)
 				}
 				if len(eng.heldReservations) != 0 || !reflect.DeepEqual(before, reviewTestDetail(t, n, waiting.ExternalID)) || !reflect.DeepEqual(rows, reviewTestAudit(t, n, domain.AuditActionConfirmOrderReview)) {
 					t.Fatal("held refusal changed state or called adapter")
@@ -621,11 +730,10 @@ func TestLocalNode_HeldReviewCancel(t *testing.T) {
 			eng.execReportOutcomes = heldReviewCancelOutcomes()
 			preTradeCalls := eng.preTradeCalls
 			var attested []domain.OrderEvent
-			cancelled, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller,
-				func(_ context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
-					attested = append(attested, event)
-					return domain.EventAttestation{SignedEnvelope: "held-cancel-envelope"}, true, nil
-				})
+			cancelled, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, func(_ context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+				attested = append(attested, event)
+				return domain.EventAttestation{SignedEnvelope: "held-cancel-envelope"}, true, nil
+			})
 			if err != nil {
 				t.Fatalf("held cancel: %v", err)
 			}
@@ -650,7 +758,7 @@ func TestLocalNode_HeldReviewCancel(t *testing.T) {
 				t.Fatalf("held cancel history = %+v", detail.Events)
 			}
 			rows := reviewTestAudit(t, n, domain.AuditActionCancelOrderReview)
-			if len(rows) != 1 || rows[0].Detail.Code != domain.AuditDetailCancelOrderReview || rows[0].Detail.Params["order"] != waiting.ExternalID.String() || len(reviewTestAudit(t, n, domain.AuditActionExecutionReport)) != 0 {
+			if len(rows) != 1 || rows[0].Detail.Code != domain.AuditDetailCancelOrderReview || !strings.Contains(rows[0].Detail.Text, "reservedAmountKind=quantity") || rows[0].Detail.Params["order"] != waiting.ExternalID.String() || len(reviewTestAudit(t, n, domain.AuditActionExecutionReport)) != 0 {
 				t.Fatalf("held cancel audit = %+v", rows)
 			}
 		})
@@ -668,7 +776,7 @@ func TestLocalNode_HeldReviewCancelRefusals(t *testing.T) {
 					RealmStore: original, zero: scenario == "zero", empty: scenario == "empty",
 					noLock: scenario == "lock", noReview: scenario == "row",
 				}
-				_, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
+				_, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
 				n.realm = original
 				want := map[string]string{
 					"zero": "no reserved quantity", "empty": "no reserved quantity",
@@ -699,11 +807,11 @@ func TestLocalNode_HeldReviewPublicGuards(t *testing.T) {
 				calls := eng.preTradeCalls
 				switch operation {
 				case "cancel":
-					_, _, err = n.CancelOrder(ctx, waiting.ExternalID, "0", testCaller)
+					_, _, err = n.CancelOrder(ctx, NewMutationKey(), waiting.ExternalID, "0", "", testCaller)
 				case "confirm":
-					_, err = n.ConfirmOrder(ctx, waiting.ExternalID, testCaller)
+					_, err = n.ConfirmOrder(ctx, NewMutationKey(), waiting.ExternalID, testCaller)
 				case "report":
-					_, err = n.ApplyExecutionReport(ctx, domain.ExecutionReportInput{
+					_, err = n.ApplyExecutionReport(ctx, NewMutationKey(), domain.ExecutionReportInput{
 						Order: waiting.ExternalID, Account: waiting.Account,
 						BaseAsset: waiting.BaseAsset, QuoteAsset: waiting.QuoteAsset,
 						Side: waiting.Side, OrderStatus: domain.OrderStatusCancelled, LeavesQuantity: "0",
@@ -787,11 +895,11 @@ func testConfirmReviewDecisionPhases(t *testing.T, mode string) {
 			run := func() {
 				if mode == domain.SubmitModeHold {
 					var result engine.OrderResult
-					order, result, err = n.ConfirmOrderReview(ctx, waiting.ExternalID, testCaller, nil)
+					order, result, err = n.confirmOrderReview(ctx, waiting.ExternalID, testCaller, nil)
 					verdict = result.Verdict
 				} else {
 					var result engine.ImmediateResult
-					order, result, err = n.ConfirmImmediateReview(ctx, waiting.ExternalID, testCaller, nil)
+					order, result, err = n.confirmImmediateReview(ctx, waiting.ExternalID, testCaller, nil)
 					verdict = result.Verdict
 				}
 			}
@@ -888,9 +996,13 @@ func TestLocalNode_OrderReviewAccept(t *testing.T) {
 			input := waiting
 			var accepted domain.Order
 			if mode == domain.SubmitModeHold {
-				accepted, err = baseline.SubmitOrder(context.Background(), input, domain.MissingAccountCreate, testCaller)
+				var submitted OrderOutcome
+				submitted, err = baseline.SubmitOrder(context.Background(), NewMutationKey(), input, domain.MissingAccountCreate, testCaller, nil)
+				accepted = submitted.Order
 			} else {
-				accepted, _, err = baseline.SubmitImmediate(context.Background(), input, domain.MissingAccountCreate, testCaller)
+				var submitted OrderOutcome
+				submitted, _, err = baseline.SubmitImmediate(context.Background(), NewMutationKey(), input, domain.MissingAccountCreate, testCaller, nil)
+				accepted = submitted.Order
 			}
 			if err != nil {
 				t.Fatalf("baseline submit: %v", err)
@@ -905,6 +1017,14 @@ func TestLocalNode_OrderReviewAccept(t *testing.T) {
 			baselineBalances, err := baseline.ListBalances(context.Background(), waiting.Account, "")
 			if err != nil {
 				t.Fatal(err)
+			}
+			for _, rows := range [][]domain.Balance{balances, baselineBalances} {
+				for i := range rows {
+					if rows[i].UpdatedAt.IsZero() {
+						t.Fatal("missing settlement timestamp")
+					}
+					rows[i].UpdatedAt = time.Time{}
+				}
 			}
 			if !reflect.DeepEqual(balances, baselineBalances) {
 				t.Fatalf("accepted balances = %+v, baseline %+v", balances, baselineBalances)
@@ -983,7 +1103,7 @@ func TestLocalNode_OrderReviewUnexpectedReview(t *testing.T) {
 			if _, _, err := confirmReviewForTest(n, mode, waiting.ExternalID, nil); err == nil {
 				t.Fatal("review under confirmed succeeded, want explicit error")
 			}
-			if after := reviewTestDetail(t, n, waiting.ExternalID); !reflect.DeepEqual(before, after) || len(reviewTestAudit(t, n, domain.AuditActionConfirmOrderReview)) != 0 || len(eng.execReportLeaves) != 0 {
+			if after := reviewTestDetail(t, n, waiting.ExternalID); !reflect.DeepEqual(before, after) || len(reviewTestAudit(t, n, domain.AuditActionConfirmOrderReview)) != 0 || len(eng.execReportModels) != 0 {
 				t.Fatalf("review under confirmed wrote state: %+v", after)
 			}
 		})
@@ -997,10 +1117,9 @@ func TestLocalNode_OrderReviewCancel(t *testing.T) {
 			t.Parallel()
 			n, eng, waiting := newOrderReviewTestNode(t, mode)
 			beforeCalls, beforeFlags, beforePreTrade := len(eng.submitCalls), len(eng.reviewFlags), eng.preTradeCalls
-			order, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller,
-				func(context.Context, domain.OrderEvent) (domain.EventAttestation, bool, error) {
-					return domain.EventAttestation{SignedEnvelope: "cancel-envelope"}, true, nil
-				})
+			order, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, func(context.Context, domain.OrderEvent) (domain.EventAttestation, bool, error) {
+				return domain.EventAttestation{SignedEnvelope: "cancel-envelope"}, true, nil
+			})
 			if err != nil || order.Status != domain.OrderStatusCancelled || order.Leaves != "0" {
 				t.Fatalf("cancel = %+v, %v", order, err)
 			}
@@ -1008,11 +1127,11 @@ func TestLocalNode_OrderReviewCancel(t *testing.T) {
 			if detail.Review != nil || len(detail.Events) != 3 || detail.Events[2].Type != domain.OrderEventCancelled || detail.Events[2].Source != testCaller.Source || detail.Events[2].Principal != testCaller.Principal || detail.Events[2].Attestation == nil {
 				t.Fatalf("cancel history = %+v", detail)
 			}
-			if len(eng.submitCalls) != beforeCalls || len(eng.reviewFlags) != beforeFlags || len(eng.execReportLeaves) != 0 || eng.preTradeCalls != beforePreTrade {
+			if len(eng.submitCalls) != beforeCalls || len(eng.reviewFlags) != beforeFlags || len(eng.execReportModels) != 0 || eng.preTradeCalls != beforePreTrade {
 				t.Fatal("cancel called engine trading operations")
 			}
 			rows := reviewTestAudit(t, n, domain.AuditActionCancelOrderReview)
-			if len(rows) != 1 || rows[0].OrderID != "" || rows[0].Verdict != "" || rows[0].RejectCode != "" || rows[0].Detail.Code != domain.AuditDetailCancelOrderReview || rows[0].Detail.Params["order"] != waiting.ExternalID.String() {
+			if len(rows) != 1 || rows[0].OrderID != "" || rows[0].Verdict != "" || rows[0].RejectCode != "" || rows[0].Detail.Code != domain.AuditDetailCancelOrderReview || len(rows[0].Detail.Fields) != 0 || rows[0].Detail.Params["order"] != waiting.ExternalID.String() {
 				t.Fatalf("cancel audit = %+v", rows)
 			}
 		})
@@ -1027,7 +1146,7 @@ func TestLocalNode_OrderReviewRefusals(t *testing.T) {
 				t.Parallel()
 				n, eng, waiting := newOrderReviewTestNode(t, mode)
 				if scenario == "after cancel" {
-					if _, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil); err != nil {
+					if _, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -1055,7 +1174,7 @@ func TestLocalNode_OrderReviewRefusals(t *testing.T) {
 					t.Fatalf("confirm refusal = %v, want ErrConflict", err)
 				}
 				if scenario != "wrong mode" {
-					if _, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil); !errors.Is(err, domain.ErrConflict) {
+					if _, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil); !errors.Is(err, domain.ErrConflict) {
 						t.Fatalf("cancel refusal = %v, want ErrConflict", err)
 					}
 				}
@@ -1083,10 +1202,10 @@ func TestLocalNode_OrderReviewNonWaiting(t *testing.T) {
 			eng := newFakeEngine()
 			n, realm := newTestNode(t, eng)
 			t.Cleanup(func() { _ = n.Close() })
-			order, err := n.SubmitOrder(context.Background(), domain.Order{
+			order, err := n.SubmitOrder(context.Background(), NewMutationKey(), domain.Order{
 				Account: "non-waiting", ExternalID: "non-waiting-order", BaseAsset: "AAPL", QuoteAsset: "USD",
 				Side: domain.OrderSideBuy, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "100",
-			}, domain.MissingAccountCreate, testCaller)
+			}, domain.MissingAccountCreate, testCaller, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1100,7 +1219,7 @@ func TestLocalNode_OrderReviewNonWaiting(t *testing.T) {
 					t.Fatalf("%s confirm on %s = %v, want ErrConflict", mode, status, err)
 				}
 			}
-			if _, err := n.CancelOrderReview(context.Background(), order.ExternalID, testCaller, nil); !errors.Is(err, domain.ErrConflict) {
+			if _, err := n.cancelOrderReview(context.Background(), order.ExternalID, testCaller, nil); !errors.Is(err, domain.ErrConflict) {
 				t.Fatalf("cancel on %s = %v, want ErrConflict", status, err)
 			}
 			if after := reviewTestDetail(t, n, order.ExternalID); !reflect.DeepEqual(before, after) || eng.preTradeCalls != calls || len(reviewTestAudit(t, n, domain.AuditActionConfirmOrderReview)) != 0 || len(reviewTestAudit(t, n, domain.AuditActionCancelOrderReview)) != 0 {
@@ -1130,7 +1249,7 @@ func TestLocalNode_OrderReviewConcurrentDecisions(t *testing.T) {
 						ready.Done()
 						<-start
 						if raceCancel && i == 1 {
-							_, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
+							_, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
 							results <- err
 						} else {
 							_, _, err := confirmReviewForTest(n, mode, waiting.ExternalID, nil)
@@ -1167,9 +1286,9 @@ func TestLocalNode_OrderReviewNilAttestor(t *testing.T) {
 			n, _, waiting := newOrderReviewTestNode(t, mode)
 			var err error
 			if mode == domain.SubmitModeHold {
-				_, _, err = n.ConfirmOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
+				_, _, err = n.confirmOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
 			} else {
-				_, _, err = n.ConfirmImmediateReview(context.Background(), waiting.ExternalID, testCaller, nil)
+				_, _, err = n.confirmImmediateReview(context.Background(), waiting.ExternalID, testCaller, nil)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -1205,7 +1324,7 @@ func TestLocalNode_OrderReviewCancelFailures(t *testing.T) {
 			case "audit":
 				n.realm = &failActionAuditRealm{RealmStore: original, action: domain.AuditActionCancelOrderReview, err: cause}
 			}
-			if _, err := n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, attest); !errors.Is(err, cause) {
+			if _, err := n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, attest); !errors.Is(err, cause) {
 				t.Fatalf("cancel failure = %v, want cause", err)
 			}
 			n.realm = original
@@ -1217,7 +1336,7 @@ func TestLocalNode_OrderReviewCancelFailures(t *testing.T) {
 			} else if fatal != nil || !reflect.DeepEqual(before, after) {
 				t.Fatalf("cancel store/signing failure = %v, state=%+v", fatal, after)
 			}
-			if eng.preTradeCalls != 1 || len(eng.execReportLeaves) != 0 {
+			if eng.preTradeCalls != 1 || len(eng.execReportModels) != 0 {
 				t.Fatal("cancel failure called engine")
 			}
 		})
@@ -1230,13 +1349,13 @@ type failImmediateReviewSettleEngine struct {
 	prepare bool
 }
 
-func (e *failImmediateReviewSettleEngine) PrepareForcedHeldImmediate(
+func (e *failImmediateReviewSettleEngine) PrepareHeldImmediate(
 	order domain.Order, held engine.HeldReservation,
 ) (engine.ImmediatePreparation, error) {
 	if e.prepare {
 		return engine.ImmediatePreparation{}, e.err
 	}
-	return e.verdictAfterReservationEngine.PrepareForcedHeldImmediate(order, held)
+	return e.verdictAfterReservationEngine.PrepareHeldImmediate(order, held)
 }
 
 func (e *failImmediateReviewSettleEngine) SettleImmediate(
@@ -1264,7 +1383,7 @@ func TestLocalNode_OrderReviewImmediatePostCommitFailure(t *testing.T) {
 			}
 			var fatals []error
 			n.fatal = func(err error) { fatals = append(fatals, err) }
-			_, _, err = n.ConfirmImmediateReview(context.Background(), waiting.ExternalID, testCaller, nil)
+			_, _, err = n.confirmImmediateReview(context.Background(), waiting.ExternalID, testCaller, nil)
 			if len(fatals) != 1 {
 				t.Fatalf("fatal calls = %d, want exactly one; err=%v", len(fatals), err)
 			}
@@ -1335,7 +1454,7 @@ func TestLocalNode_OrderReviewAllowedFrom(t *testing.T) {
 			n.fatal = func(err error) { fatals = append(fatals, err) }
 			var err error
 			if operation == "cancel" {
-				_, err = n.CancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
+				_, err = n.cancelOrderReview(context.Background(), waiting.ExternalID, testCaller, nil)
 				if !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "record order review cancellation") {
 					t.Fatalf("cancel guard error = %v, want settlement conflict", err)
 				}
@@ -1404,7 +1523,7 @@ func TestLocalNode_OrderReviewCancelRequestCancelled(t *testing.T) {
 	n.realm = &cancelledOrderReviewRealm{RealmStore: original, cancel: cancel}
 	var fatals []error
 	n.fatal = func(err error) { fatals = append(fatals, err) }
-	order, err := n.CancelOrderReview(ctx, waiting.ExternalID, testCaller, nil)
+	order, err := n.cancelOrderReview(ctx, waiting.ExternalID, testCaller, nil)
 	if err != nil || ctx.Err() != context.Canceled || order.Status != domain.OrderStatusCancelled || order.Leaves != "0" {
 		t.Fatalf("cancelled request result = %+v, err=%v, ctx=%v", order, err, ctx.Err())
 	}
@@ -1458,7 +1577,7 @@ func TestLocalNode_OrderReviewPostCommitPanic(t *testing.T) {
 				before := reviewTestDetail(t, n, waiting.ExternalID)
 				original := n.realm
 				ctx := context.Background()
-				signer, err := signing.New(original)
+				signer, err := signing.New(ctx, original)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1467,7 +1586,7 @@ func TestLocalNode_OrderReviewPostCommitPanic(t *testing.T) {
 					t.Fatal(err)
 				}
 				attestFor := func(request domain.AttestationRequestType) store.EventAttestor {
-					return func(_ context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+					return func(ctx context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
 						if request == domain.AttestationRequestReviewCancel {
 							if event.Type != domain.OrderEventCancelled {
 								return domain.EventAttestation{}, false, nil
@@ -1487,7 +1606,7 @@ func TestLocalNode_OrderReviewPostCommitPanic(t *testing.T) {
 							}
 						}
 						issuedAt := time.Now().UTC().Format(time.RFC3339Nano)
-						envelope, err := signer.Sign(domain.ApprovalPayload{
+						envelope, err := signer.Sign(ctx, domain.ApprovalPayload{
 							Version: 1, RequestType: string(request), Mode: submitMode,
 							OrderExternalID: event.Order.String(), EventExternalID: event.ExternalID.String(),
 							Principal: event.Principal, IssuedAt: issuedAt,
@@ -1507,16 +1626,14 @@ func TestLocalNode_OrderReviewPostCommitPanic(t *testing.T) {
 				n.fatal = func(err error) { fatals = append(fatals, err) }
 				switch mode {
 				case "force":
-					_, _, err = n.ForceOrderReview(ctx, waiting.ExternalID, testCaller,
-						func(domain.Order, engine.OrderResult) store.EventAttestor {
-							return attestFor(domain.AttestationRequestReviewForce)
-						})
+					_, _, err = n.forceOrderReview(ctx, waiting.ExternalID, testCaller, func(domain.Order, engine.OrderResult) store.EventAttestor {
+						return attestFor(domain.AttestationRequestReviewForce)
+					})
 				case "cancel_held":
 					eng.execReportOutcomes = heldReviewCancelOutcomes()
 					fallthrough
 				case "cancel_unheld":
-					_, err = n.CancelOrderReview(ctx, waiting.ExternalID, testCaller,
-						attestFor(domain.AttestationRequestReviewCancel))
+					_, err = n.cancelOrderReview(ctx, waiting.ExternalID, testCaller, attestFor(domain.AttestationRequestReviewCancel))
 				default:
 					_, _, err = confirmReviewForTest(n, mode, waiting.ExternalID,
 						attestFor(domain.AttestationRequestReviewConfirm))

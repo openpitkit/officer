@@ -17,10 +17,19 @@
 
 import { createElement } from "react";
 
+import {
+  BUILT_IN_POLICY_FIELDS,
+  type BuiltInPolicy,
+} from "@/api/builtInPolicies";
 import type { SpotFundsPnlPolicy } from "@/api/spotFundsPnlPolicies";
 import type { Account, Group, Limit } from "@/api/types";
-import { registerPolicy, registerRowAction, registerScope } from "@/framework";
-import { siteLink } from "@/lib/siteLinks";
+import {
+  registerPolicy,
+  registerRowAction,
+  registerScope,
+  type PolicyGroup,
+} from "@/framework";
+import { siteLink, type Article } from "@/lib/siteLinks";
 import type { OfficerDefaultPageId } from "@/register";
 import {
   AccountAuditAction,
@@ -36,6 +45,28 @@ import {
   type LimitRowActionContext,
 } from "@/pages/rowActions";
 
+/** Register a built-in policy showing every field it has. */
+function registerBuiltInPolicy(
+  id: BuiltInPolicy,
+  allowedScopes: string[],
+  group: PolicyGroup | null,
+  wikiUrl: string,
+  article: Article,
+): void {
+  const fields = BUILT_IN_POLICY_FIELDS[id];
+  registerPolicy({
+    id,
+    allowedScopes,
+    kinds: fields.map((kind) => ({ kind })),
+    catalog: {
+      wikiUrl,
+      article,
+      group,
+      fields: fields.map((key) => ({ key })),
+    },
+  });
+}
+
 /** Register the built-in vocabulary used by pages and validation. */
 export function registerAppVocabulary(): void {
   registerScope("broker");
@@ -49,42 +80,33 @@ export function registerAppVocabulary(): void {
   registerScope("account_underlying_asset");
   registerScope("account_settlement_asset");
 
-  registerPolicy({
-    id: "rate_limit",
-    allowedScopes: ["broker", "asset", "account", "account_asset"],
-    kinds: [{ kind: "max_orders" }, { kind: "window" }],
-    catalog: {
-      wikiUrl: siteLink("wiki", "/Policies/", "ratelimitpolicy"),
-      group: "orders",
-      fields: [{ key: "max_orders" }, { key: "window" }],
-    },
-  });
-  registerPolicy({
-    id: "order_size_limit",
-    allowedScopes: [
+  registerBuiltInPolicy(
+    "rate_limit",
+    ["broker", "asset", "account", "account_asset"],
+    "orders",
+    siteLink("wiki", "/Policies/", "ratelimitpolicy"),
+    { slug: "order-size-and-rate", section: "too-many" },
+  );
+  registerBuiltInPolicy(
+    "order_size_limit",
+    [
       "broker",
       "underlying_asset",
       "settlement_asset",
       "account_underlying_asset",
       "account_settlement_asset",
     ],
-    kinds: [{ kind: "max_quantity" }, { kind: "max_notional" }],
-    catalog: {
-      wikiUrl: siteLink("wiki", "/Policies/", "ordersizelimitpolicy"),
-      group: "orders",
-      fields: [{ key: "max_quantity" }, { key: "max_notional" }],
-    },
-  });
-  registerPolicy({
-    id: "position_limit",
-    allowedScopes: ["account_asset"],
-    kinds: [{ kind: "max_position" }],
-    catalog: {
-      wikiUrl: siteLink("wiki", "/Spot-Funds/", "position-limit"),
-      group: "orders",
-      fields: [{ key: "max_position" }],
-    },
-  });
+    "orders",
+    siteLink("wiki", "/Policies/", "ordersizelimitpolicy"),
+    { slug: "order-size-and-rate", section: "extra-zero" },
+  );
+  registerBuiltInPolicy(
+    "position_limit",
+    ["account_asset"],
+    "orders",
+    siteLink("wiki", "/Spot-Funds/", "position-limit"),
+    { slug: "positions-and-short-sales", section: "set-the-limit" },
+  );
   for (const [id, anchor] of [
     ["spot_funds_pnl_bounds_kill_switch", "self-computed-pnl-kill-switch"],
     [
@@ -96,35 +118,21 @@ export function registerAppVocabulary(): void {
       "unrealized-and-total-pnl-bounds",
     ],
   ] satisfies [SpotFundsPnlPolicy, string][]) {
-    registerPolicy({
+    registerBuiltInPolicy(
       id,
-      allowedScopes: ["global", "account_group", "account"],
-      kinds: [
-        { kind: "currency" },
-        { kind: "lower_bound" },
-        { kind: "upper_bound" },
-      ],
-      catalog: {
-        wikiUrl: siteLink("wiki", "/Spot-Funds/", anchor),
-        group: "pnl",
-        fields: [
-          { key: "currency" },
-          { key: "lower_bound" },
-          { key: "upper_bound" },
-        ],
-      },
-    });
+      ["global", "account_group", "account"],
+      "pnl",
+      siteLink("wiki", "/Spot-Funds/", anchor),
+      { slug: "loss-limit", section: "three-kinds" },
+    );
   }
-  registerPolicy({
-    id: "spot_funds_limit_mode",
-    allowedScopes: ["global"],
-    kinds: [{ kind: "mode" }],
-    catalog: {
-      wikiUrl: siteLink("wiki", "/Spot-Funds/", "funds-limit-mode"),
-      group: null,
-      fields: [{ key: "mode" }],
-    },
-  });
+  registerBuiltInPolicy(
+    "spot_funds_limit_mode",
+    ["global"],
+    null,
+    siteLink("wiki", "/Spot-Funds/", "funds-limit-mode"),
+    { slug: "fund-check-modes" },
+  );
 }
 
 /** Register the built-in row actions used by the default pages. */

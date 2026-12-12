@@ -15,10 +15,10 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import type { ReactNode } from "react";
-import { Activity, Inbox, Loader2 } from "lucide-react";
-import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { Fragment, useId, useState, type ReactNode } from "react";
+import { Activity, ChevronDown, ChevronUp, Inbox, Loader2 } from "lucide-react";
+import { Trans, useTranslation } from "react-i18next";
+import { Link, useNavigate } from "react-router-dom";
 
 import type {
   ActivityEntry,
@@ -39,13 +39,30 @@ import {
   DashboardStatusCard,
   type DashboardItem,
 } from "@/components/dashboard";
+import { DashboardStatusContent } from "@/components/dashboard/DashboardStatusContent";
 import { CompactStaleState } from "@/components/PageStates";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useCan } from "@/framework";
 import { auditDetailText } from "@/i18n/auditDetail";
 import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
 import { formatDateTime } from "@/i18n/format";
 import { accountScope } from "@/lib/accountScope";
+import {
+  agentTrading,
+  groupMcpCommands,
+  isOperatorOnly,
+  mcpCommandText,
+  mcpCommandTone,
+} from "@/lib/mcpCommands";
 import {
   auditActionLabel,
   auditActionMeta,
@@ -113,7 +130,7 @@ export function CountsRow({ counts }: DashboardReadyWidgetProps) {
           key={label}
           type="button"
           onClick={() => navigate(route)}
-          className="animate-fade-in rounded-card text-left hover:bg-accent-dim focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="rounded-card text-left hover:bg-accent-dim focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Card className="h-full pointer-events-none">
             <CardContent className="flex flex-col items-center gap-1 py-4 text-center">
@@ -159,31 +176,207 @@ function SlashCount({
   );
 }
 
-function mcpChipVariant(cmd: McpCommand): "danger" | "warn" | "neutral" {
-  if (cmd.protective) return "danger";
-  if (cmd.mutating) return "warn";
-  return "neutral";
+/**
+ * Ends a piece of the summary, inside the piece and glued to its last word:
+ * the pieces wrap whole, so no line starts with a separator or is one.
+ */
+const SEPARATOR = "\u00a0·";
+
+/** The kinds of trading the summary speaks of; only real money is red. */
+const TRADING = [
+  {
+    kind: "paper",
+    allowed: "mcp.paperTradingAllowed",
+    off: "mcp.paperTradingOff",
+    allowedClass: "font-semibold",
+  },
+  {
+    kind: "real",
+    allowed: "mcp.realTradingAllowed",
+    off: "mcp.realTradingOff",
+    allowedClass: "font-semibold text-[var(--danger)]",
+  },
+] as const;
+
+/** What an agent may do, at a glance. */
+function McpAccessSummary({ enabled }: { enabled: McpCommand[] }) {
+  const { t } = useTranslation("dashboard");
+  const changing = enabled.filter(
+    (cmd) => cmd.mutating && !isOperatorOnly(cmd),
+  ).length;
+  const pieces = [
+    { id: "enabled", text: t("mcp.enabled", { count: enabled.length }) },
+    {
+      id: "changing",
+      text: (
+        <span
+          className={
+            changing > 0 ? "font-semibold text-[var(--warn)]" : undefined
+          }
+        >
+          {t("mcp.changing", { count: changing })}
+        </span>
+      ),
+    },
+    ...TRADING.flatMap(({ kind, allowed, off, allowedClass }) => {
+      const trading = agentTrading(kind, enabled);
+      if (trading === "unknown") return [];
+      return {
+        id: kind,
+        text: (
+          <Trans
+            t={t}
+            i18nKey={trading === "allowed" ? allowed : off}
+            components={{
+              state: (
+                <span
+                  className={
+                    trading === "allowed" ? allowedClass : "text-muted-lt"
+                  }
+                />
+              ),
+            }}
+          />
+        ),
+      };
+    }),
+  ];
+  return (
+    <span className="text-xs text-text">
+      {pieces.map(({ id, text }, index) => (
+        <Fragment key={id}>
+          {index > 0 && " "}
+          <span className="inline-block">
+            {text}
+            {index < pieces.length - 1 && SEPARATOR}
+          </span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+/** The phrases of one group's commands, one per line. */
+function McpPhrases({ commands }: { commands: McpCommand[] }) {
+  const { t } = useTranslation("mcp");
+  const { t: tc } = useTranslation();
+  if (commands.length === 0) {
+    return <span className="text-muted-lt">{tc("value.none")}</span>;
+  }
+  return (
+    <ul className="flex flex-col gap-y-1">
+      {commands.map((cmd) => (
+        <li key={cmd.name} className="flex flex-wrap items-center gap-x-2">
+          <span className={mcpCommandTone(cmd)}>
+            {mcpCommandText(t, cmd).title}
+          </span>
+          {isOperatorOnly(cmd) && <Badge>{t("flags.operatorOnly")}</Badge>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function McpAccessTable({
+  id,
+  enabled,
+}: {
+  id: string;
+  enabled: McpCommand[];
+}) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <Table id={id} aria-label={t("mcp.title")}>
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead>{t("mcp.table.area")}</TableHead>
+          <TableHead>{t("mcp.table.canSee")}</TableHead>
+          <TableHead>{t("mcp.table.canChange")}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {groupMcpCommands(enabled).map((group) => (
+          <TableRow key={group.id}>
+            <TableCell className="align-top font-medium">
+              {t(`mcp:group.${group.id}`)}
+            </TableCell>
+            <TableCell className="align-top">
+              <McpPhrases
+                commands={group.commands.filter((cmd) => !cmd.mutating)}
+              />
+            </TableCell>
+            <TableCell className="align-top">
+              <McpPhrases
+                commands={group.commands.filter((cmd) => cmd.mutating)}
+              />
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
 }
 
 export function McpAccessCard() {
   const { t } = useTranslation("dashboard");
-  const { load } = useMcpAccess();
+  const canList = useCan()("mcp-access.list.get");
+  const { load } = useMcpAccess(canList);
+  const [expanded, setExpanded] = useState(false);
+  const tableId = useId();
+
+  if (!canList) {
+    return null;
+  }
+
+  const enabled =
+    load.state === "ready" ? load.data.filter((cmd) => cmd.enabled) : [];
+  // Nothing to open while loading, on an error and with nothing enabled.
+  const canOpen = enabled.length > 0;
+  const line = (
+    <DashboardStatusContent title={t("mcp.title")} load={load}>
+      {() =>
+        canOpen ? (
+          <McpAccessSummary enabled={enabled} />
+        ) : (
+          <DashboardNote>{t("mcp.none")}</DashboardNote>
+        )
+      }
+    </DashboardStatusContent>
+  );
+  const Chevron = expanded ? ChevronUp : ChevronDown;
 
   return (
-    <DashboardStatusCard title={t("mcp.title")} to="/mcp-access" load={load}>
-      {(commands) => {
-        const enabled = commands.filter((c) => c.enabled);
-        return enabled.length === 0 ? (
-          <DashboardNote>{t("mcp.none")}</DashboardNote>
-        ) : (
-          enabled.map((cmd) => (
-            <Badge key={cmd.name} variant={mcpChipVariant(cmd)}>
-              {cmd.name}
-            </Badge>
-          ))
-        );
-      }}
-    </DashboardStatusCard>
+    <div className="flex flex-col gap-y-2">
+      <Card>
+        {/* The line holds the card's padding on its sides, so that the button
+            and its hover shade reach the card's edges. */}
+        <CardContent className="flex items-center gap-3 py-0 pl-0">
+          {canOpen ? (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-controls={expanded ? tableId : undefined}
+              onClick={() => setExpanded(!expanded)}
+              className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-2 rounded-card py-3 pl-[var(--dens-card-pad)] text-left hover:bg-accent-dim focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Chevron className="h-3.5 w-3.5 shrink-0 text-muted" />
+              {line}
+            </button>
+          ) : (
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 py-3 pl-[var(--dens-card-pad)]">
+              {line}
+            </div>
+          )}
+          <Link
+            to="/mcp-access"
+            className="shrink-0 text-xs font-medium text-accent underline-offset-2 hover:underline"
+          >
+            {t("mcp.allCommands")}
+          </Link>
+        </CardContent>
+      </Card>
+      {canOpen && expanded && <McpAccessTable id={tableId} enabled={enabled} />}
+    </div>
   );
 }
 
@@ -204,7 +397,12 @@ function instrumentItem(instr: {
 
 export function TradingConnectionsCard() {
   const { t } = useTranslation("dashboard");
-  const { load } = useTrading();
+  const canList = useCan()("trading.list.get");
+  const { load } = useTrading(canList);
+
+  if (!canList) {
+    return null;
+  }
 
   return (
     <DashboardStatusCard
@@ -263,7 +461,12 @@ export function TradingConnectionsCard() {
 
 export function MarketDataCard() {
   const { t } = useTranslation("dashboard");
-  const { load } = useMarketData();
+  const canList = useCan()("market-data.list.get");
+  const { load } = useMarketData(canList);
+
+  if (!canList) {
+    return null;
+  }
 
   return (
     <DashboardStatusCard
@@ -410,7 +613,7 @@ function ActivityItem({
 function ActivityColumn({ group }: { group: ActivityGroup }) {
   const { t } = useTranslation("dashboard");
   return (
-    <Card className="animate-fade-in flex flex-col">
+    <Card className="flex flex-col">
       <CardHeader className="flex-row items-center gap-2 pb-2">
         <Activity className="h-3.5 w-3.5 shrink-0 text-muted" />
         <CardTitle className="text-xs">{t(group.labelKey)}</CardTitle>
@@ -430,7 +633,7 @@ export function ActivityColumns({ activity }: DashboardReadyWidgetProps) {
 
   if (groups.length === 0) {
     return (
-      <Card className="animate-fade-in">
+      <Card>
         <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
           <Inbox className="h-7 w-7 text-muted" />
           <p className="text-sm text-muted">{t("activity.noRecent")}</p>
@@ -495,10 +698,21 @@ const AUDIT_LIMIT = 15;
 
 export function AuditStrip() {
   const { t } = useTranslation("dashboard");
-  const { load } = useAudit(AUDIT_LIMIT);
+  const canList = useCan()("audit.list.get");
+  const { load } = useAudit(
+    AUDIT_LIMIT,
+    undefined,
+    undefined,
+    undefined,
+    canList,
+  );
+
+  if (!canList) {
+    return null;
+  }
 
   return (
-    <Card className="animate-fade-in">
+    <Card>
       <CardHeader className="flex-row items-center gap-2">
         <Activity className="h-4 w-4 text-muted" />
         <CardTitle>{t("audit.title")}</CardTitle>

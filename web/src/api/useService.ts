@@ -21,12 +21,16 @@ import type { ServiceInfo } from "@/api/types";
 import { usePolling, type PollingResult } from "@/api/usePolling";
 import { useOfficerApi } from "@/framework";
 
-/** Poll GET /service; changing refreshKey restarts the background poll. */
-export function useService(refreshKey?: unknown): PollingResult<ServiceInfo> {
+/** Poll GET /service; changing refreshKey restarts the background poll. Not
+ *  requested while `enabled` is false. */
+export function useService(
+  refreshKey?: unknown,
+  enabled = true,
+): PollingResult<ServiceInfo> {
   const api = useOfficerApi();
   const fetcher = useCallback(
     (signal: AbortSignal) => api.fetchServiceInfo(signal),
     [api],
   );
-  return usePolling(fetcher, undefined, refreshKey);
+  return usePolling(fetcher, undefined, refreshKey, enabled);
 }

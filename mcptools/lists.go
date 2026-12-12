@@ -41,11 +41,30 @@ import (
 const (
 	listOrdersToolName   = "list_orders"
 	listTradesToolName   = "list_trades"
+	listBalancesToolName = "list_balances"
 	listAccountsToolName = "list_accounts"
 	listGroupsToolName   = "list_groups"
 )
 
 var (
+	listBalancesToolDescription = fmt.Sprintf(
+		"Return one page of balances from the Positions page, including held-only, proceeds-only and P&L-only rows. "+
+			"Read-only - no secrets, no order-flow control. Filters: account and asset "+
+			"(text matcher objects), group, available, held, incoming, averageEntryPrice, realizedPnl, includeUnsetRealizedPnl, includeHaltedRealizedPnl and updatedAt. Sort by account, asset, available, held, incoming, realizedPnl or updatedAt. Paging: limit rows per page (default %d, capped at %d) "+
+			"and a 1-based page; total counts matching rows before paging. "+
+			"A position (averageEntryPrice set, realizedPnlHaltReason set, or a short in the account-currency asset with foreign proceeds) carries "+
+			"exactly one of unrealizedPnl or unrealizedPnlHaltReason. Unrealized P&L "+
+			"is in accountCurrency, computed by the engine's rule from owned holdings "+
+			"and resolved marks, including counted proceeds currencies, at request time. A halt means the value cannot be "+
+			"computed, never zero: missing_account_currency requires an account currency; "+
+			"missing_fx requires direct or reverse marks for unrealizedPnlMissingQuotes, which appears only for that halt; missing_cost_basis requires "+
+			"an average entry price or proceeds cost; arithmetic_overflow means a value is "+
+			"outside SDK decimal range. Cash rows carry neither field. This is a "+
+			"snapshot; a later order may see a newer quote. updatedAt remains the "+
+			"holdings timestamp. Neither unrealized P&L nor shortProceeds can be sorted or filtered. "+
+			"An invalid input or a quote-read failure fails the read.",
+		listDefaultLimit, listMaxLimit,
+	)
 	listOrdersToolDescription = listToolDescription(
 		"Return one page of orders; each row is the order row of the REST order list.",
 		"account (exact account code), source, side (buy | sell), status (order "+
@@ -145,10 +164,10 @@ func (r *countRangeInput) filter() store.CountRangeFilter {
 
 // decimalRangeInput is the JSON form of store.DecimalRangeFilter.
 type decimalRangeInput struct {
-	Min          *string `json:"min,omitempty" jsonschema:"Lower bound, an exact decimal string"`
-	Max          *string `json:"max,omitempty" jsonschema:"Upper bound, an exact decimal string"`
-	Equal        *string `json:"equal,omitempty" jsonschema:"Exact value, an exact decimal string"`
-	NotEqual     *string `json:"notEqual,omitempty" jsonschema:"Value to exclude, an exact decimal string"`
+	Min          *string `json:"min,omitempty" jsonschema:"Lower bound. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335."`
+	Max          *string `json:"max,omitempty" jsonschema:"Upper bound. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335."`
+	Equal        *string `json:"equal,omitempty" jsonschema:"Exact value. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335."`
+	NotEqual     *string `json:"notEqual,omitempty" jsonschema:"Value to exclude. Use plain notation with no exponent, at most 64 characters and at most 28 fractional digits including trailing zeros. The absolute coefficient must not exceed 79228162514264337593543950335."`
 	MinExclusive bool    `json:"minExclusive,omitempty" jsonschema:"Exclude the lower bound itself"`
 	MaxExclusive bool    `json:"maxExclusive,omitempty" jsonschema:"Exclude the upper bound itself"`
 }
@@ -381,6 +400,68 @@ type listTradesInput struct {
 	Page       int                `json:"page,omitempty" jsonschema:"1-based page number, default 1"`
 }
 
+type listBalancesInput struct {
+	Account                  *textMatchInput        `json:"account,omitempty" jsonschema:"Account code match"`
+	Asset                    *textMatchInput        `json:"asset,omitempty" jsonschema:"Asset code match"`
+	Group                    *string                `json:"group,omitempty" jsonschema:"Exact account group; an empty string selects ungrouped accounts"`
+	Available                *decimalRangeInput     `json:"available,omitempty"`
+	Held                     *decimalRangeInput     `json:"held,omitempty"`
+	Incoming                 *decimalRangeInput     `json:"incoming,omitempty"`
+	AverageEntryPrice        *denominatedRangeInput `json:"averageEntryPrice,omitempty"`
+	RealizedPnl              *denominatedRangeInput `json:"realizedPnl,omitempty"`
+	IncludeUnsetRealizedPnl  bool                   `json:"includeUnsetRealizedPnl,omitempty"`
+	IncludeHaltedRealizedPnl bool                   `json:"includeHaltedRealizedPnl,omitempty"`
+	UpdatedAt                *timeRangeInput        `json:"updatedAt,omitempty"`
+	Sort                     *sortInput             `json:"sort,omitempty"`
+	Limit                    int                    `json:"limit,omitempty" jsonschema:"Rows per page, default 50, capped at 500"`
+	Page                     int                    `json:"page,omitempty" jsonschema:"1-based page number, default 1"`
+}
+
+type listBalancesOutput struct {
+	Balances []httpx.BalanceDTO `json:"balances"`
+	Total    int                `json:"total"`
+}
+
+func listBalancesHandler(src frameworkmcp.Source) frameworkmcp.ToolBody[listBalancesInput, listBalancesOutput] {
+	return func(ctx context.Context, _ *sdkmcp.ServerSession, in listBalancesInput) (string, listBalancesOutput, error) {
+		paging, err := listPage(in.Limit, in.Page)
+		if err != nil {
+			return "", listBalancesOutput{}, toolError(err)
+		}
+		filter := store.BalanceListFilter{
+			ScopeExactAccount:        true,
+			Account:                  in.Account.matcher(),
+			Asset:                    in.Asset.matcher(),
+			Page:                     paging,
+			GroupCode:                in.Group,
+			Available:                in.Available.filter(),
+			Held:                     in.Held.filter(),
+			Incoming:                 in.Incoming.filter(),
+			AverageEntryPrice:        in.AverageEntryPrice.filter(),
+			RealizedPnl:              in.RealizedPnl.filter(),
+			IncludeUnsetRealizedPnl:  in.IncludeUnsetRealizedPnl,
+			IncludeHaltedRealizedPnl: in.IncludeHaltedRealizedPnl,
+			Sort:                     in.Sort.spec(),
+		}
+		filter.UpdatedAt, err = in.UpdatedAt.filter("updatedAt")
+		if err != nil {
+			return "", listBalancesOutput{}, toolError(err)
+		}
+		if err := filter.Validate(); err != nil {
+			return "", listBalancesOutput{}, toolError(err)
+		}
+		page, err := src.ListBalanceRows(ctx, filter)
+		if err != nil {
+			return "", listBalancesOutput{}, toolError(err)
+		}
+		rows := make([]httpx.BalanceDTO, 0, len(page.Rows))
+		for _, row := range page.Rows {
+			rows = append(rows, httpx.ToBalanceRowDTO(row))
+		}
+		return fmt.Sprintf("%d of %d balance(s)", len(rows), page.Total), listBalancesOutput{Balances: rows, Total: page.Total}, nil
+	}
+}
+
 type listTradesOutput struct {
 	Trades []httpx.TradeDTO `json:"trades"`
 	Total  int              `json:"total"`
@@ -451,15 +532,15 @@ func listTradesHandler(
 	}
 }
 
-// pnlInput is the JSON form of the account list's P&L filter,
+// denominatedRangeInput is the JSON form of the account list's P&L filter,
 // store.DenominatedDecimalRangeFilter.
-type pnlInput struct {
+type denominatedRangeInput struct {
 	Currency string             `json:"currency,omitempty" jsonschema:"Currency the bounds are expressed in; required with any bound"`
-	Range    *decimalRangeInput `json:"range,omitempty" jsonschema:"P&L bounds in currency"`
+	Range    *decimalRangeInput `json:"range,omitempty" jsonschema:"Decimal bounds in the stated currency"`
 }
 
 // filter returns the core P&L filter; an omitted filter is unrestricted.
-func (p *pnlInput) filter() store.DenominatedDecimalRangeFilter {
+func (p *denominatedRangeInput) filter() store.DenominatedDecimalRangeFilter {
 	if p == nil {
 		return store.DenominatedDecimalRangeFilter{}
 	}
@@ -470,18 +551,18 @@ func (p *pnlInput) filter() store.DenominatedDecimalRangeFilter {
 }
 
 type listAccountsInput struct {
-	Group            *string          `json:"group,omitempty" jsonschema:"Exact group code; an empty string selects accounts in no group; omitted = any group"`
-	Code             *textMatchInput  `json:"code,omitempty" jsonschema:"Account code or title match"`
-	BlockReason      *textMatchInput  `json:"blockReason,omitempty" jsonschema:"Effective block reason match"`
-	Status           string           `json:"status,omitempty" jsonschema:"Effective block state: active | blocked; omitted = both"`
-	Position         *countRangeInput `json:"position,omitempty" jsonschema:"Open-position count range"`
-	Pnl              *pnlInput        `json:"pnl,omitempty" jsonschema:"P&L bounds in one currency"`
-	IncludeUnsetPnl  bool             `json:"includeUnsetPnl,omitempty" jsonschema:"Also keep accounts with no P&L yet; needs pnl.currency"`
-	IncludeHaltedPnl bool             `json:"includeHaltedPnl,omitempty" jsonschema:"Also keep accounts whose P&L is halted; needs pnl.currency"`
-	Venue            *venueInput      `json:"venue,omitempty" jsonschema:"Trading-connection filter on the account's own grants and its group's"`
-	Sort             *sortInput       `json:"sort,omitempty" jsonschema:"Sort order"`
-	Limit            int              `json:"limit,omitempty" jsonschema:"Rows per page, default 50, capped at 500"`
-	Page             int              `json:"page,omitempty" jsonschema:"1-based page number, default 1"`
+	Group            *string                `json:"group,omitempty" jsonschema:"Exact group code; an empty string selects accounts in no group; omitted = any group"`
+	Code             *textMatchInput        `json:"code,omitempty" jsonschema:"Account code or title match"`
+	BlockReason      *textMatchInput        `json:"blockReason,omitempty" jsonschema:"Effective block reason match"`
+	Status           string                 `json:"status,omitempty" jsonschema:"Effective block state: active | blocked; omitted = both"`
+	Position         *countRangeInput       `json:"position,omitempty" jsonschema:"Open-position count range"`
+	Pnl              *denominatedRangeInput `json:"pnl,omitempty" jsonschema:"P&L bounds in one currency"`
+	IncludeUnsetPnl  bool                   `json:"includeUnsetPnl,omitempty" jsonschema:"Also keep accounts with no P&L yet; needs pnl.currency"`
+	IncludeHaltedPnl bool                   `json:"includeHaltedPnl,omitempty" jsonschema:"Also keep accounts whose P&L is halted; needs pnl.currency"`
+	Venue            *venueInput            `json:"venue,omitempty" jsonschema:"Trading-connection filter on the account's own grants and its group's"`
+	Sort             *sortInput             `json:"sort,omitempty" jsonschema:"Sort order"`
+	Limit            int                    `json:"limit,omitempty" jsonschema:"Rows per page, default 50, capped at 500"`
+	Page             int                    `json:"page,omitempty" jsonschema:"1-based page number, default 1"`
 }
 
 type listAccountsOutput struct {

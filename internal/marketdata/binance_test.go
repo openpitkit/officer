@@ -77,6 +77,8 @@ func TestParseBinanceQuoteUpdate(t *testing.T) {
 
 func TestBinanceConnector_ReconnectsAndResubscribes(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeBinanceSubscriptions(t, []fwmarketdata.Subscription{
 		{External: "BTCUSDT", Base: testMarketDataAssetID("BTC"), Quote: testMarketDataAssetID("USDT")},
@@ -102,6 +104,10 @@ func TestBinanceConnector_ReconnectsAndResubscribes(t *testing.T) {
 		dial: func(context.Context, string) (binanceConn, error) {
 			mu.Lock()
 			defer mu.Unlock()
+			if dials == 2 {
+				cancel()
+				return nil, ctx.Err()
+			}
 			dials++
 			if dials == 1 {
 				return first, nil
@@ -120,8 +126,6 @@ func TestBinanceConnector_ReconnectsAndResubscribes(t *testing.T) {
 		reconnectMax: 2 * time.Millisecond,
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	done := make(chan struct{})
 	go func() {
@@ -149,6 +153,8 @@ func TestBinanceConnector_ReconnectsAndResubscribes(t *testing.T) {
 
 func TestBinanceConnector_ResetsBackoffAfterRead(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
 	subs := mustNormalizeBinanceSubscriptions(t, []fwmarketdata.Subscription{
 		{External: "BTCUSDT", Base: testMarketDataAssetID("BTC"), Quote: testMarketDataAssetID("USDT")},
@@ -183,6 +189,10 @@ func TestBinanceConnector_ResetsBackoffAfterRead(t *testing.T) {
 		dial: func(context.Context, string) (binanceConn, error) {
 			mu.Lock()
 			defer mu.Unlock()
+			if dials == len(conns) {
+				cancel()
+				return nil, ctx.Err()
+			}
 			conn := conns[dials]
 			dials++
 			return conn, nil
@@ -202,7 +212,7 @@ func TestBinanceConnector_ResetsBackoffAfterRead(t *testing.T) {
 
 	ch := make(chan fwmarketdata.QuoteUpdate)
 	go func() {
-		connector.run(context.Background(), subs, ch)
+		connector.run(ctx, subs, ch)
 		close(ch)
 	}()
 
@@ -213,8 +223,8 @@ func TestBinanceConnector_ResetsBackoffAfterRead(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("len(got) = %d, want 3", len(got))
 	}
-	if len(delays) != 2 {
-		t.Fatalf("delays = %v, want two reconnect sleeps", delays)
+	if len(delays) != 3 {
+		t.Fatalf("delays = %v, want three reconnect sleeps", delays)
 	}
 	for i, delay := range delays {
 		if delay != time.Millisecond {

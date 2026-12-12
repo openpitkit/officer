@@ -15,21 +15,41 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { act, render, screen } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useDebouncedValue } from "@/lib/useDebounce";
+import { useDebouncedFilter, useDebouncedValue } from "@/lib/useDebounce";
 
 function DebounceProbe({ value }: { value: string }) {
   const debounced = useDebouncedValue(value, 300);
   return <output aria-label="debounced">{debounced}</output>;
 }
 
-describe("useDebouncedValue", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
+afterEach(() => {
+  vi.useRealTimers();
+});
 
+it("never restores a cleared filter while the next term settles", () => {
+  vi.useFakeTimers();
+  const { result, rerender } = renderHook(
+    (value: string) => useDebouncedFilter(value),
+    { initialProps: "x" },
+  );
+  expect(result.current).toBe("x");
+  rerender("");
+  expect(result.current).toBe("");
+  act(() => {
+    vi.advanceTimersByTime(100);
+  });
+  rerender("a");
+  expect(result.current).toBe("");
+  act(() => {
+    vi.advanceTimersByTime(300);
+  });
+  expect(result.current).toBe("a");
+});
+
+describe("useDebouncedValue", () => {
   it("publishes the latest value only after the debounce delay", () => {
     vi.useFakeTimers();
     const { rerender } = render(<DebounceProbe value="first" />);

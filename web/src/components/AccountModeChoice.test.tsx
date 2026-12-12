@@ -39,6 +39,7 @@ import {
   answeringAccountMode,
   jsonResponse,
   renderWithApi,
+  type RenderWithApiOptions,
 } from "@/test/apiClient";
 
 const runningMulti: AccountModeState["features"] = {
@@ -102,11 +103,13 @@ function renderChoice(
     answer,
     loadError = null,
     disabled = false,
+    auth,
   }: {
     accounts?: string[];
     answer?: Response;
     loadError?: string | null;
     disabled?: boolean;
+    auth?: RenderWithApiOptions["auth"];
   } = {},
 ) {
   // A clone per request, so every save reads the same answer afresh.
@@ -124,6 +127,7 @@ function renderChoice(
     {
       fetch: fetchMock as unknown as typeof fetch,
       api: { fetchAccounts },
+      auth,
     },
   );
   return { fetchMock, fetchAccounts, restart, onSaved };
@@ -195,6 +199,39 @@ describe("AccountModeChoice", () => {
     expect(saveButton()).toBeEnabled();
     await choose(user, "Several accounts");
     expect(saveButton()).toBeDisabled();
+  });
+
+  it("refuses an archived sole default", async () => {
+    const user = userEvent.setup();
+    const { fetchAccounts } = renderChoice(storedMulti);
+    fetchAccounts.mockResolvedValueOnce([
+      accountRow("desk", { status: "archived" }),
+    ]);
+    await choose(user, "One account");
+    expect(await screen.findByText(/Account desk is archived/)).toBeVisible();
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it("submits a typed archived code even when sampled", async () => {
+    const user = userEvent.setup();
+    const { fetchAccounts, fetchMock } = renderChoice(storedMulti, {
+      answer: jsonResponse(
+        { error: { code: "conflict", message: "Account desk is archived" } },
+        409,
+      ),
+    });
+    fetchAccounts.mockResolvedValueOnce([
+      accountRow("alpha"),
+      accountRow("desk", { status: "archived" }),
+    ]);
+    await choose(user, "One account");
+    await user.type(await screen.findByLabelText("Account"), "desk");
+    expect(saveButton()).toBeEnabled();
+    await confirmSave(user);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Account desk is archived",
+    );
+    expect(putBodies(fetchMock)).toEqual([{ mode: "single", account: "desk" }]);
   });
 
   it("creates the default account when no account exists", async () => {
@@ -661,5 +698,51 @@ describe("AccountModePanel", () => {
         { mode: "single", account: "main" },
       ]);
     });
+  });
+});
+
+describe("AccountModeChoice split rights", () => {
+  it("shows the stored mode but no change control when account-mode.put is denied", () => {
+    renderChoice(storedMulti, {
+      accounts: ["main"],
+      auth: { can: (id) => id !== "account-mode.put" },
+    });
+
+    expect(screen.getByText("Saved mode")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "One account" })).toBeNull();
+  });
+
+  it("does not render a save that restarts Officer when service.restart.post is denied", async () => {
+    const user = userEvent.setup();
+    renderChoice(storedMulti, {
+      accounts: ["main"],
+      auth: { can: (id) => id !== "service.restart.post" },
+    });
+
+    // Nothing is chosen beyond the stored mode: Save stays, disabled.
+    expect(saveButton()).toBeDisabled();
+    await choose(user, "One account");
+    await screen.findByText("Officer acts on the account main only.");
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    // The choice stays on screen with the other controls.
+    expect(
+      screen.getByRole("button", { name: "Several accounts" }),
+    ).toBeInTheDocument();
+  });
+
+  it("still renders a save that needs no restart when service.restart.post is denied", async () => {
+    const user = userEvent.setup();
+    renderChoice(
+      { ...storedMulti, live: true },
+      {
+        accounts: ["main"],
+        auth: { can: (id) => id !== "service.restart.post" },
+      },
+    );
+
+    await choose(user, "One account");
+    await screen.findByText("Officer acts on the account main only.");
+    expect(saveButton()).toBeEnabled();
   });
 });

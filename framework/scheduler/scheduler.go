@@ -29,25 +29,34 @@ import (
 	"time"
 )
 
-// Scheduler owns one sequential worker. Store claims also protect against
-// concurrent external Tick calls. Hosts stop and join the worker before closing
-// or replacing its store; no distributed worker lease is provided.
+// MaxActiveExecutions includes the completion write, not just the callback.
+const MaxActiveExecutions = 100
+
+// Scheduler serializes claims. Independent jobs execute concurrently while
+// the durable Running state keeps the next occurrence of the same job out.
 type Scheduler struct {
 	store   Store
 	factory Factory
-	tickMu  sync.Mutex
-	lifeMu  sync.Mutex
-	cancel  context.CancelFunc
-	done    chan struct{}
-	runErr  error
+
+	lifecycle   sync.Mutex
+	done        chan struct{}
+	tickMu      sync.Mutex
+	admission   context.Context
+	cancel      context.CancelFunc
+	slots       chan struct{}
+	active      sync.WaitGroup
+	lastWarning time.Time
+
+	errMu  sync.Mutex
+	runErr error
 }
 
 // Error reports a worker failure while a host is still serving. Stop also
 // returns this error. Hosts must surface it or fail-stop; ready jobs alone do
 // not prove that a worker is running.
 func (s *Scheduler) Error() error {
-	s.lifeMu.Lock()
-	defer s.lifeMu.Unlock()
+	s.errMu.Lock()
+	defer s.errMu.Unlock()
 	return s.runErr
 }
 
@@ -58,7 +67,9 @@ func New(store Store, factory Factory) (*Scheduler, error) {
 	if store == nil || factory == nil {
 		return nil, fmt.Errorf("scheduler requires store and task factory")
 	}
-	return &Scheduler{store: store, factory: factory}, nil
+	admission, cancel := context.WithCancel(context.Background())
+	return &Scheduler{store: store, factory: factory, admission: admission, cancel: cancel,
+		slots: make(chan struct{}, MaxActiveExecutions)}, nil
 }
 
 func (s *Scheduler) validateSpec(spec JobSpec) error {
@@ -222,18 +233,67 @@ func advance(job *Job, now time.Time) error {
 // the claim Running for explicit interruption recovery. now is the host's tick
 // instant, allowing event-loop hosts to drive scheduling without another timer.
 func (s *Scheduler) Tick(ctx context.Context, now time.Time) (Execution, bool, error) {
-	s.tickMu.Lock()
-	defer s.tickMu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return Execution{}, false, err
-	}
-	if actual := time.Now().UTC(); actual.After(now) {
-		now = actual
-	}
-	job, claimed, err := s.store.Claim(ctx, now)
+	job, now, claimed, err := s.claim(ctx, now, false)
 	if err != nil || !claimed {
 		return Execution{}, false, err
 	}
+	defer s.release()
+	result, err := s.execute(context.WithoutCancel(ctx), job, now)
+	return result, true, err
+}
+
+// Only the selector waits for a slot. No goroutine or claim is created for
+// work that cannot start yet. Stop cancels a blocked selector or store read.
+func (s *Scheduler) claim(ctx context.Context, now time.Time, live bool) (Job, time.Time, bool, error) {
+	s.tickMu.Lock()
+	defer s.tickMu.Unlock()
+	select {
+	case s.slots <- struct{}{}:
+	default:
+		if time.Since(s.lastWarning) >= time.Minute {
+			s.lastWarning = time.Now()
+			slog.Warn("scheduler waiting for a free execution slot", "limit", MaxActiveExecutions)
+		}
+		select {
+		case <-ctx.Done():
+			return Job{}, now, false, ctx.Err()
+		case <-s.admission.Done():
+			return Job{}, now, false, s.admission.Err()
+		case s.slots <- struct{}{}:
+		}
+	}
+	// A slot and cancellation may have become ready together.
+	if err := s.admission.Err(); err != nil {
+		<-s.slots
+		return Job{}, now, false, err
+	}
+	claimCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(s.admission, cancel)
+	defer stop()
+	if err := claimCtx.Err(); err != nil {
+		<-s.slots
+		return Job{}, now, false, err
+	}
+	if actual := time.Now().UTC(); live && actual.After(now) {
+		now = actual
+	}
+	job, claimed, err := s.store.Claim(claimCtx, now)
+	if err != nil || !claimed {
+		<-s.slots
+		return Job{}, now, false, err
+	}
+	// A committed claim is accepted even if shutdown raced its return.
+	s.active.Add(1)
+	return job, now, true, nil
+}
+
+func (s *Scheduler) release() {
+	<-s.slots
+	s.active.Done()
+}
+
+func (s *Scheduler) execute(ctx context.Context, job Job, now time.Time) (Execution, error) {
 	execution := Execution{Run: *job.Active, Outcome: Succeeded}
 	var taskErr error
 	var advanceErr error
@@ -285,32 +345,47 @@ func (s *Scheduler) Tick(ctx context.Context, now time.Time) (Execution, bool, e
 	// Once a callback has run, cancellation must not discard its durable
 	// outcome. A failed write remains an uncertain claim, never a success.
 	if err := s.store.Finish(context.WithoutCancel(ctx), job, execution); err != nil {
-		return execution, true, fmt.Errorf("persist execution completion: %w", err)
+		return execution, fmt.Errorf("persist execution completion: %w", err)
 	}
 	if advanceErr != nil {
-		return execution, true, advanceErr
+		return execution, advanceErr
 	}
-	return execution, true, nil
+	return execution, nil
 }
 
-// Start recovers interrupted claims, then starts one worker. Only one worker
-// may own this store; stop and join the previous owner before calling Start.
+// Start recovers interrupted claims after the previous owner has drained.
 func (s *Scheduler) Start(ctx context.Context) error {
-	s.lifeMu.Lock()
-	defer s.lifeMu.Unlock()
-	if s.cancel != nil {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	if s.done != nil {
 		return ErrConflict
 	}
 	s.tickMu.Lock()
-	err := s.store.Recover(ctx, time.Now().UTC())
-	s.tickMu.Unlock()
-	if err != nil {
+	defer s.tickMu.Unlock()
+	if len(s.slots) != 0 {
+		return ErrConflict
+	}
+	if err := s.store.Recover(ctx, time.Now().UTC()); err != nil {
 		return err
 	}
-	workerCtx, cancel := context.WithCancel(ctx)
-	s.cancel, s.done, s.runErr = cancel, make(chan struct{}), nil
-	go s.work(workerCtx, s.done)
+	s.cancel()
+	s.admission, s.cancel = context.WithCancel(ctx)
+	s.errMu.Lock()
+	s.runErr = nil
+	s.errMu.Unlock()
+	s.done = make(chan struct{})
+	go s.work(s.admission, s.done)
 	return nil
+}
+
+func (s *Scheduler) fail(err error) {
+	s.errMu.Lock()
+	if s.runErr == nil {
+		s.runErr = err
+	}
+	s.errMu.Unlock()
+	s.cancel()
+	slog.Error("scheduler stopped", "error", err)
 }
 
 func (s *Scheduler) work(ctx context.Context, done chan struct{}) {
@@ -322,40 +397,52 @@ func (s *Scheduler) work(ctx context.Context, done chan struct{}) {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			execution, ran, err := s.Tick(ctx, now)
-			if err != nil {
-				if !errors.Is(err, context.Canceled) || ctx.Err() == nil {
-					s.lifeMu.Lock()
-					s.runErr = err
-					s.lifeMu.Unlock()
-					slog.Error("scheduler stopped", "error", err)
+			for {
+				job, start, claimed, err := s.claim(ctx, now, true)
+				if err != nil {
+					if ctx.Err() == nil || !errors.Is(err, ctx.Err()) {
+						s.fail(err)
+					}
+					return
 				}
-				return
-			}
-			if ran && execution.Error != "" {
-				slog.Error("scheduled task failed", "job", execution.JobID, "run", execution.ID, "error", execution.Error)
+				if !claimed {
+					break
+				}
+				go s.run(context.WithoutCancel(ctx), job, start)
 			}
 		}
 	}
 }
 
-// Stop cancels and joins the worker before returning any fatal store error.
-// It does not close the shared store. A callback must cooperate with context
-// cancellation; shutdown waits for its outcome to be persisted.
+func (s *Scheduler) run(ctx context.Context, job Job, start time.Time) {
+	defer s.release()
+	execution, err := s.execute(ctx, job, start)
+	if err != nil {
+		s.fail(err)
+	}
+	if execution.Error != "" {
+		slog.Error("scheduled task failed", "job", execution.JobID, "run", execution.ID, "error", execution.Error)
+	}
+}
+
+// Stop closes admission and joins every accepted execution, including the
+// history write. Start opens a new admission period after recovery.
 func (s *Scheduler) Stop() error {
-	s.lifeMu.Lock()
-	if s.cancel == nil {
-		s.lifeMu.Unlock()
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	s.cancel()
+	// Detach the worker after the last in-flight claim registered its
+	// execution. A later Tick observes cancellation before it can claim.
+	s.tickMu.Lock()
+	done := s.done
+	s.done = nil
+	s.tickMu.Unlock()
+	if done != nil {
+		<-done
+	}
+	s.active.Wait()
+	if done == nil {
 		return nil
 	}
-	s.cancel()
-	done := s.done
-	s.lifeMu.Unlock()
-	<-done
-	s.lifeMu.Lock()
-	defer s.lifeMu.Unlock()
-	if s.done == done {
-		s.cancel, s.done = nil, nil
-	}
-	return s.runErr
+	return s.Error()
 }

@@ -122,6 +122,7 @@ export function Login({
         }}
       >
         <SecretInput
+          trim={false}
           ref={passwordField}
           id="login-password"
           label={t("login.password")}

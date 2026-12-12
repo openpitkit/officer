@@ -96,7 +96,7 @@ func TestLocalNode_SharedMarketDataServiceClosesOnlyAtFinalShutdown(t *testing.T
 	if _, err := n.realm.CreateAsset(ctx, domain.Asset{Code: "AAPL"}); err != nil {
 		t.Fatalf("CreateAsset: %v", err)
 	}
-	if err := n.DeleteAsset(ctx, "AAPL", true, testCaller); err != nil {
+	if err := n.DeleteAsset(ctx, NewMutationKey(), "AAPL", true, testCaller); err != nil {
 		t.Fatalf("DeleteAsset: %v", err)
 	}
 	if first.running || !second.running {
@@ -230,6 +230,10 @@ func TestNewLocalNode_NilArgs(t *testing.T) {
 		t.Fatalf("Migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	if _, _, err := NewLocalNode(ctx, domain.DefaultRealm, st, build, failOnFatal(t), WithBalanceSeedCheck(nil)); err == nil ||
+		!strings.Contains(err.Error(), "nil balance seed check") {
+		t.Fatalf("nil balance seed check: %v", err)
+	}
 	if _, _, err := NewLocalNode(ctx, domain.DefaultRealm, st, nil, failOnFatal(t)); err == nil {
 		t.Fatalf("want error for nil build func")
 	}

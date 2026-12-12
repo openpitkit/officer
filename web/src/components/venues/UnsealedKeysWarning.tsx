@@ -23,6 +23,7 @@ import type { LoadState } from "@/api/usePolling";
 import { CredentialStorageCheck } from "@/components/CredentialStorageCheck";
 import { MasterKeyLink } from "@/components/MasterKeyLink";
 import { Notice } from "@/components/Notice";
+import { useCan } from "@/framework";
 
 export type UnsealedKeysWarningProps = {
   /** Installation credential storage load that decides the warning. */
@@ -30,9 +31,12 @@ export type UnsealedKeysWarningProps = {
 };
 
 /** Warns about unsealed credentials without restricting key entry. A running
- *  or failed storage check renders as CredentialStorageCheck shows it. */
+ *  or failed storage check renders as CredentialStorageCheck shows it. Absent
+ *  while the host denies the `credential-storage.get` read the load comes from. */
 export function UnsealedKeysWarning({ storage }: UnsealedKeysWarningProps) {
   const { t } = useTranslation("venues");
+  const canRead = useCan()("credential-storage.get");
+  if (!canRead) return null;
   return (
     <CredentialStorageCheck storage={storage}>
       <Notice

@@ -19,7 +19,9 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -160,7 +162,7 @@ func TestPositionLimit_ModeKeysRetuneAndClear(t *testing.T) {
 						reject.RuleModeReject: wantReject, sdkMode: wantReview,
 					} {
 						value, exists := eng.positionLimits[accountAssetKey{account: account, asset: asset.Safe(), mode: sdkMode}]
-						if exists != (maximum != "") || value.maxPosition != maximum {
+						if exists != (maximum != "") || value.maxPosition.text != maximum {
 							t.Fatalf("mode %v applied = %+v, exists=%t; want %q", sdkMode, value, exists, maximum)
 						}
 					}
@@ -252,35 +254,53 @@ func positionLimitSnapshot() fwengine.Snapshot {
 	}
 }
 
+const (
+	overLimit = domain.RejectCodePositionLimitExceeded
+	noFunds   = domain.RejectCodeInsufficientFunds
+)
+
+// assertPositionLimitCheck dry-runs probe and requires exactly the given
+// outcome from Spot Funds: one order reject of code, or, when code is empty, a
+// pass with one position-limit mark per review mode.
 func assertPositionLimitCheck(
-	t *testing.T, eng fwengine.Engine, probe domain.OrderProbe, passed bool,
+	t *testing.T, eng fwengine.Engine, probe domain.OrderProbe, code string, reviews ...domain.RuleMode,
 ) {
 	t.Helper()
 	out, err := materializeCheckedOrder(eng, probe)
 	if err != nil {
 		t.Fatalf("CheckOrder(%+v): %v", probe, err)
 	}
-	if out.Passed != passed {
-		t.Fatalf("CheckOrder(%s, %s, %s) = %+v, want passed=%t",
-			probe.Account, probe.BaseAsset, probe.AmountValue, out, passed)
+	if out.Passed != (code == "") {
+		t.Fatalf("CheckOrder(%s, %s, %s, %s) = %+v, want reject %q reviews %v",
+			probe.Account, probe.Side, probe.BaseAsset, probe.AmountValue, out, code, reviews)
 	}
 	if out.WouldBlock != nil {
 		t.Fatalf("position limit must not block the account: %+v", out.WouldBlock)
 	}
-	if passed {
-		if len(out.Rejects) != 0 {
-			t.Fatalf("passing order has rejects: %+v", out.Rejects)
+	if code != "" {
+		if len(out.Rejects) != 1 || len(out.Reviews) != 0 {
+			t.Fatalf("want one %s reject, got %+v reviews %+v", code, out.Rejects, out.Reviews)
+		}
+		if got := out.Rejects[0]; got.Code != code || got.Policy != nameSpotFunds || got.Scope != "order" {
+			t.Fatalf("reject = %+v, want code=%s policy=%s scope=order", got, code, nameSpotFunds)
 		}
 		return
 	}
-	if len(out.Rejects) != 1 {
-		t.Fatalf("want one position-limit reject, got %+v", out.Rejects)
+	if len(out.Rejects) != 0 {
+		t.Fatalf("passing order has rejects: %+v", out.Rejects)
 	}
-	rejected := out.Rejects[0]
-	if rejected.Code != domain.RejectCodePositionLimitExceeded ||
-		rejected.Policy != nameSpotFunds || rejected.Scope != "order" {
-		t.Fatalf("position-limit reject = %+v, want code=%s policy=%s scope=order",
-			rejected, domain.RejectCodePositionLimitExceeded, nameSpotFunds)
+	var marks []domain.RuleMode
+	for _, got := range out.Reviews {
+		if got.Code != overLimit || got.Policy != nameSpotFunds || got.Scope != "order" {
+			t.Fatalf("review = %+v, want code=%s policy=%s scope=order", got, overLimit, nameSpotFunds)
+		}
+		marks = append(marks, got.Mode)
+	}
+	slices.Sort(marks)
+	slices.Sort(reviews)
+	if !slices.Equal(marks, reviews) {
+		t.Fatalf("CheckOrder(%s, %s, %s, %s) review modes = %v, want %v",
+			probe.Account, probe.Side, probe.BaseAsset, probe.AmountValue, marks, reviews)
 	}
 }
 
@@ -296,8 +316,8 @@ func TestPositionLimit_LongBoundaryAndNoAccountBlock(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "10", "1"), true)
-	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "10.00000001", "1"), false)
+	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "10", "1"), "")
+	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "10.00000001", "1"), overLimit)
 	order := testOrder()
 	order.Account, order.AmountValue, order.Price = "acc-1", "10.00000001", "1"
 	rejected, err := materializeOrderResult(eng, order)
@@ -333,8 +353,8 @@ func TestPositionLimit_ShortBoundary(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideSell, "10", "1"), true)
-	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideSell, "10.00000001", "1"), false)
+	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideSell, "10", "1"), "")
+	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideSell, "10.00000001", "1"), overLimit)
 	order := testOrder()
 	order.Account, order.Side, order.AmountValue, order.Price = "acc-1", domain.OrderSideSell, "10.00000001", "1"
 	rejected, err := materializeOrderResult(eng, order)
@@ -359,11 +379,11 @@ func TestPositionLimit_IndependentPairs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer eng.Stop()
-	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "11", "1"), false)
-	assertPositionLimitCheck(t, eng, checkProbe("acc-2", domain.OrderSideBuy, "11", "1"), true)
+	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "11", "1"), overLimit)
+	assertPositionLimitCheck(t, eng, checkProbe("acc-2", domain.OrderSideBuy, "11", "1"), "")
 	probe := checkProbe("acc-1", domain.OrderSideBuy, "11", "1")
 	probe.BaseAsset = "MSFT"
-	assertPositionLimitCheck(t, eng, probe, true)
+	assertPositionLimitCheck(t, eng, probe, "")
 }
 
 func TestPositionLimit_ChangeAndClear(t *testing.T) {
@@ -376,7 +396,7 @@ func TestPositionLimit_ChangeAndClear(t *testing.T) {
 	}
 	defer eng.Stop()
 	probe := checkProbe("acc-1", domain.OrderSideBuy, "10.00000001", "1")
-	assertPositionLimitCheck(t, eng, probe, false)
+	assertPositionLimitCheck(t, eng, probe, overLimit)
 	for _, maximum := range []string{"100.00000001", "100", "0", ""} {
 		var limits []domain.LimitPosition
 		if maximum != "" {
@@ -387,7 +407,11 @@ func TestPositionLimit_ChangeAndClear(t *testing.T) {
 		); err != nil {
 			t.Fatalf("configure maximum %q: %v", maximum, err)
 		}
-		assertPositionLimitCheck(t, eng, probe, maximum == "" || maximum == "100.00000001")
+		code := overLimit
+		if maximum == "" || maximum == "100.00000001" {
+			code = ""
+		}
+		assertPositionLimitCheck(t, eng, probe, code)
 	}
 }
 
@@ -402,14 +426,14 @@ func TestPositionLimit_VanishedPair(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer eng.Stop()
-	assertPositionLimitCheck(t, eng, checkProbe("acc-2", domain.OrderSideBuy, "11", "1"), false)
+	assertPositionLimitCheck(t, eng, checkProbe("acc-2", domain.OrderSideBuy, "11", "1"), overLimit)
 	if _, err := eng.ConfigurePolicy(context.Background(), domain.PolicyPositionLimit,
 		fwengine.LimitSet{PositionLimits: snap.PositionLimits[:1]},
 	); err != nil {
 		t.Fatal(err)
 	}
-	assertPositionLimitCheck(t, eng, checkProbe("acc-2", domain.OrderSideBuy, "11", "1"), true)
-	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "11", "1"), false)
+	assertPositionLimitCheck(t, eng, checkProbe("acc-2", domain.OrderSideBuy, "11", "1"), "")
+	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "11", "1"), overLimit)
 }
 
 func TestPositionLimit_RenameAndClear(t *testing.T) {
@@ -433,7 +457,7 @@ func TestPositionLimit_RenameAndClear(t *testing.T) {
 	}
 	probe := checkProbe("renamed", domain.OrderSideBuy, "10.00000001", "1")
 	probe.BaseAsset = asset.Code
-	assertPositionLimitCheck(t, eng, probe, false)
+	assertPositionLimitCheck(t, eng, probe, overLimit)
 	if _, err := eng.ConfigurePolicy(context.Background(), domain.PolicyPositionLimit,
 		fwengine.LimitSet{PositionLimits: []domain.LimitPosition{
 			positionLimit("renamed", asset.Code, "100.00000001"),
@@ -441,14 +465,14 @@ func TestPositionLimit_RenameAndClear(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	assertPositionLimitCheck(t, eng, probe, true)
+	assertPositionLimitCheck(t, eng, probe, "")
 	probe.AmountValue = "11"
-	assertPositionLimitCheck(t, eng, probe, false)
+	assertPositionLimitCheck(t, eng, probe, overLimit)
 	if _, err := eng.ConfigurePolicy(context.Background(), domain.PolicyPositionLimit, fwengine.LimitSet{}); err != nil {
 		t.Fatal(err)
 	}
 	probe.AmountValue = "100"
-	assertPositionLimitCheck(t, eng, probe, true)
+	assertPositionLimitCheck(t, eng, probe, "")
 }
 
 func TestPositionLimit_RemovedResolverAssetCanBeCleared(t *testing.T) {
@@ -470,7 +494,7 @@ func TestPositionLimit_RemovedResolverAssetCanBeCleared(t *testing.T) {
 	if err := eng.AddAssetResolverEntry(asset); err != nil {
 		t.Fatal(err)
 	}
-	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "100", "1"), true)
+	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "100", "1"), "")
 }
 
 func TestPositionLimit_BuildAndRebuild(t *testing.T) {
@@ -482,7 +506,7 @@ func TestPositionLimit_BuildAndRebuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "10.00000001", "1"), false)
+	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "10.00000001", "1"), overLimit)
 	eng.Stop()
 	snap.PositionLimits = nil
 	rebuilt, err := build(snap)
@@ -490,7 +514,7 @@ func TestPositionLimit_BuildAndRebuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rebuilt.Stop()
-	assertPositionLimitCheck(t, rebuilt, checkProbe("acc-1", domain.OrderSideBuy, "10.00000001", "1"), true)
+	assertPositionLimitCheck(t, rebuilt, checkProbe("acc-1", domain.OrderSideBuy, "10.00000001", "1"), "")
 }
 
 func TestPositionLimit_BuildRejectsInvalidStoredSet(t *testing.T) {
@@ -564,14 +588,18 @@ func TestPositionLimit_AtomicValidation(t *testing.T) {
 			if !internalFailureAnswer(err) || !strings.Contains(err.Error(), domain.PolicyPositionLimit) {
 				t.Fatalf("invalid complete set = %v, want position_limit 500 internal", err)
 			}
-			assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "11", "1"), false)
+			assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "11", "1"), overLimit)
 			probe := checkProbe("acc-2", domain.OrderSideBuy, "11", "1")
 			probe.BaseAsset = "MSFT"
-			assertPositionLimitCheck(t, eng, probe, false)
+			assertPositionLimitCheck(t, eng, probe, overLimit)
 		})
 	}
 }
 
+// Every round replaces the complete set with independent ceilings per pair and
+// mode. Within a mode the smaller ceiling bounds a sale and only MaxPosition
+// bounds a buy; without MaxShort in any mode a sale beyond the holding lacks
+// funds.
 func TestPositionLimit_RandomizedCompleteSets(t *testing.T) {
 	t.Parallel()
 	eng, err := newTestOpenPitEngineBuildFunc(t)(positionLimitSnapshot())
@@ -580,17 +608,36 @@ func TestPositionLimit_RandomizedCompleteSets(t *testing.T) {
 	}
 	defer eng.Stop()
 	rng := rand.New(rand.NewSource(281))
-	ceilings := []string{"", "0", "99.99999999", "100", "100.00000001"}
+	// Quantities are counted in units of 1e-8, exact in int64.
+	const held = 90e8
+	type ceiling struct {
+		text  string
+		units int64
+	}
+	values := []ceiling{
+		{}, {}, {}, {}, {"0", 0}, {"05.0", 5e8}, {"5.00000001", 5e8 + 1},
+		{"99.99999999", 100e8 - 1}, {"100", 100e8}, {"100.00000001", 100e8 + 1},
+	}
+	type barrier struct {
+		mode                  domain.RuleMode
+		maxPosition, maxShort ceiling
+	}
 	for round := range 50 {
 		var limits []domain.LimitPosition
-		var wants [4]bool
-		for pair := range wants {
-			maximum := ceilings[rng.Intn(len(ceilings))]
-			wants[pair] = maximum == "" || maximum == "100" || maximum == "100.00000001"
-			if maximum != "" {
-				limits = append(limits, positionLimit(
-					[]string{"acc-1", "acc-2"}[pair/2], []string{"AAPL", "MSFT"}[pair%2], maximum,
-				))
+		var sets [4][]barrier
+		for pair := range sets {
+			for _, mode := range []domain.RuleMode{
+				domain.RuleModeReject, domain.RuleModeReviewWithHold, domain.RuleModeReviewWithoutHold,
+			} {
+				b := barrier{mode, values[rng.Intn(len(values))], values[rng.Intn(len(values))]}
+				if b.maxPosition.text == "" && b.maxShort.text == "" {
+					continue
+				}
+				limit := positionLimit(
+					[]string{"acc-1", "acc-2"}[pair/2], []string{"AAPL", "MSFT"}[pair%2], b.maxPosition.text,
+				)
+				limit.Mode, limit.MaxShort = mode, b.maxShort.text
+				sets[pair], limits = append(sets[pair], b), append(limits, limit)
 			}
 		}
 		rng.Shuffle(len(limits), func(i, j int) { limits[i], limits[j] = limits[j], limits[i] })
@@ -600,10 +647,53 @@ func TestPositionLimit_RandomizedCompleteSets(t *testing.T) {
 			); err != nil {
 				t.Fatalf("round %d repeat %d: %v", round, repeat, err)
 			}
-			for pair, want := range wants {
-				probe := checkProbe([]string{"acc-1", "acc-2"}[pair/2], domain.OrderSideBuy, "10", "1")
-				probe.BaseAsset = []string{"AAPL", "MSFT"}[pair%2]
-				assertPositionLimitCheck(t, eng, probe, want)
+			for pair, set := range sets {
+				// check places an order that takes the position to the given
+				// distance from zero on its side.
+				check := func(side domain.OrderSide, position int64) {
+					defer func() {
+						if t.Failed() {
+							t.Logf("round %d repeat %d pair %d set %+v", round, repeat, pair, set)
+						}
+					}()
+					quantity, code := position-held, ""
+					var reviews []domain.RuleMode
+					if side == domain.OrderSideSell {
+						quantity = position + held
+						if position > 0 && !slices.ContainsFunc(set, func(b barrier) bool { return b.maxShort.text != "" }) {
+							code = noFunds
+						}
+					}
+					if quantity <= 0 {
+						return
+					}
+					for _, b := range set {
+						if (b.maxPosition.text == "" || position <= b.maxPosition.units) &&
+							(side == domain.OrderSideBuy || b.maxShort.text == "" || position <= b.maxShort.units) {
+							continue
+						}
+						if b.mode != domain.RuleModeReject {
+							reviews = append(reviews, b.mode)
+						} else if code == "" {
+							code = overLimit
+						}
+					}
+					probe := checkProbe([]string{"acc-1", "acc-2"}[pair/2], side,
+						fmt.Sprintf("%d.%08d", quantity/1e8, quantity%1e8), "1")
+					probe.BaseAsset = []string{"AAPL", "MSFT"}[pair%2]
+					assertPositionLimitCheck(t, eng, probe, code, reviews...)
+				}
+				edges := []int64{0, held}
+				for _, b := range set {
+					edges = append(edges, b.maxPosition.units, b.maxShort.units)
+				}
+				slices.Sort(edges)
+				for _, edge := range slices.Compact(edges) {
+					for _, position := range []int64{edge, edge + 1} {
+						check(domain.OrderSideBuy, position)
+						check(domain.OrderSideSell, position)
+					}
+				}
 			}
 		}
 	}
@@ -660,5 +750,5 @@ func TestPositionLimit_RetuneWaitsForLaneAndFinishesAfterCancellation(t *testing
 	if _, err := held.Await(waitCtx); err != nil {
 		t.Fatal(err)
 	}
-	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "11", "1"), false)
+	assertPositionLimitCheck(t, eng, checkProbe("acc-1", domain.OrderSideBuy, "11", "1"), overLimit)
 }
