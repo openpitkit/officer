@@ -11,6 +11,7 @@
     "refreshHistoryAriaLabel": "Обновить историю",
     "exportCsv": "Экспорт позиций CSV",
     "exportHistoryCsv": "Экспорт истории CSV",
+    "historyExportIncomplete": "История изменилась или одна из страниц отсутствует. Повторите экспорт истории.",
     "historyExporting": "Экспорт"
   },
   "pagination": {

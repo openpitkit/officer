@@ -162,6 +162,7 @@ import {
 } from "@/lib/useDebounce";
 import { useAccountCodeSuggestions } from "@/lib/useAccountCodeSuggestions";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
+import { useReferencePageFeatures } from "@/lib/referencePageFeatures";
 import { accountScope } from "@/lib/accountScope";
 import { pnlDecimals, pnlDigits } from "@/lib/pnl";
 import { useDisplayPreferences } from "@/theme/display-context";
@@ -3968,6 +3969,7 @@ function PositionsPage() {
   const { fetchAccounts, fetchAdjustmentsPage, fetchGroups } = useOfficerApi();
   const can = useCan();
   const canBalances = can("balances.list.get");
+  const features = useReferencePageFeatures();
   const canHistory = can("adjustments.list.get");
   const canAdjust = can("accounts.adjustments.apply.post");
   const canListAccounts = can("accounts.list.get");
@@ -4492,13 +4494,24 @@ function PositionsPage() {
     setHistoryExportBusy(true);
     setHistoryExportError(null);
     try {
-      const page = await fetchAdjustmentsPage({
-        account: deferredAccount || undefined,
-        asset: deferredAsset || undefined,
-        source: deferredSource,
-        type: typeFilter,
-        limit: MAX_LIST_LIMIT,
-      });
+      const rows: string[][] = [];
+      let total: number | undefined;
+      do {
+        const page = await fetchAdjustmentsPage({
+          ...historyFilters,
+          limit: MAX_LIST_LIMIT,
+          offset: rows.length,
+        });
+        if (
+          (total !== undefined && page.total !== total) ||
+          (page.items.length === 0 && rows.length < page.total) ||
+          rows.length + page.items.length > page.total
+        ) {
+          throw new Error(t("actions.historyExportIncomplete"));
+        }
+        total = page.total;
+        rows.push(...page.items.map(adjustmentCsvRow));
+      } while (rows.length < total);
       downloadCsv("position-adjustment-history.csv", [
         [
           "id",
@@ -4529,7 +4542,7 @@ function PositionsPage() {
           "short_proceeds_cost",
           "short_proceeds_cost_result",
         ],
-        ...page.items.map(adjustmentCsvRow),
+        ...rows,
       ]);
     } catch (err) {
       setHistoryExportError(errMessage(err));
@@ -4906,7 +4919,8 @@ function PositionsPage() {
                   )}
                 </>
               )
-            : canHistory && (
+            : canHistory &&
+              features.csv && (
                 <Button
                   size="sm"
                   variant="outline"

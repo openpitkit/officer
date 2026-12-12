@@ -64,6 +64,7 @@ import { SidebarProvider } from "@/components/SidebarContext";
 import {
   ApiError,
   MAX_LIST_LIMIT,
+  openReferencePageFeatures,
   type GlobalAdjustmentsFilter,
 } from "@/framework";
 import i18n from "@/i18n";
@@ -265,6 +266,7 @@ function acceptedHaltedAdjustment(
 function renderPositions(
   initialEntry = "/positions",
   auth?: RenderWithApiOptions["auth"],
+  referencePageFeatures?: RenderWithApiOptions["referencePageFeatures"],
 ) {
   return render(
     <I18nextProvider i18n={i18n}>
@@ -284,6 +286,7 @@ function renderPositions(
     </I18nextProvider>,
     {
       auth,
+      referencePageFeatures,
       api: {
         createAdjustment: createAdjustmentMock,
         setBalanceRealizedPnl: setBalanceRealizedPnlMock,
@@ -1944,41 +1947,80 @@ describe("Positions business CSV", () => {
     );
   });
 
-  it("exports adjustment history with the selected source and type filters", async () => {
-    const user = userEvent.setup();
-    useAdjustmentsMock.mockReturnValue(
-      readyPage<Adjustment>([
-        acceptedAdjustment({
-          type: "deposit",
-          asset: "AAPL",
-          balance: { mode: "absolute", value: "10" },
-        }),
-      ]),
-    );
-    fetchAdjustmentsMock.mockResolvedValue({
-      items: [
-        acceptedAdjustment({
-          type: "venue_fee",
-          asset: "AAPL",
-          balance: { mode: "delta", value: "-1.5" },
-        }),
-      ],
-      total: 1,
+  it("omits the history export when the host disables CSV", () => {
+    renderPositions("/positions?tab=history", undefined, {
+      ...openReferencePageFeatures,
+      csv: false,
     });
-    renderPositions("/positions?tab=history&source=mcp&type=venue_fee");
+    expect(useAdjustmentsMock.mock.calls.at(-1)?.[1]).toBe(true);
+    expect(
+      screen.queryByRole("button", { name: /export history csv/i }),
+    ).toBeNull();
+  });
 
+  it.each(["failed", "changed", "empty"])(
+    "discards the history export on a %s second page",
+    async (failure) => {
+      const row = acceptedAdjustment({ type: "deposit", asset: "AAPL" });
+      fetchAdjustmentsMock.mockResolvedValueOnce({ items: [row], total: 2 });
+      if (failure === "failed") {
+        fetchAdjustmentsMock.mockRejectedValueOnce(new Error("offline"));
+      } else {
+        fetchAdjustmentsMock.mockResolvedValueOnce(
+          failure === "changed"
+            ? { items: [row], total: 3 }
+            : { items: [], total: 2 },
+        );
+      }
+      renderPositions("/positions?tab=history");
+      await userEvent
+        .setup()
+        .click(screen.getByRole("button", { name: /export history csv/i }));
+      expect(
+        await screen.findByText(
+          failure === "failed" ? "offline" : /export the history again/i,
+        ),
+      ).toBeVisible();
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
+    },
+  );
+
+  it("exports every page in the visible history order with all filters", async () => {
+    const user = userEvent.setup();
+    const row = acceptedAdjustment({
+      type: "venue_fee",
+      asset: "AAPL",
+      balance: { mode: "delta", value: "-1.5" },
+    });
+    const items = Array.from({ length: MAX_LIST_LIMIT }, (_, i) => ({
+      ...row,
+      id: "adj-" + i,
+    }));
+    const total = items.length + 1;
+    fetchAdjustmentsMock
+      .mockResolvedValueOnce({ items, total })
+      .mockResolvedValueOnce({ items: [{ ...row, id: "adj-last" }], total });
+    renderPositions(
+      "/positions?tab=history&source=mcp&type=venue_fee&status=accepted&id=adj&atMode=after&atMin=2026-01-01T12:00&sort=type&order=asc",
+    );
+    const filters = lastAdjustmentsFilter();
+    expect(filters).toMatchObject({
+      id: "adj",
+      source: "mcp",
+      type: "venue_fee",
+      status: "accepted",
+      atMode: "after",
+      sort: "type",
+      order: "asc",
+    });
     await user.click(
       screen.getByRole("button", { name: /export history csv/i }),
     );
-
-    await waitFor(() => expect(fetchAdjustmentsMock).toHaveBeenCalledTimes(1));
-    expect(fetchAdjustmentsMock).toHaveBeenCalledWith({
-      source: "mcp",
-      type: "venue_fee",
-      limit: MAX_LIST_LIMIT,
-      account: undefined,
-      asset: undefined,
-    });
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
+    expect(fetchAdjustmentsMock.mock.calls).toEqual([
+      [{ ...filters, limit: MAX_LIST_LIMIT, offset: 0 }],
+      [{ ...filters, limit: MAX_LIST_LIMIT, offset: MAX_LIST_LIMIT }],
+    ]);
     const blob = vi.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0];
     if (!(blob instanceof Blob)) {
       throw new Error("history export did not create a CSV blob");
@@ -1991,6 +2033,13 @@ describe("Positions business CSV", () => {
     });
     expect(body).toMatch(/^id,at,account,asset,source,type,status,/);
     expect(body).toContain(",AAPL,panel,venue_fee,accepted,");
+    expect(
+      body
+        .trim()
+        .split("\n")
+        .slice(1)
+        .map((line) => line.split(",")[0]),
+    ).toEqual([...items.map((item) => item.id), "adj-last"]);
   });
 
   // A cell the operator's spreadsheet would execute on open is neutralized with

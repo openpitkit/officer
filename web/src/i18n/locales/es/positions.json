@@ -11,6 +11,7 @@
     "refreshHistoryAriaLabel": "Actualizar historial",
     "exportCsv": "Exportar posiciones en CSV",
     "exportHistoryCsv": "Exportar historial en CSV",
+    "historyExportIncomplete": "El historial ha cambiado o falta una página. Vuelva a exportar el historial.",
     "historyExporting": "Exportando"
   },
   "pagination": {

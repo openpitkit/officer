@@ -11,6 +11,7 @@
     "refreshHistoryAriaLabel": "刷新历史记录",
     "exportCsv": "导出持仓 CSV",
     "exportHistoryCsv": "导出历史 CSV",
+    "historyExportIncomplete": "历史记录已更改或缺少页面。请重新导出历史记录。",
     "historyExporting": "正在导出"
   },
   "pagination": {
