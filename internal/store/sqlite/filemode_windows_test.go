@@ -78,7 +78,8 @@ func TestWindowsDatabaseAccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if sd.String() != want.String() || sd.String() == "" {
+			// SetSecurityInfo can add the AI flag. It grants no access.
+			if got := strings.Replace(sd.String(), "D:PAI(", "D:P(", 1); got != want.String() || got == "" {
 				t.Fatalf("expected only owner access: %s", sd.String())
 			}
 			data, err := os.ReadFile(name)
