@@ -67,7 +67,7 @@ import { badgeVariants } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { SidebarProvider } from "@/components/SidebarContext";
 import i18n from "@/i18n";
-import { formatDateTime } from "@/i18n/format";
+import { formatDate, formatDateTime, formatTime } from "@/i18n/format";
 import { Orders } from "@/pages/Orders";
 import { Detail as OrderReviewAlertDetail } from "@/alerts/OrderReviewAlert";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
@@ -9116,6 +9116,17 @@ it.each([
     [key + "Mode"]: "greater_than",
     [key + "Min"]: key === "at" ? new Date(min).toISOString() : min,
   });
+});
+
+it("gives the Orders table the whole width and splits its time", () => {
+  useOrdersMock.mockReturnValue(readyPage<Order>([sampleOrder]));
+  renderOrders("/orders");
+  expect(screen.getByRole("main").firstElementChild).not.toHaveClass(
+    "max-w-[var(--content-max)]",
+  );
+  const row = within(screen.getByRole("table")).getAllByRole("row")[1];
+  expect(within(row).getByText(formatDate(sampleOrder.at))).toBeVisible();
+  expect(within(row).getByText(formatTime(sampleOrder.at))).toBeVisible();
 });
 
 it.each([

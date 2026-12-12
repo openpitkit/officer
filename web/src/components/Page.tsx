@@ -26,15 +26,21 @@ import { TopBarControls } from "@/components/TopBarControls";
 export function Page({
   title,
   actions,
+  wide,
   children,
 }: {
   title: string;
   actions?: ReactNode;
+  wide?: boolean;
   children: ReactNode;
 }) {
   const { maintenanceNotices } = useReferencePageFeatures();
   return (
-    <PageFrame title={title} controls={<TopBarControls actions={actions} />}>
+    <PageFrame
+      title={title}
+      controls={<TopBarControls actions={actions} />}
+      wide={wide}
+    >
       {maintenanceNotices && (
         <>
           <PendingRestartBanner />

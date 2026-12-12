@@ -154,6 +154,7 @@ import {
 } from "@/components/PageStates";
 import { Page } from "@/components/Page";
 import { RefreshButton } from "@/components/RefreshButton";
+import { SplitTime } from "@/components/SplitTime";
 import { VideoGuideButton } from "@/components/video/VideoGuideButton";
 import { VideoGuideNotice } from "@/components/video/VideoGuideNotice";
 import {
@@ -4193,7 +4194,8 @@ function OrdersTable({
 
   return (
     <Table>
-      <TableHeader>
+      {/* Long column names wrap between words to leave room for every column. */}
+      <TableHeader className="[&_span]:whitespace-normal [&_span]:break-keep">
         <TableRow className="hover:bg-transparent">
           <TableHead>
             <ColumnHeader
@@ -4320,7 +4322,7 @@ function OrdersTable({
             onFocus={() => setSelectedIndex(index)}
             onKeyDown={(event) => onRowKeyDown(event, index, order)}
           >
-            <TableCell className="max-w-64 text-muted-lt">
+            <TableCell className="max-w-44 text-muted-lt">
               <div className="flex min-w-0 items-center gap-1">
                 <IdCell
                   value={order.id}
@@ -4419,8 +4421,8 @@ function OrdersTable({
                   : tc("value.none")}
               </TableCell>
             )}
-            <TableCell className="nums whitespace-nowrap text-xs text-muted-lt">
-              {formatDateTime(order.at)}
+            <TableCell className="nums text-xs text-muted-lt">
+              <SplitTime iso={order.at} />
             </TableCell>
             <TableCell
               className="text-right"
@@ -6593,6 +6595,7 @@ function OrdersPage() {
 
   return (
     <Page
+      wide
       title={t("title")}
       actions={
         <div className="flex items-center gap-2">

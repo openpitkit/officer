@@ -34,6 +34,11 @@ export interface PageFrameProps {
    * whole width of the bar.
    */
   controls?: ReactNode;
+  /**
+   * Lets the content column take the whole width of the screen instead of the
+   * common cap. For a page whose table does not fit under the cap.
+   */
+  wide?: boolean;
   children: ReactNode;
 }
 
@@ -44,7 +49,12 @@ const MAX_COMPACT_LEVEL = 3;
  * title and the optional controls, and the scrolling content column below it.
  * Needs the sidebar context of `SidebarProvider`.
  */
-export function PageFrame({ title, controls, children }: PageFrameProps) {
+export function PageFrame({
+  title,
+  controls,
+  wide = false,
+  children,
+}: PageFrameProps) {
   const { t } = useTranslation();
   const { toggle, indicator, menuButtonRef } = useSidebar();
   const headerRef = useRef<HTMLElement | null>(null);
@@ -153,7 +163,12 @@ export function PageFrame({ title, controls, children }: PageFrameProps) {
         )}
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto bg-bg px-[var(--dens-page-pad)] py-[calc(var(--dens-page-pad)*0.75)]">
-        <div className="mx-auto flex w-full max-w-[var(--content-max)] flex-col gap-y-[var(--dens-row-gap)]">
+        <div
+          className={cn(
+            "mx-auto flex w-full flex-col gap-y-[var(--dens-row-gap)]",
+            !wide && "max-w-[var(--content-max)]",
+          )}
+        >
           {children}
         </div>
       </main>

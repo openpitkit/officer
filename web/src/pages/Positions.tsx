@@ -106,6 +106,7 @@ import {
 import { Page } from "@/components/Page";
 import { VideoGuideNotice } from "@/components/video/VideoGuideNotice";
 import { RefreshButton } from "@/components/RefreshButton";
+import { SplitTime } from "@/components/SplitTime";
 import {
   CsvTransferMenu,
   PageSizeSelect,
@@ -212,28 +213,6 @@ function ordersFilterHref(account: string): string {
   const query = new URLSearchParams();
   query.set("account", account);
   return shareUrl("/orders", query);
-}
-
-/** Split a localized timestamp so the date and time are rendered as
- *  separate unbreakable units that wrap as a whole, never split mid-value. */
-function SplitTime({ iso }: { iso: string }) {
-  if (!iso) {
-    return <span className="text-muted-lt">-</span>;
-  }
-  let date: string;
-  let time: string;
-  try {
-    date = formatDate(iso);
-    time = formatTime(iso);
-  } catch {
-    return <span>{iso}</span>;
-  }
-  return (
-    <span>
-      <span className="inline-block whitespace-nowrap">{date}</span>{" "}
-      <span className="inline-block whitespace-nowrap">{time}</span>
-    </span>
-  );
 }
 
 /** Render a position value next to the asset it is denominated in, so a figure
@@ -2654,7 +2633,8 @@ function BalancesTable({
 
   return (
     <Table>
-      <TableHeader>
+      {/* Long column names wrap between words to leave room for every column. */}
+      <TableHeader className="[&_span]:whitespace-normal [&_span]:break-keep">
         <TableRow className="hover:bg-transparent">
           {showsAccounts && (
             <TableHead>
@@ -4822,6 +4802,7 @@ function PositionsPage() {
 
   return (
     <Page
+      wide
       title={t("title")}
       actions={
         <>

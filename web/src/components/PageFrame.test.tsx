@@ -158,6 +158,20 @@ describe("PageFrame", () => {
     expect(within(topBar).queryByText("Order list")).toBeNull();
   });
 
+  it("caps the content column unless the page is wide", () => {
+    renderFrame(<PageFrame title="Orders">capped</PageFrame>);
+    renderFrame(
+      <PageFrame title="Orders" wide>
+        whole width
+      </PageFrame>,
+    );
+
+    const cap = "max-w-[var(--content-max)]";
+    expect(screen.getByText("capped")).toHaveClass("w-full", cap);
+    expect(screen.getByText("whole width")).toHaveClass("w-full");
+    expect(screen.getByText("whole width")).not.toHaveClass(cap);
+  });
+
   it("renders no control area when no controls are given", () => {
     renderFrame(<PageFrame title="Orders">content</PageFrame>);
 

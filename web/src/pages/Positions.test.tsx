@@ -3831,6 +3831,13 @@ it.each([
   });
 });
 
+it("gives the positions table the whole width", () => {
+  renderPositions();
+  expect(screen.getByRole("main").firstElementChild).not.toHaveClass(
+    "max-w-[var(--content-max)]",
+  );
+});
+
 it.each([
   ["source=bad", "Source"],
   ["status=bad", "Status"],
