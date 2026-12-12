@@ -240,8 +240,9 @@ including a letter and a decimal digit. Whitespace, a single repeated
 character and simple ascending or descending sequences are rejected.
 A refusal returns `422` `validation` on `/password` with the constraint
 `min_length`, `max_length`, `whitespace`, `letter`, `digit` or `sequence`.
-A sign-in password and `currentPassword` are compared with the stored one. The
-session cookie is `pit_officer_session`, set with
+Sign-in and current-password checks reject whitespace anywhere, even if the
+password matches the stored hash. No password is trimmed.
+The session cookie is `pit_officer_session`, set with
 `Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`. A session ends 30 days
 after sign-in or 7 days after its last request, and survives a restart.
 
