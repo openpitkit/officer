@@ -43,7 +43,7 @@ const AGENT_TOKEN =
 const API_TOKEN = "pit_api_Lm4Ts9Qa2Xc7Vn1Bk6Hd3Wy8Pe5Rz0Gu2Jf7Os4Ni9w";
 const NEW_API_TOKEN = "pit_api_Rb3Ny8Kq1Wd6Tm4Hx9Lc2Vp7Gz5Fs0Je3Ua8Ok1Mi6Q";
 const DOTS = "*".repeat(16);
-const CURRENT = " the panel password in force ";
+const CURRENT = "the-panel-password-in-force-2";
 const NEW_PASSWORD = "a-new-panel-password-8";
 const REFUSAL = "password must be at least 12 characters";
 
@@ -549,10 +549,12 @@ describe("AccessSection", () => {
           name: "Switch to no token",
         });
         expect(confirm).toBeDisabled();
-        await user.type(
-          within(dialog).getByLabelText("Current password"),
-          CURRENT,
-        );
+        const current = within(dialog).getByLabelText("Current password");
+        await user.click(current);
+        await user.paste(` ${CURRENT} `);
+        expect(current).toHaveValue("");
+        expect(current).toHaveAttribute("aria-invalid", "true");
+        await user.type(current, CURRENT);
         expect(confirm).toBeDisabled();
         await user.click(
           within(dialog).getByRole("checkbox", {
