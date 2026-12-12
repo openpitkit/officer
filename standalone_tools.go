@@ -20,7 +20,21 @@ package officer
 import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
+	"go.openpit.dev/officer/mcptools"
 )
+
+// ListedTools returns every MCP tool a standalone Officer registers, for
+// publishing their names, descriptions and schemas. Nothing backs the tools, so
+// a server built from them must not run a call.
+func ListedTools() *frameworkmcp.ToolRegistry {
+	reg := frameworkmcp.NewToolRegistry()
+	mcptools.RegisterTools(reg, nil)
+	mcptools.RegisterAccountPnlResetTools(reg, nil)
+	mcptools.RegisterAlertTools(reg, nil)
+	registerNotifyOperator(reg, nil)
+	registerMarketDataQuotes(reg, nil)
+	return reg
+}
 
 func registerStandaloneTool[Input, Output any](reg *frameworkmcp.ToolRegistry, d frameworkmcp.ToolDescriptor, body frameworkmcp.ToolBody[Input, Output]) {
 	d.Register = func(server *sdkmcp.Server, deps frameworkmcp.RegisterDeps) {

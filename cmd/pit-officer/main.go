@@ -15,12 +15,13 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-// Command pit-officer is the Pit Officer control-plane binary. It has three
+// Command pit-officer is the Pit Officer control-plane binary. It has four
 // subcommands:
 //
 //	pit-officer serve         always-on dashboard + MCP-over-HTTP
 //	pit-officer dashboard     discover a serve URL and open the browser
 //	pit-officer healthcheck   probe a serve instance's /healthz
+//	pit-officer mcp           list the MCP tools over stdio, for catalogues
 //
 // Release builds open the configured store, run migrations, then build the
 // single local node and its engine seeded from that store. Non-release builds
@@ -31,7 +32,8 @@
 // OS-assigned free port by default and publishes
 // its real address as runtime state; dashboard and healthcheck read that state
 // to find the live URL. dashboard and healthcheck open no engine and no store;
-// healthcheck makes exactly one HTTP request.
+// healthcheck makes exactly one HTTP request. mcp opens nothing and refuses
+// every call.
 package main
 
 import (
@@ -50,6 +52,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"go.openpit.dev/officer"
 	frameworkapp "go.openpit.dev/officer/framework/app"
@@ -106,7 +110,7 @@ func main() {
 func run(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
 	if len(args) == 0 {
 		return fmt.Errorf("missing subcommand: want one of serve, " +
-			"dashboard, healthcheck")
+			"dashboard, healthcheck, mcp")
 	}
 
 	command, rest := args[0], args[1:]
@@ -117,9 +121,11 @@ func run(args []string, logger *slog.Logger, buf *logtail.Buffer) error {
 		return runDashboard(rest, logger)
 	case "healthcheck":
 		return runHealthcheck(rest)
+	case "mcp":
+		return runMCP(rest, &sdkmcp.StdioTransport{})
 	default:
 		return fmt.Errorf("unknown subcommand %q: want one of serve, "+
-			"dashboard, healthcheck", command)
+			"dashboard, healthcheck, mcp", command)
 	}
 }
 

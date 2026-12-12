@@ -76,7 +76,6 @@ import (
 	"go.openpit.dev/officer/internal/nonrelease"
 	"go.openpit.dev/officer/internal/store/sqlite"
 	apptrading "go.openpit.dev/officer/internal/trading"
-	"go.openpit.dev/officer/mcptools"
 )
 
 type venueReportEngine struct {
@@ -318,11 +317,18 @@ func TestRegisterBuildUsesPopulatedMCPCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListMcpAccess: %v", err)
 	}
-	expected := frameworkmcp.NewToolRegistry()
-	mcptools.RegisterTools(expected, nil)
-	mcptools.RegisterAlertTools(expected, nil)
-	if len(commands) != len(expected.Descriptors())+3 {
-		t.Fatalf("ListMcpAccess returned %d commands, want %d", len(commands), len(expected.Descriptors())+3)
+	registered := make([]string, 0, len(commands))
+	for _, command := range commands {
+		registered = append(registered, command.Command.Name)
+	}
+	var listed []string
+	for _, tool := range ListedTools().Descriptors() {
+		listed = append(listed, tool.Name)
+	}
+	slices.Sort(registered)
+	slices.Sort(listed)
+	if !slices.Equal(registered, listed) {
+		t.Fatalf("registered commands = %q, ListedTools = %q", registered, listed)
 	}
 
 	for _, tc := range []struct {

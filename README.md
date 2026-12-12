@@ -74,7 +74,7 @@ On Windows with PowerShell, set `CGO_ENABLED=1` in your shell, build with
 A locally built binary behaves like `edge`. Its first `serve` asks which
 [database to use](docs/configuration.md#non-release-builds) and leaves the release database intact.
 
-Pit Officer provides three subcommands. After building it, run these from the
+Pit Officer provides four subcommands. After building it, run these from the
 repository root. Use `healthcheck` to check the running service.
 
 ```bash

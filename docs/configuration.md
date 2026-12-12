@@ -17,8 +17,8 @@ The run mode is not configured here - it comes from the subcommand.
 | Environment variable | Flag | Default | Applies to |
 | --- | --- | --- | --- |
 | `PIT_OFFICER_HTTP_ADDR` | `-http-addr` | `127.0.0.1:0` | `serve`; also read by `healthcheck` as the fallback address when no runtime-state file is found |
-| `PIT_OFFICER_ALLOWED_HOSTS` | - | _(empty)_ | `serve`; every subcommand refuses to start on an invalid value |
-| `PIT_OFFICER_SQLITE_PATH` | `-sqlite-path` | `pit-officer.db` | all subcommands; a non-release build derives its own database file from it; it alone determines the runtime-state directory |
+| `PIT_OFFICER_ALLOWED_HOSTS` | - | _(empty)_ | `serve`; `dashboard` and `healthcheck` also refuse to start on an invalid value |
+| `PIT_OFFICER_SQLITE_PATH` | `-sqlite-path` | `pit-officer.db` | `serve`, `dashboard`, `healthcheck`; a non-release build derives its own database file from it; it alone determines the runtime-state directory |
 | `OPENPIT_RUNTIME_LIBRARY_PATH` | `-runtime-library-path` | _(empty)_ | `serve` |
 | `PIT_OFFICER_OPEN_BROWSER` | `-open-browser` | `true` | `serve` |
 | `PIT_OFFICER_MASTER_KEY` | - | _(empty)_ | `serve` |
@@ -57,7 +57,7 @@ keeps its interactive behavior.
 
 ## Subcommands
 
-`pit-officer` carries three:
+`pit-officer` carries four:
 
 - `serve` - the always-on service: dashboard, REST API, and MCP over streamable
   HTTP. It binds `127.0.0.1:0` - loopback, OS-assigned free port.
@@ -66,6 +66,9 @@ keeps its interactive behavior.
   same database path.
 - `healthcheck` - probe a running instance's `/healthz` and exit non-zero if it
   is not 200. The container image runs it as its Docker `HEALTHCHECK`.
+- `mcp` - list the MCP tools over stdio, for catalogues that start a server to
+  read its tools. It runs none of them: agents connect to `/mcp` on a running
+  `serve`. It takes no arguments and reads no configuration.
 
 ## Authorization
 
@@ -172,8 +175,8 @@ The value is a comma-separated list, each name trimmed of surrounding
 whitespace. A name is an IP address - IPv6 without brackets or zone - or an
 ASCII DNS name: labels of letters, digits, `-`, and `_` joined by single dots,
 the last label not a number. A name with a port, a wildcard, or brackets, an
-empty entry, and any other name fail the start of every subcommand. Unset or
-blank, the variable adds no name. It has no flag.
+empty entry, and any other name fail the start of `serve`, `dashboard`, and
+`healthcheck`. Unset or blank, the variable adds no name. It has no flag.
 
 A name matches the request's host exactly and case-insensitively, an IP
 address in its canonical form; the port is not checked.
@@ -439,7 +442,7 @@ and build kind and read it to find the live instance. Release commands do not
 read non-release state, and non-release commands do not read release state.
 They open no store and no engine.
 
-The path is derived from the database path, not from the address, so the three
+The path is derived from the database path, not from the address, so these three
 commands agree only when they share configuration. Run them from the same
 working directory, or give all three the same `PIT_OFFICER_SQLITE_PATH` /
 `-sqlite-path`. `dashboard` reports that `serve` does not appear to be running

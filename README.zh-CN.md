@@ -59,7 +59,7 @@ CGO_ENABLED=1 go build -ldflags "-X go.openpit.dev/officer/framework/backend.bui
 
 本地构建的可执行文件与 `edge` 的行为相同。首次运行时会询问要使用哪个数据库，发布版数据库保持不变。
 
-Pit Officer 提供三个子命令。构建完成后，在仓库根目录下运行以下命令。使用 `healthcheck` 检查服务状态。
+Pit Officer 提供四个子命令。构建完成后，在仓库根目录下运行以下命令。使用 `healthcheck` 检查服务状态。
 
 ```bash
 ./pit-officer serve       # serve the dashboard, REST API, and HTTP MCP
