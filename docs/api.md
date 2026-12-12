@@ -708,7 +708,8 @@ another amount or field came under that id, the message names each differing
 field with the recorded and the sent value: `adjustment "div-1" is recorded with
 balance delta 54.34, not delta 60.00: already exists`. The recorded adjustment
 stays applied, so correct a `delta` with the difference, here `5.66`, under an id
-of its own.
+of its own. An adjustment whose `id` another request is still applying waits for
+that request and is then answered by the same rules.
 
 `report_fill` leaves a report on a drop-copy order unattested; a report on an
 ordinary order is attested, and signed unless eSign-off is set. REST's `force`

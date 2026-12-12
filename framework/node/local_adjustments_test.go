@@ -24,7 +24,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"go.openpit.dev/openpit/asyncengine"
 
@@ -175,6 +177,157 @@ func TestLocalNode_ApplyAdjustmentHonorsSuppliedExternalID(t *testing.T) {
 	}
 	if len(eng.adjustmentCalls) != 1 {
 		t.Fatalf("engine adjustment calls = %+v, want one", eng.adjustmentCalls)
+	}
+}
+
+// heldAdjustmentRealm holds the first record of an applied adjustment until
+// release is closed.
+type heldAdjustmentRealm struct {
+	store.RealmStore
+	calls   atomic.Int32
+	release chan struct{}
+}
+
+func (s *heldAdjustmentRealm) RecordAccountAdjustment(
+	ctx context.Context, in store.AccountAdjustmentPersistence,
+) (domain.AccountAdjustmentRecord, error) {
+	if s.calls.Add(1) == 1 {
+		<-s.release
+	}
+	return s.RealmStore.RecordAccountAdjustment(ctx, in)
+}
+
+// A client that repeats a request while the first one still runs must not stop
+// Officer: one adjustment applies and the other is refused, whichever account
+// it names.
+func TestLocalNode_ApplyAdjustmentConcurrentExternalID(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		account domain.AccountID
+		cancel  bool
+		want    string
+	}{
+		{name: "same account", account: "acc-1", want: `adjustment "div-1": already exists`},
+		{name: "another account", account: "acc-2", want: `adjustment "div-1" is recorded for another account: already exists`},
+		{name: "repeat gone", account: "acc-1", cancel: true, want: `wait for adjustment "div-1": context canceled`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				eng := newFakeEngine()
+				defer eng.Stop()
+				eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "5", BalanceResult: "5"}
+				n, r := newTestNode(t, eng)
+				seedTestAccount(t, r, "acc-1")
+				seedTestAccount(t, r, "acc-2")
+				held := &heldAdjustmentRealm{RealmStore: r, release: make(chan struct{})}
+				n.realm = held
+				apply := func(ctx context.Context, account domain.AccountID) <-chan error {
+					result := make(chan error, 1)
+					go func() {
+						_, err := n.ApplyAdjustment(ctx, NewMutationKey(), account, "div-1", domain.AdjustmentRequest{
+							Type: domain.AdjustmentTypeDeposit, Asset: "USD",
+							Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "5"},
+						}, domain.MissingAccountReject, testCaller, domain.MissingAssetReject)
+						result <- err
+					}()
+					synctest.Wait()
+					return result
+				}
+				first := apply(t.Context(), "acc-1")
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				second := apply(ctx, tc.account)
+				if tc.cancel {
+					cancel()
+					synctest.Wait()
+				}
+				close(held.release)
+				if err := <-first; err != nil {
+					t.Errorf("first: %v", err)
+				}
+				if err := <-second; err == nil || err.Error() != tc.want {
+					t.Errorf("second: error = %v, want %s", err, tc.want)
+				}
+				if len(eng.adjustmentCalls) != 1 {
+					t.Errorf("engine adjustment calls = %+v, want one", eng.adjustmentCalls)
+				}
+			})
+		})
+	}
+}
+
+// restoredAdjustmentRealm restores an adjustment right after the first check of
+// its id.
+type restoredAdjustmentRealm struct {
+	store.RealmStore
+	restore func()
+}
+
+func (s *restoredAdjustmentRealm) ListAdjustmentRows(
+	ctx context.Context, filter store.AdjustmentListFilter,
+) (store.AdjustmentListPage, error) {
+	page, err := s.RealmStore.ListAdjustmentRows(ctx, filter)
+	if s.restore != nil {
+		s.restore()
+		s.restore = nil
+	}
+	return page, err
+}
+
+// An archive restored while an adjustment waits for its lane may bring its id:
+// the engine must not apply it then.
+func TestLocalNode_ApplyAdjustmentExternalIDRestored(t *testing.T) {
+	t.Parallel()
+	eng := newFakeEngine()
+	n, r := newTestNode(t, eng)
+	seedTestAccount(t, r, "acc-1")
+	req := domain.AdjustmentRequest{
+		Type: domain.AdjustmentTypeDeposit, Asset: "USD",
+		Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "5"},
+	}
+	n.realm = &restoredAdjustmentRealm{RealmStore: r, restore: func() {
+		if _, err := r.RecordAccountAdjustment(t.Context(), store.AccountAdjustmentPersistence{
+			Adjustment: domain.AccountAdjustmentRecord{
+				ExternalID: "div-1", Account: "acc-1", Asset: "USD", Source: testCaller.Source, Principal: testCaller.Principal,
+				Request: req, Accepted: &domain.AdjustmentOutcomeAccepted{BalanceDelta: "5", BalanceResult: "5"},
+			},
+		}); err != nil {
+			t.Fatalf("restore: %v", err)
+		}
+	}}
+	_, err := n.ApplyAdjustment(t.Context(), NewMutationKey(), "acc-1", "div-1", req, domain.MissingAccountReject, testCaller, domain.MissingAssetReject)
+	if !errors.Is(err, domain.ErrAlreadyExists) {
+		t.Errorf("error = %v, want ErrAlreadyExists", err)
+	}
+	if len(eng.adjustmentCalls) != 0 {
+		t.Errorf("engine adjustment calls = %+v, want none", eng.adjustmentCalls)
+	}
+}
+
+// An id is taken only by a recorded adjustment: one that changed nothing leaves
+// it free.
+func TestLocalNode_ApplyAdjustmentExternalIDFreeAfterNoChange(t *testing.T) {
+	t.Parallel()
+	eng := newFakeEngine()
+	n, st := newTestNode(t, eng)
+	seedTestAccount(t, st, "acc-1")
+	apply := func() error {
+		_, err := n.ApplyAdjustment(t.Context(), NewMutationKey(), "acc-1", "div-1", domain.AdjustmentRequest{
+			Type: domain.AdjustmentTypeDeposit, Asset: "USD",
+			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "5"},
+		}, domain.MissingAccountReject, testCaller, domain.MissingAssetReject)
+		return err
+	}
+	eng.adjustmentNoop = true
+	if err := apply(); !errors.Is(err, domain.ErrNoChange) {
+		t.Fatalf("first: error = %v, want ErrNoChange", err)
+	}
+	eng.adjustmentNoop = false
+	eng.adjustmentAccepted = &domain.AdjustmentOutcomeAccepted{BalanceDelta: "5", BalanceResult: "5"}
+	if err := apply(); err != nil {
+		t.Fatalf("second: %v", err)
 	}
 }
 

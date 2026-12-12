@@ -136,6 +136,9 @@ A repeat and a corrected amount under the same `id` used to get the same answer.
 The answer to a correction is still 409 `conflict`, but its message now names
 each differing field with the recorded and the sent value.
 
+Two adjustments sent at once under one `id` used to stop Officer. Now the second
+waits for the first and gets 409 once the first is recorded.
+
 ## What no check covers
 
 [What Officer does not know](docs/limitations.md) is a new page: orders from

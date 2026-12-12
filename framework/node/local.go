@@ -92,11 +92,12 @@ type localNode struct {
 	orderAuthorizer         OrderAuthorizer
 	orderAttestor           atomic.Pointer[OrderAttestorFactory]
 
-	mutate      sync.Mutex
-	reportMu    sync.Mutex
-	laneGate    sync.RWMutex
-	restarting  atomic.Bool
-	restartDone chan struct{} // Protected by engineMu, allocated on first wait.
+	mutate        sync.Mutex
+	reportMu      sync.Mutex
+	adjustmentIDs sync.Map // Ids of running adjustments; see claimAdjustmentID.
+	laneGate      sync.RWMutex
+	restarting    atomic.Bool
+	restartDone   chan struct{} // Protected by engineMu, allocated on first wait.
 }
 
 func stopFinalEngine(eng engine.Engine) {

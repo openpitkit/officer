@@ -57,6 +57,34 @@ func (n *localNode) auditEntry(
 	return entry
 }
 
+// claimAdjustmentID keeps other adjustments off externalID until release is
+// called. An adjustment whose id is claimed waits, so that its check of the id
+// sees what the holder recorded: account lanes do not order an id sent for two
+// accounts, and a duplicate found only on writing comes after the engine applied
+// it. A zero id is minted by the store and needs no claim.
+func (n *localNode) claimAdjustmentID(
+	ctx context.Context, externalID domain.ExternalID,
+) (release func(), err error) {
+	if externalID.IsZero() {
+		return func() {}, nil
+	}
+	done := make(chan struct{})
+	for {
+		holder, claimed := n.adjustmentIDs.LoadOrStore(externalID, done)
+		if !claimed {
+			return func() {
+				n.adjustmentIDs.Delete(externalID)
+				close(done)
+			}, nil
+		}
+		select {
+		case <-holder.(chan struct{}):
+		case <-ctx.Done():
+			return nil, fmt.Errorf("wait for adjustment %q: %w", externalID, ctx.Err())
+		}
+	}
+}
+
 // ensureAdjustmentExternalIDUnused refuses a used id. The message tells a repeat
 // of the recorded adjustment from another adjustment under its id.
 func (n *localNode) ensureAdjustmentExternalIDUnused(
@@ -303,6 +331,11 @@ func (n *localNode) ApplyAdjustment(
 				fmt.Errorf("apply adjustment for account %q: %w", account, err)
 		}
 	}
+	releaseID, err := n.claimAdjustmentID(ctx, externalID)
+	if err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
+	defer releaseID()
 	if err := n.ensureAdjustmentExternalIDUnused(ctx, externalID, account, req); err != nil {
 		return domain.AccountAdjustmentRecord{}, err
 	}
@@ -324,6 +357,10 @@ func (n *localNode) ApplyAdjustment(
 		return domain.AccountAdjustmentRecord{}, err
 	}
 	defer done()
+	// A restored archive may have brought the id since the first check.
+	if err := n.ensureAdjustmentExternalIDUnused(ctx, externalID, account, req); err != nil {
+		return domain.AccountAdjustmentRecord{}, err
+	}
 	if err := n.rejectArchivedAccount(ctx, account); err != nil {
 		return domain.AccountAdjustmentRecord{}, err
 	}
