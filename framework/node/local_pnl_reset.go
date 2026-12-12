@@ -200,6 +200,10 @@ func (n *localNode) startPnlReset(ctx context.Context, eng engine.Engine, journa
 	}
 	record := func(previous domain.Account) error {
 		durable := context.WithoutCancel(ctx)
+		// Archived accounts have no chain. Keep the reset and its response
+		// read together with respect to a concurrent block.
+		n.mutate.Lock()
+		defer n.mutate.Unlock()
 		if err := journal.RecordAccountPnlReset(
 			durable, previous, runID, accountPnlResetEntry(previous, caller),
 		); err != nil {

@@ -284,6 +284,72 @@ func (r archiveResetRealm) RecordAccountPnlReset(ctx context.Context, a domain.A
 	return r.AppendAudit(ctx, entry)
 }
 
+type archiveBlockResetRealm struct {
+	archiveResetRealm
+	afterBlock func()
+	prepared   chan struct{}
+}
+
+func (r archiveBlockResetRealm) SetAccountBlocked(ctx context.Context, code domain.AccountID, blocked bool, reason string) error {
+	if err := r.RealmStore.SetAccountBlocked(ctx, code, blocked, reason); err != nil {
+		return err
+	}
+	r.afterBlock()
+	return nil
+}
+
+func (r archiveBlockResetRealm) AccountPnlResetRecorded(context.Context, domain.EngineAccountID, string) (bool, error) {
+	close(r.prepared)
+	return false, nil
+}
+
+func TestArchivedBlockDoesNotReturnLaterPnlReset(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	n, realm := newTestNode(t, newFakeEngine())
+	if _, err := realm.CreateAccount(ctx, domain.Account{Code: "desk", Archived: true, Pnl: "7"}); err != nil {
+		t.Fatal(err)
+	}
+	prepared, done := make(chan struct{}), make(chan struct{})
+	var reset domain.Account
+	var resetErr error
+	n.realm = archiveBlockResetRealm{
+		archiveResetRealm: archiveResetRealm{realm},
+		prepared:          prepared,
+		afterBlock: func() {
+			go func() {
+				defer close(done)
+				reset, resetErr = n.ResetAccountPnl(ctx, "desk", "daily", domain.Caller{Source: domain.SourceSystem})
+			}()
+			// Let the scheduled reset reach its write before the block reads
+			// its response. Only the mutation lock should keep it out.
+			select {
+			case <-prepared:
+			case <-done:
+				return
+			case <-time.After(5 * time.Second):
+				t.Error("scheduled reset did not reach its write")
+				return
+			}
+			select {
+			case <-done:
+			case <-time.After(50 * time.Millisecond):
+			}
+		},
+	}
+	block, err := n.SetAccountBlocked(ctx, NewMutationKey(), "desk", true, "risk", domain.MissingAccountReject, testCaller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if !block.Blocked || block.Pnl != "7" {
+		t.Errorf("block response: %+v", block)
+	}
+	if resetErr != nil || !reset.Blocked || reset.Pnl != "0" {
+		t.Errorf("reset response: %+v, %v", reset, resetErr)
+	}
+}
+
 func TestClearCurrencyUnknownAccount(t *testing.T) {
 	t.Parallel()
 	eng := newFakeEngine()
