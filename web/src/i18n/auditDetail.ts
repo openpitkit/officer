@@ -28,13 +28,15 @@ import {
   statusLabel,
   warnMissingOnce,
 } from "@/i18n/codeLabel";
+import { pnlDigits } from "@/lib/pnl";
 
 const booleanLabel = (v: string) => codeLabel(`audit:detailValue.${v}`, v);
 
-/** The label of each detail value that is a code, by placeholder or field
- *  name. Every other value - an identifier, a number, operator text, an engine
- *  message - is shown as written. */
+/** The label of each detail value that is a code, and the shown digits of a P&L
+ *  one, by placeholder or field name. Every other value - an identifier, a
+ *  number, operator text, an engine message - is shown as written. */
 const VALUE_LABELS: Record<string, (value: string) => string> = {
+  previousPnl: pnlDigits,
   previousHalt: (v) => pnlHaltText(i18n.t, v) ?? v,
   zip: booleanLabel,
   reservedAmountKind: (v) =>

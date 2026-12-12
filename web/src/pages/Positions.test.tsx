@@ -3492,6 +3492,122 @@ describe("Positions page with accounts hidden", () => {
     }));
   });
 
+  it("drops the closing zeros of a row's P&L and of nothing else", () => {
+    useBalancesMock.mockReturnValue(
+      readyPage<Balance>([
+        {
+          ...mainBalance,
+          available: "5.50",
+          held: "3.50",
+          averageEntryPrice: "185.50",
+          realizedPnl: "0.00",
+          unrealizedPnl: "12.50",
+          shortProceeds: [{ currency: "USD", amount: "7.50", costBasis: "" }],
+        },
+      ]),
+    );
+    renderPositions();
+
+    const row = within(
+      screen
+        .getByRole("button", { name: "Open adjustment panel for AAPL" })
+        .closest("tr")!,
+    );
+    expect(row.getByText("0").closest("td")).toHaveClass(
+      "text-[var(--pnl-flat)]",
+    );
+    expect(row.getByText("+12.5").closest("td")).toHaveClass(
+      "text-[var(--pnl-pos)]",
+    );
+    for (const kept of ["5.50", "3.50", "185.50", "7.50"]) {
+      expect(row.getByText(kept)).toBeVisible();
+    }
+  });
+
+  it("drops the closing zeros of the P&L in the editor and its outcome, not in the input", async () => {
+    const user = userEvent.setup();
+    useBalancesMock.mockReturnValue(
+      readyPage<Balance>([
+        { ...mainBalance, available: "5.50", realizedPnl: "-0.10" },
+      ]),
+    );
+    createAdjustmentMock.mockImplementation(async (_account, body) => {
+      const adjustment = acceptedAdjustment(
+        body as unknown as Adjustment["request"],
+      );
+      return {
+        ...adjustment,
+        accepted: { ...adjustment.accepted!, balanceResult: "600.50" },
+      };
+    });
+    renderPositions();
+    await user.click(
+      screen.getByRole("button", { name: "Open adjustment panel for AAPL" }),
+    );
+    const scope = within(screen.getByRole("region", { name: "Adjustment" }));
+    expect(scope.getByText("-0.1")).toBeVisible();
+    expect(scope.getByText("5.50")).toBeVisible();
+
+    const input = scope.getByLabelText("Realized P&L");
+    await user.type(input, "12.50");
+    expect(input).toHaveValue("12.50");
+    expect(scope.getByText("+12.5")).toBeVisible();
+
+    await user.type(
+      scope.getByLabelText("Available adjustment amount"),
+      "600.50",
+    );
+    await user.click(scope.getByRole("button", { name: "Manual correction" }));
+    await user.click(scope.getByRole("button", { name: /submit adjustment/i }));
+    const outcome = await scope.findByText("realized P&L");
+    expect(outcome.nextElementSibling).toHaveTextContent(/^12\.5$/);
+    expect(scope.getByText("balance").nextElementSibling).toHaveTextContent(
+      /^600\.50$/,
+    );
+    expect(createAdjustmentMock).toHaveBeenCalledWith(
+      "main",
+      expect.objectContaining({ realizedPnl: "12.50" }),
+      "reject",
+      "reject",
+    );
+  });
+
+  it.each([
+    [true, "-12.50"],
+    [false, "-12.5"],
+  ])(
+    "writes the P&L of the history with accounts shown %s as %s",
+    async (accounts, shown) => {
+      setAccountScope({
+        accounts,
+        account: accounts ? "" : "main",
+        accountPnlReset: false,
+      });
+      const adjustment = acceptedAdjustment({
+        type: "correction",
+        asset: "AAPL",
+        balance: { mode: "absolute", value: "25.50" },
+        realizedPnl: "-12.50",
+      });
+      useAdjustmentsMock.mockReturnValue(
+        readyPage<Adjustment>([
+          {
+            ...adjustment,
+            accepted: { ...adjustment.accepted!, balanceResult: "25.50" },
+          },
+        ]),
+      );
+      renderPositions("/positions?tab=history");
+
+      expect(
+        await screen.findByText(`balance =25.50 · realized P&L =${shown}`),
+      ).toBeVisible();
+      expect(
+        screen.getByText(`balance 25.50 · realized P&L ${shown}`),
+      ).toBeVisible();
+    },
+  );
+
   it("shows no account or group surface on either tab", async () => {
     const user = userEvent.setup();
     renderPositions();

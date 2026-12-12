@@ -245,7 +245,7 @@ describe("Account page", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Account settings" })).toBeVisible();
     expect(
-      screen.getByText("-1\u202f012.00", { normalizer: (text) => text }),
+      screen.getByText("-1\u202f012", { normalizer: (text) => text }),
     ).toHaveClass("text-[var(--pnl-neg)]");
     expect(resetRealizedAccountPnl).not.toHaveBeenCalled();
     await userEvent.setup().click(action);

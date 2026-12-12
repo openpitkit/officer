@@ -214,10 +214,12 @@ what the agent can see and change. The page shows the same groups, which fold,
 and has a search and filters. Commands that an agent is always refused are
 marked "operator only".
 
-## Page width
+## Page width and P&L
 
 Accounts, Assets, Policies and Audit now use the full width of the window, like
-Orders and Positions.
+Orders and Positions. In single-account mode, P&L on the Account, Positions and
+Audit pages drops the zeros at the end of its fraction: `12.50` now reads
+`12.5`.
 
 ## Links and video guides
 

@@ -21,6 +21,7 @@ import type { AuditDetail } from "@/api/types";
 import i18n from "@/i18n";
 import { auditDetailText } from "@/i18n/auditDetail";
 import { LOCALE_CODES } from "@/i18n/locales";
+import { setAccountScope } from "@/lib/accountScope";
 
 function detail(
   code: string,
@@ -63,6 +64,23 @@ describe("auditDetailText", () => {
         expect(halted).toMatch(/halt reason before reset:.*was missing\.$/);
     }
   });
+  it.each(["reset_account_pnl", "reset_account_pnl_previous_halt"])(
+    "drops the closing zeros of the previous P&L of %s in single-account mode",
+    (code) => {
+      const line = detail(code, {
+        account: "main",
+        previousPnl: "-12.50",
+        previousHalt: "missing_fx",
+      });
+      expect(auditDetailText(line)).toMatch(/previous value -12\.50(;|$)/);
+      setAccountScope({
+        accounts: false,
+        account: "main",
+        accountPnlReset: false,
+      });
+      expect(auditDetailText(line)).toMatch(/previous value -12\.5(;|$)/);
+    },
+  );
   afterEach(async () => {
     vi.restoreAllMocks();
     await i18n.changeLanguage("en");

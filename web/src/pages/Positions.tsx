@@ -152,6 +152,7 @@ import {
 import { useAccountCodeSuggestions } from "@/lib/useAccountCodeSuggestions";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
 import { accountScope } from "@/lib/accountScope";
+import { pnlDigits } from "@/lib/pnl";
 import {
   useGlobalAccountFilter,
   useGlobalAccountToggle,
@@ -1204,7 +1205,11 @@ function RealizedPnlIntentRow({
           {label}
         </p>
         <p className="nums mt-1 text-sm text-text">
-          <DenominatedAmount value={current} currency={currency} signed />
+          <DenominatedAmount
+            value={current && pnlDigits(current)}
+            currency={currency}
+            signed
+          />
         </p>
       </div>
       <div className="flex flex-col gap-y-1">
@@ -1253,7 +1258,7 @@ function RealizedPnlIntentRow({
           )}
         >
           {result
-            ? formatDecimal(result, { signed: true })
+            ? formatDecimal(pnlDigits(result), { signed: true })
             : value === ""
               ? t("panel.noChange")
               : "-"}
@@ -2391,7 +2396,7 @@ function BalanceEditRow({
             <PnlHaltMarker text={haltText} />
           ) : (
             <DenominatedAmount
-              value={b.realizedPnl}
+              value={pnlDigits(b.realizedPnl)}
               currency={b.accountCurrency}
               signed
             />
@@ -2404,7 +2409,7 @@ function BalanceEditRow({
             <PnlHaltMarker text={unrealizedHaltText} />
           ) : (
             <DenominatedAmount
-              value={b.unrealizedPnl}
+              value={pnlDigits(b.unrealizedPnl)}
               currency={b.accountCurrency}
               signed
             />
@@ -2893,7 +2898,7 @@ function AdjustOutcomeView({ adjustment }: AdjustOutcome) {
           value: adjustment.request.realizedPnl ?? "",
         },
         delta: realizedPnl.delta,
-        result: realizedPnl.result,
+        result: pnlDigits(realizedPnl.result),
       });
     }
     return (
@@ -3698,7 +3703,7 @@ function HistoryRowOutcome({ adj }: { adj: Adjustment }) {
         `${t("dialog.outcome.fieldRealizedPnl")} ${outcomeAmountText(
           { mode: "absolute", value: adj.request.realizedPnl ?? "" },
           realizedPnl.delta,
-          realizedPnl.result,
+          pnlDigits(realizedPnl.result),
         )}`,
       );
     }
@@ -3776,7 +3781,9 @@ function HistoryRow({
     }
   }
   if (req.realizedPnl) {
-    reqParts.push(t("history.request.realizedPnl", { value: req.realizedPnl }));
+    reqParts.push(
+      t("history.request.realizedPnl", { value: pnlDigits(req.realizedPnl) }),
+    );
   }
 
   return (

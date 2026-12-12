@@ -30,6 +30,7 @@ import {
 } from "@/framework";
 import i18n from "@/i18n";
 import { LocaleProvider } from "@/i18n/LocaleProvider";
+import { withPnlDigits } from "@/lib/pnl";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 import "@fontsource/jetbrains-mono/400.css";
@@ -55,7 +56,7 @@ if (!container) {
 const apiConfig = {
   baseUrl: "/app/api/v1",
   translate: (key: string, params?: Record<string, unknown>) =>
-    i18n.t(key, params),
+    i18n.t(key, withPnlDigits(key, params)),
   onUnauthorized: checkSession,
 };
 

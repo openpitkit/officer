@@ -48,9 +48,10 @@ import {
 } from "@/components/ui/select";
 import { formatDateTime, formatDecimal } from "@/i18n/format";
 import { currentPnlHaltText } from "@/i18n/codeLabel";
+import { pnlDigits } from "@/lib/pnl";
 
 function pnlText(pnl: string | undefined): string {
-  return pnl ? formatDecimal(pnl, { signed: true }) : "-";
+  return pnl ? formatDecimal(pnlDigits(pnl), { signed: true }) : "-";
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- Shared account value styling.

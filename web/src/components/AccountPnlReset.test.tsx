@@ -20,6 +20,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AccountPnlResetSchedule,
+  AccountRealizedPnl,
   ResetAccountPnlConfirm,
 } from "@/components/AccountPnlReset";
 import {
@@ -31,6 +32,7 @@ import {
 import { accountRow, renderWithApi } from "@/test/apiClient";
 import releasedResult from "@/test/releasedAccountPnlReset.json";
 import i18n from "@/i18n";
+import { setAccountScope } from "@/lib/accountScope";
 vi.mock("@/api/accountPnlReset", () => ({
   fetchResetSchedule: vi.fn(),
   recoverResetSchedule: vi.fn(),
@@ -45,6 +47,31 @@ beforeEach(async () => {
     runtimeError: "",
   });
 });
+describe("AccountRealizedPnl", () => {
+  it.each([
+    ["12.50", "+12.50", "+12.5", "pos"],
+    ["0.00", "0.00", "0", "flat"],
+    ["100", "+100", "+100", "pos"],
+    ["-0.10", "-0.10", "-0.1", "neg"],
+  ])(
+    "shows %s as %s, and as %s in single-account mode, in one colour",
+    (pnl, shown, single, tone) => {
+      const account = accountRow("main", { pnl });
+      const view = renderWithApi(<AccountRealizedPnl account={account} />);
+      expect(screen.getByText(shown)).toHaveClass(`text-[var(--pnl-${tone})]`);
+      view.unmount();
+
+      setAccountScope({
+        accounts: false,
+        account: "main",
+        accountPnlReset: false,
+      });
+      renderWithApi(<AccountRealizedPnl account={account} />);
+      expect(screen.getByText(single)).toHaveClass(`text-[var(--pnl-${tone})]`);
+    },
+  );
+});
+
 describe("account P&L force reset", () => {
   it("keeps a refused run count as typed and saves only a positive safe one", async () => {
     vi.mocked(fetchResetSchedule).mockResolvedValue({
