@@ -406,7 +406,7 @@ func (n *localNode) SetAccountBlocked(
 	write := func(ctx context.Context) error {
 		n.mutate.Lock()
 		defer n.mutate.Unlock()
-		if err := n.realm.SetAccountBlocked(ctx, account, blocked, reason); err != nil {
+		if err := n.realm.SetAccountBlocked(context.WithoutCancel(ctx), account, blocked, reason); err != nil {
 			return err
 		}
 		stored, readErr = n.writtenAccount(ctx, account)
@@ -419,8 +419,7 @@ func (n *localNode) SetAccountBlocked(
 		if _, replaceErr := pending.Await(context.Background()); replaceErr != nil {
 			return domain.Account{}, fmt.Errorf("replace account block reason: %w", replaceErr)
 		}
-		mutationCtx := context.WithoutCancel(ctx)
-		if storeErr := write(mutationCtx); storeErr != nil {
+		if storeErr := write(ctx); storeErr != nil {
 			return domain.Account{}, n.fatalPostEnginePersistence(
 				"set account blocked",
 				account,
@@ -430,7 +429,7 @@ func (n *localNode) SetAccountBlocked(
 				),
 			)
 		}
-		if auditErr := n.auditAccountBlock(mutationCtx, caller, previous, true, reason); auditErr != nil {
+		if auditErr := n.auditAccountBlock(ctx, caller, previous, true, reason); auditErr != nil {
 			return domain.Account{}, n.fatalPostCommitAudit(
 				"audit account block",
 				account,
@@ -484,15 +483,14 @@ func (n *localNode) SetAccountBlocked(
 	}
 	persist := func(state *accountBlockChainState) error {
 		state.engineApplied = true
-		mutationCtx := context.WithoutCancel(state.ctx)
 		state.failureOperation = "set account blocked"
-		if err := write(mutationCtx); err != nil {
+		if err := write(state.ctx); err != nil {
 			state.err = fmt.Errorf("set account blocked: %w", err)
 			return state.err
 		}
 		state.persistenceCompleted = true
 		state.failureOperation = "audit account block"
-		if err := n.auditAccountBlock(mutationCtx, caller, state.previous, state.blocked, state.reason); err != nil {
+		if err := n.auditAccountBlock(state.ctx, caller, state.previous, state.blocked, state.reason); err != nil {
 			state.err = fmt.Errorf("audit account block: %w", err)
 			return state.err
 		}

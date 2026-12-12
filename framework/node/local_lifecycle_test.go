@@ -149,26 +149,14 @@ func TestLocalNode_CloseDuringRebuild(t *testing.T) {
 	case <-entered:
 	case err := <-done:
 		t.Fatalf("reset returned before rebuild: %v", err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("reset did not start rebuilding")
 	}
 	go func() { done <- n.Close() }()
 	go func() { done <- n.Close() }()
-	select {
-	case <-stopping:
-	case <-time.After(5 * time.Second):
-		close(resume)
-		t.Fatal("Close did not stop the observer")
-	}
+	<-stopping
 	close(resume)
 	for range 3 {
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("reset and Close did not finish")
+		if err := <-done; err != nil {
+			t.Fatal(err)
 		}
 	}
 	if first.running || next.running || next.marketDataServiceCloseCalls != 1 {

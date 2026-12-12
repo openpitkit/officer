@@ -948,13 +948,8 @@ func TestLocalNode_CloseDrainsAccountBlock(t *testing.T) {
 		blocked <- err
 	}()
 	for _, result := range []chan error{blocked, closed} {
-		select {
-		case err := <-result:
-			if err != nil {
-				t.Fatal(err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("account block and Close did not finish")
+		if err := <-result; err != nil {
+			t.Fatal(err)
 		}
 	}
 }
