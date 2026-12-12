@@ -77,7 +77,7 @@ func (n *localNode) ensureAutoCreatedAccount(
 			fmt.Errorf("publish auto-created account for %s: %w", operation, err),
 		)
 	}
-	if err := n.audit(context.WithoutCancel(ctx), caller, store.AuditEntry{
+	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action:          domain.AuditActionCreateAccount,
 		AccountIdentity: account.EngineAccountID,
 		Account:         account.Code,

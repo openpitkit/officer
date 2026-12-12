@@ -1887,7 +1887,7 @@ func (n *localNode) publishMissingAsset(
 			fmt.Errorf("publish auto-created asset for %s: %w", operation, err),
 		)
 	}
-	if err := n.audit(context.WithoutCancel(ctx), caller, store.AuditEntry{
+	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action: domain.AuditActionCreateAsset,
 		Asset:  code,
 		Detail: domain.NewAuditDetail(reason, domain.AuditDetailParams{

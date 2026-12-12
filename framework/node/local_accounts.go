@@ -75,16 +75,18 @@ func (n *localNode) CreateAccount(
 	if err != nil {
 		return domain.Account{}, fmt.Errorf("create account: %w", err)
 	}
+	// The account is durable; finish applying its runtime state.
+	ctx = context.WithoutCancel(ctx)
 
 	if err := resolver.AddAccountResolverEntry(created); err != nil {
-		rollbackErr := n.realm.DeleteAccount(context.WithoutCancel(ctx), created.Code, true)
+		rollbackErr := n.realm.DeleteAccount(ctx, created.Code, true)
 		resultErr := errors.Join(
 			fmt.Errorf("publish account resolver entry: %w", err),
 			optionalOperationError("rollback created account", rollbackErr),
 		)
 		if rollbackErr != nil {
 			resultErr = n.reconcileEngineAfterFailure(
-				context.WithoutCancel(ctx),
+				ctx,
 				"reconcile engine after account rollback failure",
 				resultErr,
 			).err
@@ -132,15 +134,14 @@ func (n *localNode) CreateAccount(
 		// Account retirement is not available in the SDK yet. Once the resolver
 		// alias was published, a failed initial runtime mutation is reconciled by
 		// deleting the store row and rebuilding from the surviving snapshot.
-		mutationCtx := context.WithoutCancel(ctx)
-		rollbackErr := n.realm.DeleteAccount(mutationCtx, created.Code, true)
+		rollbackErr := n.realm.DeleteAccount(ctx, created.Code, true)
 		cause := errors.Join(
 			fmt.Errorf("apply created account runtime state: %w", applyErr),
 			optionalOperationError("rollback created account", rollbackErr),
 		)
 		return domain.Account{}, internalPostCommitNodeMutationError(
 			n.reconcileEngineAfterFailure(
-				mutationCtx, "reconcile engine after account create failure", cause,
+				ctx, "reconcile engine after account create failure", cause,
 			).err,
 		)
 	}
@@ -148,7 +149,7 @@ func (n *localNode) CreateAccount(
 	if err := n.publishTradingAccessTransitions(ctx, nil, created.Code, "", caller); err != nil {
 		return created, err
 	}
-	if err := n.audit(context.WithoutCancel(ctx), caller, store.AuditEntry{
+	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action:          domain.AuditActionCreateAccount,
 		AccountIdentity: created.EngineAccountID,
 		Account:         created.Code,
@@ -382,7 +383,7 @@ func (n *localNode) SetAccountBlocked(
 		if err := n.realm.SetAccountBlocked(ctx, account, blocked, reason); err != nil {
 			return fmt.Errorf("set account blocked: %w", err)
 		}
-		if err := n.auditAccountBlock(context.WithoutCancel(ctx), caller, previous, blocked, reason); err != nil {
+		if err := n.auditAccountBlock(ctx, caller, previous, blocked, reason); err != nil {
 			return n.fatalPostCommitAudit("audit account block", account, err)
 		}
 		return nil
@@ -667,9 +668,8 @@ func (n *localNode) mirrorPolicyConfigurationBlocks(
 	return nil
 }
 
-// audit appends one audit row, stamping the caller's principal and source onto
-// the entry. Every mutation routes its audit through here so attribution is
-// applied uniformly.
+// audit stamps the caller's identity on a control-plane audit row. The record
+// must outlive the request that caused it.
 func (n *localNode) audit(ctx context.Context, caller domain.Caller, entry store.AuditEntry) error {
 	entry.Actor = caller.Principal
 	entry.Source = caller.Source
@@ -678,7 +678,7 @@ func (n *localNode) audit(ctx context.Context, caller domain.Caller, entry store
 	); err != nil {
 		return domain.Internal(err)
 	}
-	return n.realm.AppendAudit(ctx, entry)
+	return n.realm.AppendAudit(context.WithoutCancel(ctx), entry)
 }
 
 func (n *localNode) auditBatch(
@@ -696,7 +696,7 @@ func (n *localNode) auditBatch(
 			return domain.Internal(err)
 		}
 	}
-	return n.realm.AppendAuditBatch(ctx, entries)
+	return n.realm.AppendAuditBatch(context.WithoutCancel(ctx), entries)
 }
 
 // AppendAudit implements Node.AppendAudit.
@@ -764,8 +764,12 @@ func (n *localNode) SetAccountGroup(
 	eng := n.currentEngine()
 	resolver := eng
 	if groupCode != "" {
-		if _, _, err := n.ensureGroupRegisteredLocked(ctx, groupCode, resolver); err != nil {
+		_, created, err := n.ensureGroupRegisteredLocked(ctx, groupCode, resolver)
+		if err != nil {
 			return fmt.Errorf("ensure group for set: %w", err)
+		}
+		if created {
+			ctx = context.WithoutCancel(ctx)
 		}
 	}
 
@@ -1147,7 +1151,7 @@ func (n *localNode) UpdateAccount(
 			),
 		}}, entries...)
 	}
-	if err := n.auditBatch(context.WithoutCancel(ctx), caller, entries); err != nil {
+	if err := n.auditBatch(ctx, caller, entries); err != nil {
 		return domain.Account{}, n.fatalPostEngineAuditByCode(
 			"audit update account", "account", updated.Code.String(),
 			fmt.Errorf("audit update account: %w", err),

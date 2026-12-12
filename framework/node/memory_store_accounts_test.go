@@ -71,10 +71,13 @@ func (r *memoryRealm) DeletePrincipal(_ context.Context, code string) error {
 }
 
 func (r *memoryRealm) CreateAccount(
-	_ context.Context, account domain.Account,
+	ctx context.Context, account domain.Account,
 ) (domain.Account, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return domain.Account{}, err
+	}
 	if _, ok := r.accounts[account.Code]; ok {
 		return domain.Account{}, domain.ErrAlreadyExists
 	}

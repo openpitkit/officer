@@ -515,6 +515,8 @@ func (s *Service) grantScopeAccountLocked(ctx context.Context, id string) error 
 	if account == "" {
 		return nil
 	}
+	// The connection change is durable; its scope grant must follow it.
+	ctx = context.WithoutCancel(ctx)
 	c, err := s.tradingConnection(ctx, id)
 	if err != nil {
 		return err

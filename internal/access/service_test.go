@@ -33,6 +33,7 @@ import (
 	"golang.org/x/crypto/argon2"
 
 	"go.openpit.dev/officer/framework/domain"
+	"go.openpit.dev/officer/framework/node"
 	"go.openpit.dev/officer/framework/store"
 )
 
@@ -1288,4 +1289,56 @@ func TestSignInHoldsTheLockAcrossVerifyAndSession(t *testing.T) {
 	if _, ok := h.store.session(t, current); !ok {
 		t.Error("the password change ended its own session")
 	}
+}
+
+type accessAuditContextChecker struct {
+	*fakeAuditor
+}
+
+func (a accessAuditContextChecker) AppendAudit(ctx context.Context, key node.MutationKey, entry store.AuditEntry, caller domain.Caller) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return a.fakeAuditor.AppendAudit(ctx, key, entry, caller)
+}
+
+type cancelAfterTokenCommit struct {
+	Store
+	cancel context.CancelFunc
+}
+
+func (s cancelAfterTokenCommit) ReplaceToken(ctx context.Context, kind TokenKind, value string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.Store.ReplaceToken(ctx, kind, value); err != nil {
+		return err
+	}
+	s.cancel()
+	return nil
+}
+
+func TestRegenerateTokenAuditSurvivesRequestCancellation(t *testing.T) {
+	h := newHarness(t)
+	h.enableToken(firstPassword)
+	before := h.store.Snapshot().APIToken
+	ctx, cancel := context.WithCancel(panelCtx())
+	defer cancel()
+	h.service.store = cancelAfterTokenCommit{Store: h.store, cancel: cancel}
+	h.service.auditor = accessAuditContextChecker{fakeAuditor: h.auditor}
+	token, err := h.service.RegenerateToken(ctx, TokenAPI)
+	if err != nil {
+		t.Fatalf("RegenerateToken after committed cancellation: %v", err)
+	}
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatal("store did not cancel request at commit")
+	}
+	if token == before || h.store.Snapshot().APIToken != token {
+		t.Fatal("regenerated token was not committed")
+	}
+	records := h.auditor.Records()
+	assertAudit(t, records[switchRows:], panelUser, store.AuditEntry{
+		Action: domain.AuditActionIssueAccessToken,
+		Detail: domain.AuditDetail{Code: domain.AuditDetailIssueAPIToken, Text: "API token"},
+	})
 }

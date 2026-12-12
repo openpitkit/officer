@@ -156,7 +156,7 @@ func (n *localNode) applySpotFundsLimitMode(
 		}
 		return err
 	}
-	if err := n.audit(context.WithoutCancel(ctx), caller, entry); err != nil {
+	if err := n.audit(ctx, caller, entry); err != nil {
 		return n.fatalPostEngineAuditByCode(
 			"audit spot funds limit mode", "policy", domain.PolicySpotFundsLimitMode,
 			fmt.Errorf("audit %s: %w", entry.Action, err),

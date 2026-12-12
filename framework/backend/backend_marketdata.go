@@ -741,6 +741,7 @@ func (s *Service) UpsertMarketDataInstrument(
 		return err
 	}
 	if s.md != nil {
+		ctx = context.WithoutCancel(ctx)
 		stored, err := n.ListMarketDataInstruments(ctx, instrument.Instance)
 		if err != nil {
 			return fmt.Errorf("list persisted market-data instrument: %w", err)

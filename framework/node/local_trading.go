@@ -298,7 +298,7 @@ func (n *localNode) PutTradingAccess(
 		return fmt.Errorf("put trading access: %w", err)
 	}
 	notificationErr := n.publishTradingAccessTransitions(ctx, beforeAccess, access.Account, access.AccountGroup, caller)
-	if err := n.audit(context.WithoutCancel(ctx), caller, audit); err != nil {
+	if err := n.audit(ctx, caller, audit); err != nil {
 		return errors.Join(fmt.Errorf("audit put trading access: %w", err), notificationErr)
 	}
 	return notificationErr

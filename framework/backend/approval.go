@@ -1210,7 +1210,7 @@ func (s *Service) auditSigning(
 		return err
 	}
 	if err := s.node.AppendAudit(
-		ctx, node.NewMutationKey(), store.AuditEntry{Action: action, Detail: detail}, caller,
+		context.WithoutCancel(ctx), node.NewMutationKey(), store.AuditEntry{Action: action, Detail: detail}, caller,
 	); err != nil {
 		return fmt.Errorf("backend: audit %s: %w", action, err)
 	}
@@ -1230,7 +1230,7 @@ func (s *Service) auditApproval(
 	if err != nil {
 		return err
 	}
-	if err := n.AppendAudit(ctx, node.NewMutationKey(), store.AuditEntry{
+	if err := n.AppendAudit(context.WithoutCancel(ctx), node.NewMutationKey(), store.AuditEntry{
 		Action:  action,
 		Account: account,
 		Detail:  detail,

@@ -225,7 +225,6 @@ func (n *localNode) PutRateLimit(
 			return sink, fmt.Errorf("configure policy after limit: %w", err)
 		}
 	}
-	ctx = context.WithoutCancel(ctx)
 	if err := n.audit(ctx, caller, audit); err != nil {
 		return sink, n.fatalPostEngineAuditByCode(
 			"audit rate limit", "policy", domain.PolicyRateLimit,
@@ -317,7 +316,6 @@ func (n *localNode) PutOrderSizeLimit(
 			return sink, fmt.Errorf("configure policy after limit: %w", err)
 		}
 	}
-	ctx = context.WithoutCancel(ctx)
 	if err := n.audit(ctx, caller, audit); err != nil {
 		return sink, n.fatalPostEngineAuditByCode(
 			"audit order-size limit", "policy", domain.PolicyOrderSizeLimit,
@@ -385,7 +383,7 @@ func (n *localNode) PutPositionLimit(
 	if err != nil {
 		return sink, fmt.Errorf("configure policy after limit: %w", err)
 	}
-	if err := n.audit(context.WithoutCancel(ctx), caller, audit); err != nil {
+	if err := n.audit(ctx, caller, audit); err != nil {
 		return sink, n.fatalPostEngineAuditByCode(
 			"audit position limit", "policy", domain.PolicyPositionLimit,
 			fmt.Errorf("audit set limit: %w", err),
@@ -492,7 +490,6 @@ func (n *localNode) PutSpotFundsPnlBoundsLimit(
 	if applyErr != nil {
 		return sink, fmt.Errorf("configure policy after limit: %w", applyErr)
 	}
-	ctx = context.WithoutCancel(ctx)
 
 	if err := n.audit(ctx, caller, audit); err != nil {
 		return sink, n.fatalPostEngineAuditByCode(
@@ -748,7 +745,6 @@ func (n *localNode) DeleteLimit(
 			}
 		}
 	}
-	ctx = context.WithoutCancel(ctx)
 	if err := n.audit(ctx, caller, audit); err != nil {
 		return sink, n.fatalPostEngineAuditByCode(
 			"audit delete limit", "policy", key.Policy(),
@@ -937,6 +933,7 @@ func (n *localNode) deleteLastPolicyBarrierPrepared(
 func (n *localNode) applyPolicyChangeLocked(
 	ctx context.Context, policy string, revert func() error,
 ) (marketdata.Sink, error) {
+	ctx = context.WithoutCancel(ctx)
 	result, err := n.reconfigurePolicy(ctx, policy)
 	if err == nil {
 		if err := n.mirrorPolicyConfigurationBlocks(
@@ -947,7 +944,6 @@ func (n *localNode) applyPolicyChangeLocked(
 		return nil, nil
 	}
 	_, spotFunds := domain.SpotFundsPnlAxisOf(policy)
-	durableCtx := context.WithoutCancel(ctx)
 	revertPolicy := func() error {
 		if revertErr := revert(); revertErr != nil {
 			return n.fatalPostEngineAuditByCode(
@@ -966,7 +962,7 @@ func (n *localNode) applyPolicyChangeLocked(
 			}
 			return nil, err
 		}
-		if rebuildErr := n.rebuildEngineFromStore(durableCtx); rebuildErr != nil {
+		if rebuildErr := n.rebuildEngineFromStore(ctx); rebuildErr != nil {
 			return nil, n.fatalReconciliation(
 				"reconcile unexpected policy lifecycle gap",
 				errors.Join(
@@ -984,7 +980,7 @@ func (n *localNode) applyPolicyChangeLocked(
 	if !domain.IsSpotFundsSettingPolicy(policy) {
 		return nil, err
 	}
-	if rebuildErr := n.rebuildEngineFromStore(durableCtx); rebuildErr != nil {
+	if rebuildErr := n.rebuildEngineFromStore(ctx); rebuildErr != nil {
 		policyKind := "spot funds pnl-bounds"
 		if policy == domain.PolicyPositionLimit {
 			policyKind = "position limit"

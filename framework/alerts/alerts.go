@@ -144,7 +144,7 @@ func New(st Store, types []Type, channels []Channel) (*Service, error) {
 		typ.Actions = actions
 		s.types[typ.Name] = typ
 	}
-	s.channels = []Channel{{Name: "panel", Deliver: func(ctx context.Context, e Event) error { return st.PublishAlert(ctx, e.ID) }}}
+	s.channels = []Channel{{Name: "panel", Deliver: func(ctx context.Context, e Event) error { return st.PublishAlert(context.WithoutCancel(ctx), e.ID) }}}
 	seen := map[string]bool{"panel": true}
 	for _, ch := range channels {
 		if !validName(ch.Name) || ch.Deliver == nil || seen[ch.Name] {
@@ -258,7 +258,7 @@ func (s *Service) Publish(ctx context.Context, e Event) error {
 			code = domain.AuditDetailAlertDeliveryFailed
 		}
 		audit := store.AuditEntry{Actor: caller.Principal, Source: caller.Source, Action: domain.AuditActionAlertDelivery, Detail: domain.NewAuditDetail(code, domain.AuditDetailParams{"alert": e.ID, "channel": ch.Name})}
-		if err := s.store.RecordAlertDelivery(ctx, e.ID, d, audit); err != nil {
+		if err := s.store.RecordAlertDelivery(context.WithoutCancel(ctx), e.ID, d, audit); err != nil {
 			failures = append(failures, fmt.Errorf("alerts: recording delivery %s: %w", ch.Name, err))
 		}
 		if deliveryErr != nil {

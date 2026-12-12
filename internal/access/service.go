@@ -866,7 +866,7 @@ func (s *Service) audit(
 	ctx context.Context, caller domain.Caller, entries ...store.AuditEntry,
 ) error {
 	for _, entry := range entries {
-		if err := s.auditor.AppendAudit(ctx, node.NewMutationKey(), entry, caller); err != nil {
+		if err := s.auditor.AppendAudit(context.WithoutCancel(ctx), node.NewMutationKey(), entry, caller); err != nil {
 			return fmt.Errorf("access: audit %s: %w", entry.Action, err)
 		}
 	}

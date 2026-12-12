@@ -143,7 +143,7 @@ func (n *localNode) CreateGroup(
 			)
 		}
 	}
-	if err := n.audit(context.WithoutCancel(ctx), caller, store.AuditEntry{
+	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action:        domain.AuditActionCreateGroup,
 		GroupIdentity: created.EngineGroupID,
 		Group:         created.Code,
@@ -217,11 +217,14 @@ func (n *localNode) SetGroupNotes(
 	if err != nil {
 		return fmt.Errorf("ensure group for set notes: %w", err)
 	}
+	if created {
+		ctx = context.WithoutCancel(ctx)
+	}
 
 	if err := n.realm.SetGroupNotes(ctx, code, notes); err != nil {
 		return fmt.Errorf("set group notes: %w", err)
 	}
-	if err := n.audit(context.WithoutCancel(ctx), caller, store.AuditEntry{
+	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action:        domain.AuditActionSetGroupNotes,
 		GroupIdentity: target.EngineGroupID,
 		Group:         code,
@@ -297,7 +300,7 @@ func (n *localNode) UpdateGroup(
 			Detail:        detail,
 		})
 	}
-	if err := n.auditBatch(context.WithoutCancel(ctx), caller, entries); err != nil {
+	if err := n.auditBatch(ctx, caller, entries); err != nil {
 		return domain.AccountGroup{}, n.fatalPostEngineAuditByCode(
 			"audit update group", "group", updated.Code,
 			fmt.Errorf("audit update group: %w", err),
@@ -333,9 +336,12 @@ func (n *localNode) SetGroupBlocked(
 
 	eng := n.currentEngine()
 	resolver := eng
-	prev, _, err := n.ensureGroupRegisteredLocked(ctx, code, resolver)
+	prev, created, err := n.ensureGroupRegisteredLocked(ctx, code, resolver)
 	if err != nil {
 		return fmt.Errorf("read group for block: %w", err)
+	}
+	if created {
+		ctx = context.WithoutCancel(ctx)
 	}
 	source, err := administrativeGroupSource(resolver, prev)
 	if err != nil {

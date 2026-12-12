@@ -40,6 +40,7 @@ type marketDataDeleteTestNode struct {
 	setInstrumentEnabledCalls int
 	deleteInstrumentCalls     int
 	upsertCalls               int
+	afterUpsert               func()
 	instrument                domain.MarketDataInstrument
 }
 
@@ -90,12 +91,18 @@ func (n *marketDataDeleteTestNode) UpsertMarketDataInstrument(
 	instrument.BaseAssetID = 1
 	instrument.QuoteAssetID = 2
 	n.instrument = instrument
+	if n.afterUpsert != nil {
+		n.afterUpsert()
+	}
 	return nil
 }
 
 func (n *marketDataDeleteTestNode) ListMarketDataInstruments(
-	_ context.Context, instance domain.ExternalID,
+	ctx context.Context, instance domain.ExternalID,
 ) ([]domain.MarketDataInstrument, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if n.instrument.Instance != instance {
 		return nil, nil
 	}
@@ -108,10 +115,11 @@ type marketDataDeleteTestRuntime struct {
 	restartErr error
 	sink       marketdata.Sink
 
-	restarts int
-	stops    int
-	uses     int
-	pushed   int
+	restarts   int
+	stops      int
+	uses       int
+	pushed     int
+	instrument domain.MarketDataInstrument
 }
 
 func (r *marketDataDeleteTestRuntime) Restart() error {
@@ -130,8 +138,12 @@ func (r *marketDataDeleteTestRuntime) UseSink(sink marketdata.Sink) error {
 }
 
 func (r *marketDataDeleteTestRuntime) PushManual(
-	context.Context, string, domain.MarketDataInstrument,
+	ctx context.Context, _ string, instrument domain.MarketDataInstrument,
 ) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.instrument = instrument
 	r.pushed++
 	return nil
 }
@@ -337,5 +349,27 @@ func TestServiceDeleteMarketDataRestartWithNoRuntimeIsNoOp(t *testing.T) {
 	}
 	if n.deleteAssetCalls != 1 {
 		t.Fatalf("asset delete calls = %d, want 1", n.deleteAssetCalls)
+	}
+}
+
+func TestManualMarketDataSurvivesRequestCancellation(t *testing.T) {
+	for _, price := range []string{"100", ""} {
+		t.Run("price="+price, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(systemCtx())
+			defer cancel()
+			n := &marketDataDeleteTestNode{afterUpsert: cancel}
+			md := &marketDataDeleteTestRuntime{}
+			svc := newMarketDataDeleteTestService(t, n, md)
+			err := svc.UpsertMarketDataInstrument(ctx, domain.MarketDataInstrument{Instance: "manual", ExternalSymbol: "AAPL/USD", BaseAsset: "AAPL", QuoteAsset: "USD", Enabled: true, ManualPrice: price}, domain.MissingAssetReject)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ctx.Err() == nil || n.upsertCalls != 1 {
+				t.Fatal("mapping commit did not cancel request")
+			}
+			if md.pushed != 1 || md.instrument != n.instrument || md.instrument.ManualPrice != price {
+				t.Fatalf("pushed=%d instrument=%+v, stored=%+v", md.pushed, md.instrument, n.instrument)
+			}
+		})
 	}
 }

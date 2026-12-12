@@ -84,7 +84,7 @@ func (n *localNode) CreateAsset(
 			fmt.Errorf("publish asset resolver: %w", err),
 		)
 	}
-	if err := n.audit(context.WithoutCancel(ctx), caller, store.AuditEntry{
+	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action: domain.AuditActionCreateAsset,
 		Asset:  created.Code,
 		Detail: domain.NewAuditDetail(
