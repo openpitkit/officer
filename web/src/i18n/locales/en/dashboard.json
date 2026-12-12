@@ -28,6 +28,8 @@
     "enabled_other": "{{count}} enabled",
     "changing_one": "{{count}} changes data",
     "changing_other": "{{count}} change data",
+    "paperTradingAllowed": "Paper trading: <state>allowed</state>",
+    "paperTradingOff": "Paper trading: <state>off</state>",
     "realTradingAllowed": "Real trading: <state>allowed</state>",
     "realTradingOff": "Real trading: <state>off</state>",
     "allCommands": "All commands",

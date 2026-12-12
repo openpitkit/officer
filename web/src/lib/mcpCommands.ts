@@ -24,8 +24,12 @@ import { groups, operatorOnly } from "@/lib/mcpCommands.json";
 /** The group of the commands the panel does not know. */
 const OTHER_GROUP = "other";
 
-/** The one command through which an agent sends an order to a live venue. */
-const LIVE_ORDER_COMMAND = "send_live_order";
+/** The one command through which an agent sends an order to a venue account of
+ *  each kind. */
+const ORDER_COMMANDS = {
+  paper: "send_paper_order",
+  real: "send_live_order",
+} as const;
 
 const KNOWN = new Set(Object.values(groups).flat());
 const OPERATOR_ONLY = new Set(operatorOnly);
@@ -104,14 +108,17 @@ export function mcpCommandTone(cmd: McpCommand): string {
 }
 
 /**
- * Whether an agent may send orders to a live venue, given its enabled
- * commands. "unknown" while a command the panel does not know may change data:
- * a host's own command may send live orders.
+ * Whether an agent may send orders to venue accounts of this kind, given its
+ * enabled commands. "unknown" while a command the panel does not know may
+ * change data: a host's own command may send such orders.
  */
-export function agentRealTrading(
+export function agentTrading(
+  kind: keyof typeof ORDER_COMMANDS,
   enabled: McpCommand[],
 ): "allowed" | "off" | "unknown" {
-  if (enabled.some((cmd) => cmd.name === LIVE_ORDER_COMMAND)) return "allowed";
+  if (enabled.some((cmd) => cmd.name === ORDER_COMMANDS[kind])) {
+    return "allowed";
+  }
   return enabled.some((cmd) => cmd.mutating && !KNOWN.has(cmd.name))
     ? "unknown"
     : "off";

@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { useId, useState, type ReactNode } from "react";
+import { Fragment, useId, useState, type ReactNode } from "react";
 import { Activity, ChevronDown, ChevronUp, Inbox, Loader2 } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
@@ -57,7 +57,7 @@ import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
 import { formatDateTime } from "@/i18n/format";
 import { accountScope } from "@/lib/accountScope";
 import {
-  agentRealTrading,
+  agentTrading,
   groupMcpCommands,
   isOperatorOnly,
   mcpCommandText,
@@ -182,20 +182,33 @@ function SlashCount({
  */
 const SEPARATOR = "\u00a0·";
 
+/** The kinds of trading the summary speaks of; only real money is red. */
+const TRADING = [
+  {
+    kind: "paper",
+    allowed: "mcp.paperTradingAllowed",
+    off: "mcp.paperTradingOff",
+    allowedClass: "font-semibold",
+  },
+  {
+    kind: "real",
+    allowed: "mcp.realTradingAllowed",
+    off: "mcp.realTradingOff",
+    allowedClass: "font-semibold text-[var(--danger)]",
+  },
+] as const;
+
 /** What an agent may do, at a glance. */
 function McpAccessSummary({ enabled }: { enabled: McpCommand[] }) {
   const { t } = useTranslation("dashboard");
   const changing = enabled.filter(
     (cmd) => cmd.mutating && !isOperatorOnly(cmd),
   ).length;
-  const realTrading = agentRealTrading(enabled);
-  return (
-    <span className="text-xs text-text">
-      <span className="inline-block">
-        {t("mcp.enabled", { count: enabled.length })}
-        {SEPARATOR}
-      </span>{" "}
-      <span className="inline-block">
+  const pieces = [
+    { id: "enabled", text: t("mcp.enabled", { count: enabled.length }) },
+    {
+      id: "changing",
+      text: (
         <span
           className={
             changing > 0 ? "font-semibold text-[var(--warn)]" : undefined
@@ -203,34 +216,42 @@ function McpAccessSummary({ enabled }: { enabled: McpCommand[] }) {
         >
           {t("mcp.changing", { count: changing })}
         </span>
-        {realTrading !== "unknown" && SEPARATOR}
-      </span>
-      {realTrading !== "unknown" && (
-        <>
-          {" "}
+      ),
+    },
+    ...TRADING.flatMap(({ kind, allowed, off, allowedClass }) => {
+      const trading = agentTrading(kind, enabled);
+      if (trading === "unknown") return [];
+      return {
+        id: kind,
+        text: (
+          <Trans
+            t={t}
+            i18nKey={trading === "allowed" ? allowed : off}
+            components={{
+              state: (
+                <span
+                  className={
+                    trading === "allowed" ? allowedClass : "text-muted-lt"
+                  }
+                />
+              ),
+            }}
+          />
+        ),
+      };
+    }),
+  ];
+  return (
+    <span className="text-xs text-text">
+      {pieces.map(({ id, text }, index) => (
+        <Fragment key={id}>
+          {index > 0 && " "}
           <span className="inline-block">
-            <Trans
-              t={t}
-              i18nKey={
-                realTrading === "allowed"
-                  ? "mcp.realTradingAllowed"
-                  : "mcp.realTradingOff"
-              }
-              components={{
-                state: (
-                  <span
-                    className={
-                      realTrading === "allowed"
-                        ? "font-semibold text-[var(--danger)]"
-                        : "text-muted-lt"
-                    }
-                  />
-                ),
-              }}
-            />
+            {text}
+            {index < pieces.length - 1 && SEPARATOR}
           </span>
-        </>
-      )}
+        </Fragment>
+      ))}
     </span>
   );
 }

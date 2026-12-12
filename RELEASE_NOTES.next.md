@@ -212,10 +212,10 @@ used to stand still until Refresh: another operator's change did not show, nor
 did a change that Officer saved but answered with an error.
 
 The MCP access card on the dashboard now says how many commands are enabled, how
-many of them change data and whether real trading is allowed, and opens into
-what the agent can see and change. The page shows the same groups, which fold,
-and has a search and filters. Commands that an agent is always refused are
-marked "operator only".
+many of them change data and whether paper and real trading are allowed, and
+opens into what the agent can see and change. The page shows the same groups,
+which fold, and has a search and filters. Commands that an agent is always
+refused are marked "operator only".
 
 ## Page width, P&L and disabled connections
 
@@ -300,11 +300,12 @@ total P&L policies now open a video on stopping on a loss that is still open.
 - An MCP command the panel does not know goes to the last group, "Other
   commands", on the dashboard card and on the MCP access page, with the title
   and description the host gave it. Give it a title: the card shows only that.
-  "Real trading" on the card reads whether
-  `send_live_order` is enabled. When it is not, but an unknown command that
-  changes data is, the card says nothing about real trading, since that command
-  may send live orders. Give a command that sends live orders a name of its own
-  and `Mutating: true`, or the card can say "off" while an agent trades.
+  "Paper trading" and "Real trading" on the card read whether
+  `send_paper_order` and `send_live_order` are enabled. When one is not, but an
+  unknown command that changes data is, the card says nothing about that kind of
+  trading, since the unknown command may send such orders. Give a command that
+  sends orders a name of its own and `Mutating: true`, or the card can say "off"
+  while an agent trades.
 - The provider name `execution` belongs to Officer now. Give a provider of your
   own under that name another one before the upgrade, in its saved connections
   too. A connection of your own provider named `test` is converted, at the

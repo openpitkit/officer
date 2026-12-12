@@ -30,6 +30,8 @@
     "changing_one": "{{count}} altera dados",
     "changing_many": "{{count}} alteram dados",
     "changing_other": "{{count}} alteram dados",
+    "paperTradingAllowed": "Negociação simulada: <state>permitida</state>",
+    "paperTradingOff": "Negociação simulada: <state>desativada</state>",
     "realTradingAllowed": "Negociação real: <state>permitida</state>",
     "realTradingOff": "Negociação real: <state>desativada</state>",
     "allCommands": "Todos os comandos",

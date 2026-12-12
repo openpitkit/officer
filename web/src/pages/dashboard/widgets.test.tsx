@@ -336,14 +336,16 @@ describe("McpAccessCard", () => {
   it("says in red that real trading is allowed", () => {
     renderMcpCard(readyMcp(command("send_live_order", dangerous)));
 
-    expect(disclosure()).toHaveTextContent("Real trading: allowed");
+    expect(disclosure()).toHaveTextContent(
+      "Paper trading: off · Real trading: allowed",
+    );
     expect(screen.getByText("allowed")).toHaveClass(
       "font-semibold",
       "text-[var(--danger)]",
     );
   });
 
-  it("says calmly that real trading is off", () => {
+  it("says calmly that paper trading is allowed and real trading is off", () => {
     renderMcpCard(
       readyMcp(
         command("send_paper_order", changes),
@@ -351,11 +353,15 @@ describe("McpAccessCard", () => {
       ),
     );
 
-    expect(disclosure()).toHaveTextContent("Real trading: off");
+    expect(disclosure()).toHaveTextContent(
+      "Paper trading: allowed · Real trading: off",
+    );
+    expect(screen.getByText("allowed")).toHaveClass("font-semibold");
+    expect(screen.getByText("allowed")).not.toHaveClass("text-[var(--danger)]");
     expect(screen.getByText("off")).toHaveClass("text-muted-lt");
   });
 
-  it("does not speak of real trading while a host's own command may trade", () => {
+  it("does not say that trading is off while a host's own command may trade", () => {
     renderMcpCard(
       readyMcp(
         command("desk_flatten", changes),
@@ -366,6 +372,19 @@ describe("McpAccessCard", () => {
     expect(disclosure()).toHaveTextContent(/1 enabled · 1 changes data$/);
   });
 
+  it("still says that paper trading is allowed beside a host's own command", () => {
+    renderMcpCard(
+      readyMcp(
+        command("desk_flatten", changes),
+        command("send_paper_order", changes),
+      ),
+    );
+
+    expect(disclosure()).toHaveTextContent(
+      /2 change data · Paper trading: allowed$/,
+    );
+  });
+
   // Each piece wraps whole, so a separator outside one may get its own line.
   it("ends every piece but the last with its separator", () => {
     renderMcpCard(readyMcp(command("cancel", changes)));
@@ -374,9 +393,11 @@ describe("McpAccessCard", () => {
     expect(screen.getByText("1 changes data").parentElement).toHaveTextContent(
       /^1 changes data ·$/,
     );
-    expect(screen.getByText("off").parentElement).toHaveTextContent(
-      /^Real trading: off$/,
-    );
+    expect(
+      screen
+        .getAllByText("off")
+        .map((state) => state.parentElement?.textContent),
+    ).toEqual(["Paper trading: off\u00a0·", "Real trading: off"]);
   });
 
   it("opens the phrases of the enabled commands by group, seen and changed apart", async () => {

@@ -21,7 +21,7 @@ import type { McpCommand } from "@/api/types";
 import i18n, { registerLocaleResources } from "@/i18n";
 import { LOCALE_CODES } from "@/i18n/locales";
 import {
-  agentRealTrading,
+  agentTrading,
   groupMcpCommands,
   isOperatorOnly,
   mcpCommandText,
@@ -145,22 +145,22 @@ it("reddens a dangerous command and mutes an operator-only one", () => {
   expect(mcpCommandTone(command("list_orders"))).toBe("font-medium text-text");
 });
 
-describe("agentRealTrading", () => {
+describe.each([
+  { kind: "paper", own: "send_paper_order", other: "send_live_order" },
+  { kind: "real", own: "send_live_order", other: "send_paper_order" },
+] as const)("agentTrading of the $kind kind", ({ kind, own, other }) => {
   const hosted = command("desk_flatten", { mutating: true });
 
   it.each([
-    { says: "allowed", enabled: [command("send_live_order")] },
-    { says: "allowed", enabled: [command("send_live_order"), hosted] },
+    { says: "allowed", enabled: [command(own)] },
+    { says: "allowed", enabled: [command(own), hosted] },
     {
       says: "off",
-      enabled: [
-        command("send_paper_order", { mutating: true }),
-        command("desk_report"),
-      ],
+      enabled: [command(other, { mutating: true }), command("desk_report")],
     },
-    { says: "unknown", enabled: [command("list_orders"), hosted] },
+    { says: "unknown", enabled: [command(other), hosted] },
   ])("says $says for $enabled.length commands", ({ says, enabled }) => {
-    expect(agentRealTrading(enabled)).toBe(says);
+    expect(agentTrading(kind, enabled)).toBe(says);
   });
 });
 

@@ -26,6 +26,8 @@
     "none": "无已启用命令",
     "enabled_other": "{{count}} 项已启用",
     "changing_other": "{{count}} 项会更改数据",
+    "paperTradingAllowed": "模拟交易：<state>已允许</state>",
+    "paperTradingOff": "模拟交易：<state>已关闭</state>",
     "realTradingAllowed": "实盘交易：<state>已允许</state>",
     "realTradingOff": "实盘交易：<state>已关闭</state>",
     "allCommands": "全部命令",

@@ -32,6 +32,8 @@
     "changing_few": "{{count}} меняют данные",
     "changing_many": "{{count}} меняют данные",
     "changing_other": "{{count}} меняют данные",
+    "paperTradingAllowed": "Учебная торговля: <state>разрешена</state>",
+    "paperTradingOff": "Учебная торговля: <state>отключена</state>",
     "realTradingAllowed": "Реальная торговля: <state>разрешена</state>",
     "realTradingOff": "Реальная торговля: <state>отключена</state>",
     "allCommands": "Все команды",
