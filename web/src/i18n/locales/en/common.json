@@ -591,7 +591,7 @@
   },
   "states": {
     "stale": "Stale data",
-    "staleDescription": "Refresh failed. Showing the last received data.",
+    "staleDescription": "This data may be out of date. Showing the last received data.",
     "loadError": "Could not load data",
     "accountModeLoadError": "Could not load the account mode",
     "loading": "Loading",

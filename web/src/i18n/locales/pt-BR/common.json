@@ -594,7 +594,7 @@
   },
   "states": {
     "stale": "Dados desatualizados",
-    "staleDescription": "Falha ao atualizar. Exibindo os últimos dados recebidos.",
+    "staleDescription": "Os dados podem estar desatualizados. Exibindo os últimos dados recebidos.",
     "loadError": "Não foi possível carregar os dados",
     "accountModeLoadError": "Não foi possível carregar o modo de conta",
     "loading": "Carregando",

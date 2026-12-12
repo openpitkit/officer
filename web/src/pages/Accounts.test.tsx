@@ -1400,7 +1400,7 @@ describe("Trading connection access", () => {
     );
     const stale = within(dialog).getByRole("status", { name: "Stale data" });
     expect(stale).toHaveTextContent(
-      "Refresh failed. Showing the last received data.",
+      "This data may be out of date. Showing the last received data.",
     );
     expect(stale).toHaveTextContent("poll failed");
     expect(

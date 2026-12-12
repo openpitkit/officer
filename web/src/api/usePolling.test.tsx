@@ -261,6 +261,89 @@ describe("usePolling", () => {
     },
   );
 
+  it("applies each published change to the latest value and reads again", async () => {
+    const fetcher = vi
+      .fn<(signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce("a")
+      .mockReturnValueOnce(deferred<string>().promise);
+    const { result } = renderHook(() => usePolling(fetcher, 60000));
+    await waitFor(() => expect(result.current.load.data).toBe("a"));
+
+    act(() => {
+      result.current.publish((data) => `${data}b`);
+      result.current.publish((data) => `${data}c`);
+    });
+    expect(result.current.load).toEqual({
+      state: "ready",
+      data: "abc",
+      error: null,
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the stale mark of a published error until a read succeeds", async () => {
+    const recovered = deferred<string>();
+    const fetcher = vi
+      .fn<(signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce("a")
+      .mockReturnValueOnce(deferred<string>().promise)
+      .mockReturnValueOnce(recovered.promise);
+    const { result } = renderHook(() => usePolling(fetcher, 60000));
+    await waitFor(() => expect(result.current.load.data).toBe("a"));
+
+    act(() => result.current.publish((data) => data, "write failed"));
+    expect(result.current.load).toEqual({
+      state: "ready",
+      data: "a",
+      error: "write failed",
+    });
+    act(() => result.current.publish((data) => `${data}b`));
+    expect(result.current.load).toEqual({
+      state: "ready",
+      data: "ab",
+      error: "write failed",
+    });
+
+    await act(async () => recovered.resolve("read"));
+    expect(result.current.load).toEqual({
+      state: "ready",
+      data: "read",
+      error: null,
+    });
+  });
+
+  it.each(["loading", "error"])(
+    "only reads again for a change published over a value in the %s state",
+    async (state) => {
+      const first = deferred<string>();
+      const again = deferred<string>();
+      const fetcher = vi
+        .fn<(signal: AbortSignal) => Promise<string>>()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(again.promise);
+      const { result } = renderHook(() => usePolling(fetcher, 60000));
+      if (state === "error") {
+        await act(async () => first.reject(new Error("read failed")));
+      }
+      const before = result.current.load;
+      expect(before.state).toBe(state);
+
+      const change = vi.fn((data: string) => data);
+      act(() => result.current.publish(change, "write failed"));
+      expect(change).not.toHaveBeenCalled();
+      expect(result.current.load).toEqual(before);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(fetcher.mock.calls[0]?.[0].aborted).toBe(true);
+
+      await act(async () => again.resolve("read"));
+      expect(result.current.load).toEqual({
+        state: "ready",
+        data: "read",
+        error: null,
+      });
+    },
+  );
+
   it("keeps ready data visible while a manual reload is in flight", async () => {
     const user = userEvent.setup();
     const first = deferred<string>();

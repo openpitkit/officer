@@ -131,10 +131,13 @@ function ProtectiveEnableDialog({
 
 function CommandsTable({
   commands,
+  requested,
   canToggle,
   onToggle,
 }: {
   commands: McpCommand[];
+  /** The commands whose write is in flight. */
+  requested: ReadonlyMap<string, boolean>;
   /** Whether the host allows `mcp-access.set.put`; the toggle column is
    *  absent without it. */
   canToggle: boolean;
@@ -179,8 +182,10 @@ function CommandsTable({
                 <input
                   type="checkbox"
                   checked={cmd.enabled}
+                  // Not `disabled`, which would drop the keyboard focus.
+                  aria-disabled={requested.has(cmd.name)}
                   onChange={(e) => onToggle(cmd, e.target.checked)}
-                  className="accent-[var(--accent)] h-4 w-4 cursor-pointer"
+                  className="accent-[var(--accent)] h-4 w-4 cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                   aria-label={t("table.enableAriaLabel", { name: cmd.name })}
                 />
               </TableCell>
@@ -244,11 +249,14 @@ export function McpAccess() {
   const can = useCan();
   const canList = can("mcp-access.list.get");
   const canToggle = can("mcp-access.set.put");
-  const { load, reload } = useMcpAccess(canList);
+  const { load, reload, publish } = useMcpAccess(canList);
   const { setMcpCommand } = useOfficerApi();
 
-  // Local snapshot so toggling reflects immediately while the PUT is in flight.
-  const [localCommands, setLocalCommands] = useState<McpCommand[] | null>(null);
+  // The values the writes in flight ask for, by command name, laid over the
+  // list. The rest of the page shows only what the server holds.
+  const [requested, setRequested] = useState<ReadonlyMap<string, boolean>>(
+    () => new Map(),
+  );
   const [error, setError] = useState<string | null>(null);
 
   // Pending protective enable confirmation.
@@ -256,30 +264,42 @@ export function McpAccess() {
     null,
   );
 
-  const commands = localCommands ?? (load.state === "ready" ? load.data : null);
-
-  function applyUpdate(updated: McpCommand) {
-    setLocalCommands((prev) => {
-      const base = prev ?? (load.state === "ready" ? load.data : []);
-      return base.map((c) => (c.name === updated.name ? updated : c));
-    });
-  }
+  const commands =
+    load.state === "ready"
+      ? load.data.map((c) => ({
+          ...c,
+          enabled: requested.get(c.name) ?? c.enabled,
+        }))
+      : null;
+  const stale = load.state === "ready" && load.error !== null;
 
   async function doToggle(cmd: McpCommand, next: boolean) {
-    // Optimistic update.
-    applyUpdate({ ...cmd, enabled: next });
+    setRequested((prev) => new Map(prev).set(cmd.name, next));
     setError(null);
     try {
       const updated = await setMcpCommand(cmd.name, next);
-      applyUpdate(updated);
+      publish((list) =>
+        list.map((c) => (c.name === updated.name ? updated : c)),
+      );
     } catch (err) {
-      // Revert on failure.
-      applyUpdate({ ...cmd, enabled: cmd.enabled });
-      setError(errMessage(err));
+      // The server may have kept the change: until a read succeeds, the list
+      // is stale.
+      const message = errMessage(err);
+      setError(message);
+      publish((list) => list, message);
     }
+    setRequested((prev) => {
+      const rest = new Map(prev);
+      rest.delete(cmd.name);
+      return rest;
+    });
   }
 
   function handleToggle(cmd: McpCommand, next: boolean) {
+    // One write per command at a time, so its answers cannot come out of order.
+    if (requested.has(cmd.name)) {
+      return;
+    }
     if (next && cmd.protective) {
       setPendingProtective(cmd);
       return;
@@ -294,17 +314,7 @@ export function McpAccess() {
   return (
     <Page
       title={t("access.title")}
-      actions={
-        canList && (
-          <RefreshButton
-            onClick={() => {
-              setLocalCommands(null);
-              reload();
-            }}
-            busy={isLoading}
-          />
-        )
-      }
+      actions={canList && <RefreshButton onClick={reload} busy={isLoading} />}
     >
       <ConnectAgent />
 
@@ -317,28 +327,30 @@ export function McpAccess() {
         {t("access.descriptionEnd")}
       </p>
 
-      {error && (
-        <ErrorBanner message={error} onDismiss={() => setError(null)} />
+      {/* In sight however far down the list the operator is. The page's
+          scroller holds a sticky child below its own top padding, so the
+          offset takes that padding back. */}
+      {(error || stale) && (
+        <div className="sticky top-[calc(var(--dens-page-pad)*-0.75)] z-10 -my-[calc(var(--dens-row-gap)*0.5)] flex flex-col gap-y-[var(--dens-row-gap)] bg-bg py-[calc(var(--dens-row-gap)*0.5)]">
+          {error && (
+            <ErrorBanner message={error} onDismiss={() => setError(null)} />
+          )}
+          <StaleState load={load} reload={reload} />
+        </div>
       )}
 
       {canList && (
         <>
-          {isLoading && commands === null && <TableSkeleton cols={4} />}
+          {isLoading && <TableSkeleton cols={4} />}
 
-          <StaleState load={load} reload={reload} />
-          {load.state === "error" && commands === null && (
-            <ErrorState
-              message={load.error}
-              onRetry={() => {
-                setLocalCommands(null);
-                reload();
-              }}
-            />
+          {load.state === "error" && (
+            <ErrorState message={load.error} onRetry={reload} />
           )}
 
           {commands !== null && (
             <CommandsTable
               commands={commands}
+              requested={requested}
               canToggle={canToggle}
               onToggle={handleToggle}
             />

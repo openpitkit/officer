@@ -86,6 +86,7 @@ const mcpResult = {
     error: null,
   },
   reload: vi.fn(),
+  publish: vi.fn(),
 } satisfies ReturnType<typeof useMcpAccess>;
 const overview: Overview = {
   counts: {

@@ -29,6 +29,23 @@ export interface PollingResult<T> {
   reload: () => void;
 }
 
+/**
+ * Puts the outcome of a write into the polled value. A read in flight, which
+ * may be older than the write, is dropped, and a background read starts: if it
+ * fails, the value stays with a stale mark.
+ */
+export interface Publish<T> {
+  /** The write answered with the whole value: it is current as it stands. */
+  (data: T): void;
+  /**
+   * The write concerned a part of the value: `change` gets the latest one and
+   * returns the next. The rest is not confirmed by it, so a stale mark stays
+   * until a read succeeds, and `error` sets one. A value that is not ready is
+   * left as it is and only read again.
+   */
+  (change: (data: T) => T, error?: string): void;
+}
+
 const waitingForData = { state: "loading", data: null, error: null } as const;
 
 /**
@@ -43,7 +60,7 @@ export function usePolling<T>(
   intervalMs = 5000,
   refreshKey: unknown = undefined,
   enabled = true,
-): PollingResult<T> & { publish: (data: T) => void } {
+): PollingResult<T> & { publish: Publish<T> } {
   const [load, setLoad] = useState<LoadState<T>>(waitingForData);
   const [nonce, setNonce] = useState(0);
 
@@ -122,14 +139,30 @@ export function usePolling<T>(
     };
   }, [nonce, intervalMs, refreshKey, enabled]);
 
-  // A validated write replaces even a failed manual read. Restart the poll
-  // as a background refresh so the new data survives a transient failure.
-  const publish = useCallback((data: T) => {
-    request.current?.abort();
-    reloadRequestedRef.current = false;
-    setLoad({ state: "ready", data, error: null });
-    setNonce((n) => n + 1);
-  }, []);
+  // A whole value replaces even a failed manual read. Restart the poll as a
+  // background refresh so the new data survives a transient failure.
+  const publish: Publish<T> = useCallback(
+    (next: T | ((data: T) => T), error?: string) => {
+      request.current?.abort();
+      reloadRequestedRef.current = false;
+      if (typeof next === "function") {
+        const change = next as (data: T) => T;
+        setLoad((prev) =>
+          prev.state === "ready"
+            ? {
+                state: "ready",
+                data: change(prev.data),
+                error: error ?? prev.error,
+              }
+            : prev,
+        );
+      } else {
+        setLoad({ state: "ready", data: next, error: null });
+      }
+      setNonce((n) => n + 1);
+    },
+    [],
+  );
 
   return { load: enabled ? load : waitingForData, reload, publish };
 }

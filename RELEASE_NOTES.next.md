@@ -191,6 +191,10 @@ description in every panel language, where most used to show the server's
 English. The descriptions say what an agent is always refused, such as creating
 an account or giving access to a trading connection.
 
+The switches now follow the server. After the first change on the page they
+used to stand still until Refresh: another operator's change did not show, nor
+did a change that Officer saved but answered with an error.
+
 ## Links and video guides
 
 The About dialog and the welcome screen no longer link to the issue tracker and

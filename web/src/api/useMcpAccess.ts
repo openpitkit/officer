@@ -18,11 +18,16 @@
 import { useCallback } from "react";
 
 import type { McpCommand } from "@/api/types";
-import { usePolling, type PollingResult } from "@/api/usePolling";
+import { usePolling, type PollingResult, type Publish } from "@/api/usePolling";
 import { useOfficerApi } from "@/framework";
 
-/** Poll GET /mcp-access; not requested while `enabled` is false. */
-export function useMcpAccess(enabled = true): PollingResult<McpCommand[]> {
+/**
+ * Poll GET /mcp-access; not requested while `enabled` is false. `publish` puts
+ * the outcome of a write into the list.
+ */
+export function useMcpAccess(
+  enabled = true,
+): PollingResult<McpCommand[]> & { publish: Publish<McpCommand[]> } {
   const api = useOfficerApi();
   const fetcher = useCallback(
     (signal: AbortSignal) => api.getMcpCommands(signal),
