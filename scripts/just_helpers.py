@@ -549,7 +549,9 @@ def command_frontend_ci_install(args: argparse.Namespace) -> None:
         stamp.write_text(installed, encoding="utf-8")
 
 
-SEMGREP_SCAN_SECONDS = 300
+# The scan takes under a minute alone, but the full check runs it beside every
+# test suite. The limit only stops a hung scan.
+SEMGREP_SCAN_SECONDS = 900
 SEMGREP_TEST_SECONDS = 180
 
 
