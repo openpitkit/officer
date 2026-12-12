@@ -513,3 +513,29 @@ func TestLocalNodeSameAssetReservationLifecycle(t *testing.T) {
 		}
 	}
 }
+
+// A record's asset code follows a rename, and its request keeps the old code: a
+// repeat may name the asset either way.
+func TestAdjustmentRepeatAfterAssetRename(t *testing.T) {
+	t.Parallel()
+	target, _ := newLocalNode(t)
+	ctx, caller := systemCtx(), auth.SystemCaller()
+	apply := func(asset string) error {
+		_, err := target.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", "div-1", domain.AdjustmentRequest{
+			Type: domain.AdjustmentTypeDeposit, Asset: asset,
+			Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: "5"},
+		}, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
+		return err
+	}
+	if err := apply("USD"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.UpdateAsset(ctx, node.NewMutationKey(), "USD", domain.Asset{Code: "USDX"}, caller); err != nil {
+		t.Fatal(err)
+	}
+	for _, asset := range []string{"USD", "USDX"} {
+		if err, want := apply(asset), `adjustment "div-1": already exists`; err == nil || err.Error() != want {
+			t.Errorf("repeat as %s: error = %v, want %s", asset, err, want)
+		}
+	}
+}

@@ -130,10 +130,51 @@ func TestLocalNode_ApplyAdjustmentHonorsSuppliedExternalID(t *testing.T) {
 		t.Fatalf("stored adjustments = %+v, want one under supplied id", records)
 	}
 
-	// A second adjustment reusing the supplied id conflicts.
-	_, err = n.ApplyAdjustment(ctx, NewMutationKey(), "acc-1", supplied, req, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
-	if !errors.Is(err, domain.ErrAlreadyExists) {
-		t.Fatalf("duplicate supplied id error = %v, want ErrAlreadyExists", err)
+	// A second adjustment reusing the supplied id conflicts, and the message
+	// tells a repeat from a correction.
+	seedTestAccount(t, st, "acc-2")
+	delta := func(value string) *domain.AdjustmentAmount {
+		return &domain.AdjustmentAmount{Mode: domain.AdjustmentModeDelta, Value: value}
+	}
+	for _, tc := range []struct {
+		name    string
+		account domain.AccountID
+		change  func(*domain.AdjustmentRequest)
+		want    string
+	}{
+		{"repeat", "acc-1", func(*domain.AdjustmentRequest) {},
+			`adjustment "supplied-adj-id": already exists`},
+		{"same amount written otherwise", "acc-1", func(r *domain.AdjustmentRequest) { r.Balance = delta("100.00") },
+			`adjustment "supplied-adj-id": already exists`},
+		{"another amount", "acc-1", func(r *domain.AdjustmentRequest) { r.Balance = delta("60") },
+			`adjustment "supplied-adj-id" is recorded with balance delta 100, not delta 60: already exists`},
+		{"another field", "acc-1", func(r *domain.AdjustmentRequest) { r.Balance, r.Held = nil, delta("100") },
+			`adjustment "supplied-adj-id" is recorded with balance delta 100, not none; held none, not delta 100: already exists`},
+		{"every other field", "acc-1", func(r *domain.AdjustmentRequest) {
+			bounds := &domain.AdjustmentBounds{Lower: "1", Upper: "2"}
+			r.Type, r.Asset = domain.AdjustmentTypeCorrection, "EUR"
+			r.AverageEntryPrice, r.RealizedPnl, r.RealizedPnlHaltReason = "3", "4", domain.PnlHaltReasonMissingFx
+			r.BalanceBounds, r.HeldBounds, r.IncomingBounds = bounds, bounds, bounds
+			r.Incoming = delta("5")
+			r.ShortProceeds = &domain.ShortProceedsAdjustment{Currency: "USD", Amount: *delta("6")}
+		}, `adjustment "supplied-adj-id" is recorded with type deposit, not correction; asset USD, not EUR; ` +
+			`averageEntryPrice none, not 3; realizedPnl none, not 4; realizedPnlHaltReason none, not missing_fx; ` +
+			`balanceBounds.lower none, not 1; balanceBounds.upper none, not 2; ` +
+			`heldBounds.lower none, not 1; heldBounds.upper none, not 2; incoming none, not delta 5; ` +
+			`incomingBounds.lower none, not 1; incomingBounds.upper none, not 2; ` +
+			`shortProceeds none, not USD delta 6: already exists`},
+		{"another account", "acc-2", func(r *domain.AdjustmentRequest) { r.Balance = delta("60") },
+			`adjustment "supplied-adj-id" is recorded for another account: already exists`},
+	} {
+		sent := req
+		tc.change(&sent)
+		_, err = n.ApplyAdjustment(ctx, NewMutationKey(), tc.account, supplied, sent, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
+		if !errors.Is(err, domain.ErrAlreadyExists) || err.Error() != tc.want {
+			t.Errorf("%s: error = %v, want %s", tc.name, err, tc.want)
+		}
+	}
+	if len(eng.adjustmentCalls) != 1 {
+		t.Fatalf("engine adjustment calls = %+v, want one", eng.adjustmentCalls)
 	}
 }
 

@@ -1730,8 +1730,10 @@ paths:
         call: the rejected record is returned in the body with `status` =
         `"rejected"`. The request
         may carry an optional `id`: when supplied it is used as-is and a
-        duplicate is rejected with 409; when omitted the server generates one and
-        returns it on the record. If the engine returns no account modifications,
+        duplicate is rejected with 409, code `conflict`, and changes no balance;
+        when the recorded adjustment differs from the one sent, the message names
+        each differing field with both values. When omitted the server generates
+        one and returns it on the record. If the engine returns no account modifications,
         Officer records nothing and returns 204.
       tags: [adjustments]
       parameters:

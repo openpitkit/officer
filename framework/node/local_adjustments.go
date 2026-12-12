@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.openpit.dev/openpit/accountadjustment"
 	"go.openpit.dev/openpit/asyncengine"
@@ -56,8 +57,10 @@ func (n *localNode) auditEntry(
 	return entry
 }
 
+// ensureAdjustmentExternalIDUnused refuses a used id. The message tells a repeat
+// of the recorded adjustment from another adjustment under its id.
 func (n *localNode) ensureAdjustmentExternalIDUnused(
-	ctx context.Context, externalID domain.ExternalID,
+	ctx context.Context, externalID domain.ExternalID, account domain.AccountID, req domain.AdjustmentRequest,
 ) error {
 	if externalID.IsZero() {
 		return nil
@@ -69,10 +72,79 @@ func (n *localNode) ensureAdjustmentExternalIDUnused(
 	if err != nil {
 		return fmt.Errorf("check adjustment external id: %w", err)
 	}
-	if len(page.Rows) > 0 {
-		return fmt.Errorf("adjustment %q: %w", externalID, domain.ErrAlreadyExists)
+	if len(page.Rows) == 0 {
+		return nil
 	}
-	return nil
+	recorded := page.Rows[0]
+	if recorded.Account != account {
+		return fmt.Errorf("adjustment %q is recorded for another account: %w", externalID, domain.ErrAlreadyExists)
+	}
+	// The record's own asset code follows a rename; the request keeps the one it
+	// was sent with.
+	if req.Asset == recorded.Asset {
+		recorded.Request.Asset = recorded.Asset
+	}
+	var changes []string
+	sent := adjustmentFields(req)
+	for i, was := range adjustmentFields(recorded.Request) {
+		if was.text != sent[i].text || store.CompareDecimalStrings(was.decimal, sent[i].decimal) != 0 {
+			changes = append(changes, fmt.Sprintf("%s %s, not %s", was.name, was, sent[i]))
+		}
+	}
+	if len(changes) > 0 {
+		return fmt.Errorf("adjustment %q is recorded with %s: %w",
+			externalID, strings.Join(changes, "; "), domain.ErrAlreadyExists)
+	}
+	return fmt.Errorf("adjustment %q: %w", externalID, domain.ErrAlreadyExists)
+}
+
+// adjustmentField is one stated value of an adjustment under its REST name.
+type adjustmentField struct{ name, text, decimal string }
+
+func (f adjustmentField) String() string {
+	if f.text == "" && f.decimal == "" {
+		return "none"
+	}
+	return strings.TrimSpace(f.text + " " + f.decimal)
+}
+
+// adjustmentFields lists every field a caller can state, unset ones included,
+// always in the same order.
+func adjustmentFields(req domain.AdjustmentRequest) []adjustmentField {
+	fields := []adjustmentField{
+		{name: "type", text: string(req.Type)},
+		{name: "asset", text: req.Asset},
+		{name: "averageEntryPrice", decimal: req.AverageEntryPrice},
+		{name: "realizedPnl", decimal: req.RealizedPnl},
+		{name: "realizedPnlHaltReason", text: string(req.RealizedPnlHaltReason)},
+	}
+	add := func(name, currency string, amount *domain.AdjustmentAmount) {
+		field := adjustmentField{name: name}
+		if amount != nil {
+			field.text, field.decimal = strings.TrimSpace(currency+" "+string(amount.Mode)), amount.Value
+		}
+		fields = append(fields, field)
+	}
+	bounds := func(name string, b *domain.AdjustmentBounds) {
+		if b == nil {
+			b = &domain.AdjustmentBounds{}
+		}
+		fields = append(fields,
+			adjustmentField{name: name + ".lower", decimal: b.Lower},
+			adjustmentField{name: name + ".upper", decimal: b.Upper})
+	}
+	add("balance", "", req.Balance)
+	bounds("balanceBounds", req.BalanceBounds)
+	add("held", "", req.Held)
+	bounds("heldBounds", req.HeldBounds)
+	add("incoming", "", req.Incoming)
+	bounds("incomingBounds", req.IncomingBounds)
+	if req.ShortProceeds == nil {
+		add("shortProceeds", "", nil)
+	} else {
+		add("shortProceeds", req.ShortProceeds.Currency, &req.ShortProceeds.Amount)
+	}
+	return fields
 }
 
 func snapshotAdjustmentRequest(snapshot domain.Balance) domain.AdjustmentRequest {
@@ -231,7 +303,7 @@ func (n *localNode) ApplyAdjustment(
 				fmt.Errorf("apply adjustment for account %q: %w", account, err)
 		}
 	}
-	if err := n.ensureAdjustmentExternalIDUnused(ctx, externalID); err != nil {
+	if err := n.ensureAdjustmentExternalIDUnused(ctx, externalID, account, req); err != nil {
 		return domain.AccountAdjustmentRecord{}, err
 	}
 	checkCurrency := func() error {
