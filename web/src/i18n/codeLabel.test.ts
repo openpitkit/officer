@@ -28,7 +28,9 @@ describe("currentPnlHaltText", () => {
     const text = (status: "active" | "archived") =>
       currentPnlHaltText(i18n.t, { status, pnlHaltReason: "missing_fx" });
 
-    expect(text("active")).toContain("then reset the realized P&L");
+    expect(text("active")).toContain(
+      "Then reset the realized P&L of the account.",
+    );
     expect(text("archived")).toBe(
       "P&L calculation stopped: a trade or a commission needed a quote to " +
         "the account currency that was missing.",

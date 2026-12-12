@@ -8863,10 +8863,10 @@ components:
             Served rows have an average, a realized halt, or a short in the
             account-currency asset holding foreign proceeds. Other rows need
             inspection through GET /market-data. To resume, add the pair to a market-data source,
-            apply it with POST /market-data/restart, wait for its quote and
-            restore any lost average entry price or short proceeds cost with
-            an adjustment before resetting realized P&L. Unblock the account
-            only if this stop blocked it.
+            apply it with POST /market-data/restart, wait for its quote, then use
+            adjustments to restore all lost average entry prices and short proceeds costs,
+            then halted position realized P&L. Reset account realized P&L next
+            and unblock the account last if this stop blocked it.
         group:
           type: string
           description: Group code, or empty string when not in a group.

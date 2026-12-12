@@ -130,9 +130,10 @@ refuses every new order, including one that closes a position. Nothing about the
 block itself has changed.
 
 A P&L calculation stopped by a missing quote now says what to do: add the pair
-to a source under Market data, restart the feeds, wait for its quote and restore
-any lost average entry price or short proceeds cost with an adjustment before
-resetting realized P&L, then unblock the account if the stop blocked it.
+to a source under Market data, restart the feeds, wait for its quote, then use
+adjustments to restore all lost average entry prices and short proceeds costs,
+then halted position realized P&L. Reset account realized P&L next if its own
+calculation has stopped, then unblock the account last if the stop blocked it.
 The Positions row and the details of
 the blocked account name the pairs that have no quote now. When you set a P&L
 bound, the panel names the assets held on the covered accounts that have no

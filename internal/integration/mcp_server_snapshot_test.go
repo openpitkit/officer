@@ -112,9 +112,9 @@ func TestServerToolSnapshot(t *testing.T) {
 				"commission or proceeds release needed a quote to the account currency that was missing. " +
 				"See list_balances and its unrealizedPnlMissingQuotes for currently missing quotes. " +
 				"For balances with neither an average entry price nor halted P&L, ask an operator to inspect Market data. " +
-				"An operator adds the pair under Market data, restarts the feeds, waits for its quote and " +
-				"restores any lost average entry price or short proceeds cost with an adjustment before " +
-				"resetting realized P&L, then unblocks the account if this stop blocked it. " +
+				"An operator adds the pair under Market data, restarts the feeds, waits for its quote, then uses adjustments " +
+				"to restore all lost average entry prices and short proceeds costs, then halted position realized P&L, " +
+				"then resets account realized P&L and unblocks the account last if this stop blocked it. " +
 				"Each barrier has the fields add_limit and update_limit take, the rate window as windowMs " +
 				"in milliseconds. Rate, order-size, position and P&L-bound barriers carry " +
 				"read-only mode: reject, review_without_hold or review_with_hold. " +

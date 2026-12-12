@@ -2798,9 +2798,10 @@ describe("Accounts business CSV", () => {
       within(details).queryAllByText(
         "P&L calculation stopped: a trade or a commission needed a quote to " +
           "the account currency that was missing. Add the pair to a source " +
-          "under Market data, restart the feeds, wait for its quote, then " +
-          "reset the realized P&L. If a position lost its average entry " +
-          "price or its short proceeds cost, set it with an adjustment. If " +
+          "under Market data, restart the feeds and wait for its quote. With " +
+          "adjustments, set every average entry price and short proceeds " +
+          "cost that was lost, then the realized P&L of every position where " +
+          "it has stopped. Then reset the realized P&L of the account. If " +
           "this stop blocked the account, unblock it last.",
       ),
     ).toHaveLength(pnlHaltReason === "" ? 0 : 1);

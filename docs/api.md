@@ -568,8 +568,9 @@ including proceeds currencies. It appears only with `missing_fx`.
 range. Their priority is arithmetic overflow, missing account currency,
 missing FX, missing cost basis. A quote-service failure fails the request.
 
-After restoring quotes, use adjustments to restore any lost average entry price
-or short proceeds cost before restarting P&L.
+After restoring quotes, use adjustments to restore all lost average entry prices
+and short proceeds costs, then halted position realized P&L. Reset halted account
+realized P&L next and unblock the account last if the stop blocked it.
 
 This is a snapshot: a later order may use a newer quote. `updatedAt` remains
 the holdings timestamp. The values are never stored or exported in business
@@ -1209,9 +1210,10 @@ ignores a stated cost for proceeds in account currency. A cost with an absolute
 zero (`0`, `0.00`, `-0`) is refused with 422 `validation` at
 `/shortProceeds/costBasis`, as is a malformed cost. To set only the cost, send
 `amount` in delta mode with value `"0"`. To recover a cost-basis halt, state the
-proceeds cost, then restate position realized P&L, then reset account P&L only
-if the account's own P&L is halted. Cost alone does not resume a halted
-calculation.
+cost of any remaining proceeds and the average entry price if unknown, then
+restate halted position realized P&L, then reset account P&L only if its own P&L
+is halted. Unblock the account last if the stop blocked it. Cost alone does not
+resume a halted calculation.
 
 Start with `reject`. An unknown code returns 404 `asset_missing` with the
 asset code. Check it before retrying with `create`. Creation on request
