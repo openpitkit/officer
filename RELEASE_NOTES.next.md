@@ -274,6 +274,11 @@ policies now open a video on stopping on a loss that is still open.
   value before it uses it. `NumberStepper` now honours the parent's
   `aria-invalid`, which it used to ignore. The scalar form of
   `realizedPnlResult` is gone. The library needs an Officer of the same version.
+- Panel library: the built-in reference pages fail to render outside a
+  `ReferencePageContext.Provider`. Wrap them in it: pass
+  `openReferencePageFeatures` to keep every control, or your own rules, with
+  `false` for a feature your host does not offer. See
+  [the panel library guide](web/README.md).
 - Panel library: the `assets` menu entry is now in the `footer` section, not in
   `primary`. A host that lists menu sections itself finds it there.
 - `RealmStore.SetAccountCurrency` and `SetGroupCurrency` take a

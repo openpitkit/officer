@@ -13,6 +13,11 @@ not know or check what is listed here.
   sent yourself, record the cancellation in Officer only after the venue has
   confirmed it: recording it releases the reserve at once, and while the order
   still trades there, the same money can pay for another one.
+- An eToro order that has filled completely can stay `partially_filled` in
+  Officer. It happens when eToro reports every unit as executed before it closes
+  the order. The fills are recorded, but Officer goes on counting the order as
+  open: you cannot cancel or finish it there, and while it is open, the account's
+  currency cannot be changed. Check the order in eToro.
 - Margin requirements are not checked, nor is whether shares can be borrowed for
   a short sale.
 
