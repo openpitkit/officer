@@ -1095,11 +1095,14 @@ function SubmitOrderDialog({
         : isSubmitTab(storedTab)
           ? storedTab
           : "";
-      // A preferred mode the host denies falls to the first permitted one.
+      // A denied preferred mode falls to the first permitted one only when
+      // submit mode preferences are enabled.
       const restoredTab =
         preferredTab === "" || submitTabs.includes(preferredTab)
           ? preferredTab
-          : submitTabs[0];
+          : submitModePreference
+            ? submitTabs[0]
+            : "";
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setAccount(initialAccount);
       setBaseAsset(initialValues?.baseAsset ?? "");

@@ -9545,6 +9545,57 @@ describe("Orders features a host omits", () => {
     ).toHaveTextContent("Primary Alpaca");
   });
 
+  it("asks for a submit mode when cloning a denied venue order without submitModePreference", async () => {
+    const user = userEvent.setup();
+    const order = {
+      ...sampleOrder,
+      venueConnection: alpacaDestination.connection,
+    };
+    useOrdersMock.mockReturnValue(readyPage([order]));
+    renderOrders("/orders", undefined, undefined, {
+      ...omitting("submitModePreference"),
+      auth: {
+        can: (id) =>
+          id !== "orders.send-paper.post" && id !== "orders.send-live.post",
+      },
+    });
+    await user.click(
+      screen.getByRole("button", { name: `Clone order ${order.id}` }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Add order" });
+
+    expect(selectedSubmitTabs(dialog)).toEqual([]);
+    expect(within(dialog).getByText("Select a submit mode.")).toBeVisible();
+    const submit = within(dialog).getByRole("button", { name: "Add order" });
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(submitOrderMock).not.toHaveBeenCalled();
+    expect(sendPaperOrderMock).not.toHaveBeenCalled();
+    expect(sendLiveOrderMock).not.toHaveBeenCalled();
+  });
+
+  it("clones a denied venue order in the first permitted mode with submitModePreference", async () => {
+    const user = userEvent.setup();
+    const order = {
+      ...sampleOrder,
+      venueConnection: alpacaDestination.connection,
+    };
+    useOrdersMock.mockReturnValue(readyPage([order]));
+    renderOrders("/orders", undefined, undefined, {
+      ...standalone,
+      auth: {
+        can: (id) =>
+          id !== "orders.send-paper.post" && id !== "orders.send-live.post",
+      },
+    });
+    await user.click(
+      screen.getByRole("button", { name: `Clone order ${order.id}` }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Add order" });
+
+    expect(selectedSubmitTabs(dialog)).toEqual(["Submit and settle"]);
+  });
+
   it.each([
     ["shows", standalone, 1],
     ["does not show", omitting("mcpGuide"), 0],
