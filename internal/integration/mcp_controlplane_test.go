@@ -209,7 +209,7 @@ func TestArmKillswitchPersistsAccountBlockAfterGroupReopens(t *testing.T) {
 		t.Fatal(err)
 	}
 	depositUSD(t, service, "desk", "1000")
-	if err := service.SetGroupBlocked(ctx, "group", true, "group risk"); err != nil {
+	if _, err := service.SetGroupBlocked(ctx, "group", true, "group risk"); err != nil {
 		t.Fatal(err)
 	}
 	before, err := service.ListAudit(ctx, 100)
@@ -224,7 +224,7 @@ func TestArmKillswitchPersistsAccountBlockAfterGroupReopens(t *testing.T) {
 	if len(after) != len(before)+1 {
 		t.Fatalf("audit rows: before=%d after=%d", len(before), len(after))
 	}
-	if err := service.SetGroupBlocked(ctx, "group", false, ""); err != nil {
+	if _, err := service.SetGroupBlocked(ctx, "group", false, ""); err != nil {
 		t.Fatal(err)
 	}
 	account, _, err := service.GetAccountState(ctx, "desk")
@@ -283,7 +283,7 @@ func TestSetAccountCurrencyOnControlPlane(t *testing.T) {
 	// returns the service's refusal.
 	refusedAsREST := func(code domain.AccountID, currency, kept string) error {
 		t.Helper()
-		restErr := service.SetAccountCurrency(ctx, code, currency, domain.MissingAssetCreate)
+		_, restErr := service.SetAccountCurrency(ctx, code, currency, domain.MissingAssetCreate)
 		rest := httpx.DescribeErr(restErr)
 		if rest.Code != "currency_change_blocked" {
 			t.Fatalf("service currency change of %s = %v, want currency_change_blocked", code, restErr)
@@ -357,7 +357,7 @@ func TestSetAccountCurrencyRefusesPnlResetOnControlPlane(t *testing.T) {
 	if err != nil || after != before {
 		t.Fatalf("account desk after the refusal = %+v, err = %v, want %+v", after, err, before)
 	}
-	if err := service.SetAccountCurrency(ctx, "desk", "EUR", domain.MissingAssetCreate); err != nil {
+	if _, err := service.SetAccountCurrency(ctx, "desk", "EUR", domain.MissingAssetCreate); err != nil {
 		t.Fatalf("operator currency change: %v", err)
 	}
 	after, _, err = service.GetAccountState(ctx, "desk")
@@ -455,7 +455,7 @@ func TestDeleteGroupToolRefusesBlockedGroup(t *testing.T) {
 			t.Fatalf("create group %s: %v", code, err)
 		}
 	}
-	if err := service.SetGroupBlocked(ctx, "blocked", true, "risk"); err != nil {
+	if _, err := service.SetGroupBlocked(ctx, "blocked", true, "risk"); err != nil {
 		t.Fatalf("block group blocked: %v", err)
 	}
 
@@ -494,10 +494,10 @@ func TestArchiveLazyFeeLookup(t *testing.T) {
 	if err := realm.PutTradingAccess(ctx, domain.TradingAccess{Account: "desk", Connection: connection.ExternalID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetAccountStatus(ctx, "other", "archived"); err != nil {
+	if _, err := svc.SetAccountStatus(ctx, "other", "archived"); err != nil {
 		t.Fatalf("unrelated account needs runtime: %v", err)
 	}
-	if err := svc.SetAccountStatus(ctx, "desk", "archived"); !errors.Is(err, domain.ErrNotImplemented) {
+	if _, err := svc.SetAccountStatus(ctx, "desk", "archived"); !errors.Is(err, domain.ErrNotImplemented) {
 		t.Fatalf("missing runtime: %v", err)
 	}
 }
@@ -512,33 +512,33 @@ func TestArchiveRateWindowsAndAdministration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := svc.SetAccountStatus(ctx, "desk", " archived "); !errors.Is(err, domain.ErrInvalid) {
+	if _, err := svc.SetAccountStatus(ctx, "desk", " archived "); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("invalid status: %v", err)
 	}
 	rate := domain.LimitRate{Mode: domain.RuleModeReject, Scope: domain.ScopeAccount, Account: "desk", Window: time.Minute, MaxOrders: 1}
 	if _, err := svc.PutRateLimit(ctx, rate, domain.LimitWriteAdd, domain.MissingAccountReject, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetAccountStatus(agent, "desk", "archived"); !errors.Is(err, domain.ErrLoosening) {
+	if _, err := svc.SetAccountStatus(agent, "desk", "archived"); !errors.Is(err, domain.ErrLoosening) {
 		t.Fatalf("agent with live rate: %v", err)
 	}
-	if err := svc.SetAccountStatus(ctx, "desk", "archived"); err != nil {
+	if _, err := svc.SetAccountStatus(ctx, "desk", "archived"); err != nil {
 		t.Fatalf("operator archive: %v", err)
 	}
-	if err := svc.SetAccountStatus(agent, "live", "archived"); !errors.Is(err, domain.ErrLoosening) {
+	if _, err := svc.SetAccountStatus(agent, "live", "archived"); !errors.Is(err, domain.ErrLoosening) {
 		t.Fatalf("agent with only archived rate: %v", err)
 	}
-	if err := svc.SetAccountStatus(agent, "live", "active"); !errors.Is(err, domain.ErrLoosening) {
+	if _, err := svc.SetAccountStatus(agent, "live", "active"); !errors.Is(err, domain.ErrLoosening) {
 		t.Fatalf("agent repeats active: %v", err)
 	}
 	overview, err := svc.Overview(ctx, time.Time{})
 	if err != nil || overview.Counts.Accounts != 2 || overview.Counts.AccountsActive != 1 {
 		t.Fatalf("overview: %+v %v", overview.Counts, err)
 	}
-	if err := svc.SetAccountStatus(ctx, "desk", "active"); err != nil {
+	if _, err := svc.SetAccountStatus(ctx, "desk", "active"); err != nil {
 		t.Fatalf("operator reactivation with own rate: %v", err)
 	}
-	if err := svc.SetAccountStatus(ctx, "desk", "archived"); err != nil {
+	if _, err := svc.SetAccountStatus(ctx, "desk", "archived"); err != nil {
 		t.Fatal(err)
 	}
 	rate.Account = "live"
@@ -662,7 +662,7 @@ func TestArchiveRestoreAuthorityAndAudit(t *testing.T) {
 	restore(agent, backup.RestoreModeOverwrite, true, domain.ErrLoosening)
 	check(false, 2)
 	archive.Data.RateLimits = nil
-	if _, err := n.PutRateLimit(ctx, key, rate, domain.LimitWriteAdd, domain.MissingAccountReject, caller, ""); err != nil {
+	if _, _, err := n.PutRateLimit(ctx, key, rate, domain.LimitWriteAdd, domain.MissingAccountReject, caller, ""); err != nil {
 		t.Fatal(err)
 	}
 	restore(agent, backup.RestoreModeReplaceAll, true, domain.ErrLoosening)
@@ -678,7 +678,7 @@ func TestAgentCannotReactivateAccount(t *testing.T) {
 	if _, err := service.CreateAccount(ctx, domain.Account{Code: "desk"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.BlockAccount(ctx, "desk", "risk", domain.MissingAccountReject); err != nil {
+	if _, err := service.BlockAccount(ctx, "desk", "risk", domain.MissingAccountReject); err != nil {
 		t.Fatal(err)
 	}
 	callToolOK(t, src, "set_account_status", map[string]any{"account": "desk", "status": "archived"})
@@ -691,7 +691,7 @@ func TestAgentCannotReactivateAccount(t *testing.T) {
 	if err != nil || !account.Archived || !account.Blocked || account.BlockReason != "risk" {
 		t.Fatalf("archived account %+v, %v", account, err)
 	}
-	if err := service.SetAccountStatus(ctx, "desk", "active"); err != nil {
+	if _, err := service.SetAccountStatus(ctx, "desk", "active"); err != nil {
 		t.Fatal(err)
 	}
 	account, _, err = service.GetAccountState(ctx, "desk")
@@ -713,7 +713,7 @@ func TestDeleteAccountToolRefusesBlockedAccount(t *testing.T) {
 			t.Fatalf("create account %s: %v", code, err)
 		}
 	}
-	if err := service.BlockAccount(ctx, "blocked", "risk", domain.MissingAccountReject); err != nil {
+	if _, err := service.BlockAccount(ctx, "blocked", "risk", domain.MissingAccountReject); err != nil {
 		t.Fatalf("block account blocked: %v", err)
 	}
 
@@ -749,7 +749,7 @@ func TestBlockedAccountCodeNeverComesBackUnblocked(t *testing.T) {
 	if _, err := service.CreateAccount(ctx, domain.Account{Code: "blocked"}, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("create account blocked: %v", err)
 	}
-	if err := service.BlockAccount(ctx, "blocked", "risk", domain.MissingAccountReject); err != nil {
+	if _, err := service.BlockAccount(ctx, "blocked", "risk", domain.MissingAccountReject); err != nil {
 		t.Fatalf("block account blocked: %v", err)
 	}
 
@@ -1096,7 +1096,8 @@ func TestApplyAdjustmentRefusesShortProceeds(t *testing.T) {
 		_, err := service.CreateAsset(ctx, domain.Asset{Code: code})
 		must(t, "asset", err)
 	}
-	must(t, "track", n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, auth.SystemCaller()))
+	_, setSpotFundsLimitModeErr := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, auth.SystemCaller())
+	must(t, "track", setSpotFundsLimitModeErr)
 	rec, err := service.ApplyAdjustment(ctx, "desk-1", "", domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "USD", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "-5"}, ShortProceeds: &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "10"}}}, domain.MissingAccountReject, domain.MissingAssetReject)
 	if err != nil || rec.Accepted == nil {
 		t.Fatalf("seed short %+v %v", rec, err)
@@ -1260,7 +1261,7 @@ func TestApplyAdjustmentRefusalsOnControlPlane(t *testing.T) {
 func TestApplyAdjustmentMissingAccountWithOneAccount(t *testing.T) {
 	t.Parallel()
 	service, src := oneAccountControlPlaneTools(t)
-	if err := service.SetAccountCurrency(
+	if _, err := service.SetAccountCurrency(
 		systemCtx(), oneAccountFeatures.Account, "USD", domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("set the currency of %s: %v", oneAccountFeatures.Account, err)

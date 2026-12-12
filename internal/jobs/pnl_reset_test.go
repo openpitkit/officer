@@ -342,7 +342,7 @@ func TestDailyResetArchiveDuringRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := func(code domain.AccountID) error {
-		_, err := n.SetAccountArchived(ctx, node.NewMutationKey(), code, node.AccountStatusChange{Archived: true}, caller)
+		_, _, err := n.SetAccountArchived(ctx, node.NewMutationKey(), code, node.AccountStatusChange{Archived: true}, caller)
 		return err
 	}
 	if err := archive("before"); err != nil {

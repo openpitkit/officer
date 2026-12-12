@@ -411,7 +411,7 @@ func TestOmittedAccountReachesSourceWithOneAccount(t *testing.T) {
 		src.accountFeatures = oneAccountFeatures
 		res := callTool[map[string]any](t, src, "arm_killswitch", map[string]any{"reason": "stop"})
 		requireNotToolError(t, res.IsError)
-		if !reflect.DeepEqual(src.calls, []string{"block", `read ""`}) ||
+		if !reflect.DeepEqual(src.calls, []string{"block"}) ||
 			!reflect.DeepEqual(src.arguments, []any{domain.AccountID(""), "stop"}) {
 			t.Fatalf("delegation mismatch: calls %v args %#v", src.calls, src.arguments)
 		}
@@ -422,7 +422,7 @@ func TestOmittedAccountReachesSourceWithOneAccount(t *testing.T) {
 		res := callTool[map[string]any](t, src, "set_account_currency",
 			map[string]any{"currency": "EUR"})
 		requireNotToolError(t, res.IsError)
-		wantCalls := []string{"currency", `read ""`}
+		wantCalls := []string{"currency"}
 		wantArgs := []any{domain.AccountID(""), "EUR"}
 		if !reflect.DeepEqual(src.calls, wantCalls) || !reflect.DeepEqual(src.arguments, wantArgs) {
 			t.Fatalf("delegation mismatch: calls %v args %#v", src.calls, src.arguments)

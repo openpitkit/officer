@@ -141,6 +141,19 @@ func (n *localNode) rejectArchivedLimitAccount(ctx context.Context, key domain.L
 	return n.rejectArchivedAccount(ctx, key.Account())
 }
 
+// Read the stored form before another command can re-key or remove it.
+// The caller still needs the replacement sink if this read fails.
+func writtenBarrier[Limit domain.KeyedLimit](
+	ctx context.Context, key domain.LimitKey, sink marketdata.Sink,
+	read func(context.Context, domain.LimitKey) (Limit, bool, error),
+) (Limit, marketdata.Sink, error) {
+	limit, found, err := read(context.WithoutCancel(ctx), key)
+	if err == nil && !found {
+		err = fmt.Errorf("stored %s barrier missing after write", key.Policy())
+	}
+	return limit, sink, domain.Internal(err)
+}
+
 // PutRateLimit writes with the given intent, reconfigures the rate policy from
 // the persisted barriers, reverts on engine-apply failure, and audits the action.
 // It returns a replacement market-data sink only when the engine was rebuilt.
@@ -148,22 +161,22 @@ func (n *localNode) rejectArchivedLimitAccount(ctx context.Context, key domain.L
 func (n *localNode) PutRateLimit(
 	ctx context.Context, _ MutationKey, limit domain.LimitRate, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
-) (marketdata.Sink, error) {
+) (domain.LimitRate, marketdata.Sink, error) {
 	if err := n.beginLivePolicyConfiguration(); err != nil {
-		return nil, err
+		return domain.LimitRate{}, nil, err
 	}
 	defer n.endLivePolicyConfiguration()
 
 	key, err := limitWriteKey(limit)
 	if err != nil {
-		return nil, err
+		return domain.LimitRate{}, nil, err
 	}
 	prev, hadPrev, err := n.readRateBarrier(ctx, key)
 	if err != nil {
-		return nil, err
+		return domain.LimitRate{}, nil, err
 	}
 	if err := checkLimitWrite(write, key, hadPrev); err != nil {
-		return nil, err
+		return domain.LimitRate{}, nil, err
 	}
 	// Every matching rate barrier applies, so a tighten-only caller may add one
 	// under a new key, the policy's first included: with no rate barrier
@@ -172,35 +185,35 @@ func (n *localNode) PutRateLimit(
 	// looser.
 	if caller.TightenOnly() && hadPrev {
 		if err := limit.NoLooserThan(prev); err != nil {
-			return nil, fmt.Errorf("put rate limit: %w", err)
+			return domain.LimitRate{}, nil, fmt.Errorf("put rate limit: %w", err)
 		}
 	}
 	if err := n.rejectArchivedLimitAccount(ctx, key); err != nil {
-		return nil, err
+		return domain.LimitRate{}, nil, err
 	}
 	assets, err := n.requestedAssets(ctx, missingAsset, limit.Asset)
 	if err != nil {
-		return nil, err
+		return domain.LimitRate{}, nil, err
 	}
 	if err := n.ensureLimitAccount(
 		ctx, limit.Scope, limit.Account, missing, "put rate limit", caller,
 	); err != nil {
-		return nil, err
+		return domain.LimitRate{}, nil, err
 	}
 	if err := n.registerRequestedAssets(ctx, assets, "rate limit", caller); err != nil {
-		return nil, err
+		return domain.LimitRate{}, nil, err
 	}
 	audit, err := n.captureAuditTarget(ctx, store.AuditEntry{
 		Action: domain.AuditActionSetLimit, Account: key.Account(),
 		Detail: setRateLimitDetail(key, limit),
 	})
 	if err != nil {
-		return nil, err
+		return domain.LimitRate{}, nil, err
 	}
 
 	snapshot, _, err := n.loadSnapshot(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("load rate policy lifecycle snapshot: %w", err)
+		return domain.LimitRate{}, nil, fmt.Errorf("load rate policy lifecycle snapshot: %w", err)
 	}
 	var sink marketdata.Sink
 	if !hadPrev && len(snapshot.RateLimits) == 0 {
@@ -212,26 +225,26 @@ func (n *localNode) PutRateLimit(
 			},
 		)
 		if err != nil {
-			return sink, fmt.Errorf("install first rate limit: %w", err)
+			return domain.LimitRate{}, sink, fmt.Errorf("install first rate limit: %w", err)
 		}
 	} else {
 		if err := n.realm.PutRateLimit(ctx, limit); err != nil {
-			return nil, fmt.Errorf("put rate limit: %w", err)
+			return domain.LimitRate{}, nil, fmt.Errorf("put rate limit: %w", err)
 		}
 		sink, err = n.applyPolicyChangeLocked(ctx, domain.PolicyRateLimit, func() error {
 			return n.revertRateBarrier(context.WithoutCancel(ctx), key, prev, hadPrev)
 		})
 		if err != nil {
-			return sink, fmt.Errorf("configure policy after limit: %w", err)
+			return domain.LimitRate{}, sink, fmt.Errorf("configure policy after limit: %w", err)
 		}
 	}
 	if err := n.audit(ctx, caller, audit); err != nil {
-		return sink, n.fatalPostEngineAuditByCode(
+		return domain.LimitRate{}, sink, n.fatalPostEngineAuditByCode(
 			"audit rate limit", "policy", domain.PolicyRateLimit,
 			fmt.Errorf("audit set limit: %w", err),
 		)
 	}
-	return sink, nil
+	return writtenBarrier(ctx, key, sink, n.readRateBarrier)
 }
 
 // PutOrderSizeLimit writes the order-size barrier with the given intent and
@@ -240,54 +253,54 @@ func (n *localNode) PutRateLimit(
 func (n *localNode) PutOrderSizeLimit(
 	ctx context.Context, _ MutationKey, limit domain.LimitOrderSize, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
-) (marketdata.Sink, error) {
+) (domain.LimitOrderSize, marketdata.Sink, error) {
 	if err := n.beginLivePolicyConfiguration(); err != nil {
-		return nil, err
+		return domain.LimitOrderSize{}, nil, err
 	}
 	defer n.endLivePolicyConfiguration()
 
 	key, err := limitWriteKey(limit)
 	if err != nil {
-		return nil, err
+		return domain.LimitOrderSize{}, nil, err
 	}
 	prev, hadPrev, err := n.readOrderSizeBarrier(ctx, key)
 	if err != nil {
-		return nil, err
+		return domain.LimitOrderSize{}, nil, err
 	}
 	if err := checkLimitWrite(write, key, hadPrev); err != nil {
-		return nil, err
+		return domain.LimitOrderSize{}, nil, err
 	}
 	if err := n.guardTightenOnlyOrderSize(
 		ctx, limit, prev, hadPrev, caller,
 	); err != nil {
-		return nil, fmt.Errorf("put order-size limit: %w", err)
+		return domain.LimitOrderSize{}, nil, fmt.Errorf("put order-size limit: %w", err)
 	}
 	if err := n.rejectArchivedLimitAccount(ctx, key); err != nil {
-		return nil, err
+		return domain.LimitOrderSize{}, nil, err
 	}
 	assets, err := n.requestedAssets(ctx, missingAsset, limit.Asset)
 	if err != nil {
-		return nil, err
+		return domain.LimitOrderSize{}, nil, err
 	}
 	if err := n.ensureLimitAccount(
 		ctx, limit.Scope, limit.Account, missing, "put order-size limit", caller,
 	); err != nil {
-		return nil, err
+		return domain.LimitOrderSize{}, nil, err
 	}
 	if err := n.registerRequestedAssets(ctx, assets, "order-size limit", caller); err != nil {
-		return nil, err
+		return domain.LimitOrderSize{}, nil, err
 	}
 	audit, err := n.captureAuditTarget(ctx, store.AuditEntry{
 		Action: domain.AuditActionSetLimit, Account: key.Account(),
 		Detail: setOrderSizeLimitDetail(key, limit),
 	})
 	if err != nil {
-		return nil, err
+		return domain.LimitOrderSize{}, nil, err
 	}
 
 	snapshot, _, err := n.loadSnapshot(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("load order-size policy lifecycle snapshot: %w", err)
+		return domain.LimitOrderSize{}, nil, fmt.Errorf("load order-size policy lifecycle snapshot: %w", err)
 	}
 	var sink marketdata.Sink
 	if orderSizeModeCount(snapshot.OrderSizeLimits, limit.Mode) == 0 {
@@ -299,11 +312,11 @@ func (n *localNode) PutOrderSizeLimit(
 			},
 		)
 		if err != nil {
-			return sink, fmt.Errorf("install first order-size limit of mode %q: %w", limit.Mode, err)
+			return domain.LimitOrderSize{}, sink, fmt.Errorf("install first order-size limit of mode %q: %w", limit.Mode, err)
 		}
 	} else {
 		if err := n.realm.PutOrderSizeLimit(ctx, limit); err != nil {
-			return nil, fmt.Errorf("put order-size limit: %w", err)
+			return domain.LimitOrderSize{}, nil, fmt.Errorf("put order-size limit: %w", err)
 		}
 		sink, err = n.applyPolicyChangeLocked(
 			ctx, domain.PolicyOrderSizeLimit, func() error {
@@ -313,16 +326,16 @@ func (n *localNode) PutOrderSizeLimit(
 			},
 		)
 		if err != nil {
-			return sink, fmt.Errorf("configure policy after limit: %w", err)
+			return domain.LimitOrderSize{}, sink, fmt.Errorf("configure policy after limit: %w", err)
 		}
 	}
 	if err := n.audit(ctx, caller, audit); err != nil {
-		return sink, n.fatalPostEngineAuditByCode(
+		return domain.LimitOrderSize{}, sink, n.fatalPostEngineAuditByCode(
 			"audit order-size limit", "policy", domain.PolicyOrderSizeLimit,
 			fmt.Errorf("audit set limit: %w", err),
 		)
 	}
-	return sink, nil
+	return writtenBarrier(ctx, key, sink, n.readOrderSizeBarrier)
 }
 
 // PutPositionLimit writes with the given intent and reconfigures the policy,
@@ -330,66 +343,66 @@ func (n *localNode) PutOrderSizeLimit(
 func (n *localNode) PutPositionLimit(
 	ctx context.Context, _ MutationKey, limit domain.LimitPosition, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
-) (marketdata.Sink, error) {
+) (domain.LimitPosition, marketdata.Sink, error) {
 	if err := n.beginLivePolicyConfiguration(); err != nil {
-		return nil, err
+		return domain.LimitPosition{}, nil, err
 	}
 	defer n.endLivePolicyConfiguration()
 	key, err := limitWriteKey(limit)
 	if err != nil {
-		return nil, err
+		return domain.LimitPosition{}, nil, err
 	}
 	prev, hadPrev, err := n.readPositionBarrier(ctx, key)
 	if err != nil {
-		return nil, err
+		return domain.LimitPosition{}, nil, err
 	}
 	if err := checkLimitWrite(write, key, hadPrev); err != nil {
-		return nil, err
+		return domain.LimitPosition{}, nil, err
 	}
 	if caller.TightenOnly() {
 		// A new barrier is compared with the empty one: any short ceiling
 		// replaces the availability check of a sale beyond the holding, so
 		// adding it loosens too.
 		if err := limit.NoLooserThan(prev); err != nil {
-			return nil, fmt.Errorf("put position limit: %w", err)
+			return domain.LimitPosition{}, nil, fmt.Errorf("put position limit: %w", err)
 		}
 	}
 	if err := n.rejectArchivedLimitAccount(ctx, key); err != nil {
-		return nil, err
+		return domain.LimitPosition{}, nil, err
 	}
 	assets, err := n.requestedAssets(ctx, missingAsset, limit.Asset)
 	if err != nil {
-		return nil, err
+		return domain.LimitPosition{}, nil, err
 	}
 	if err := n.ensureLimitAccount(ctx, limit.Scope, limit.Account, missing, "put position limit", caller); err != nil {
-		return nil, err
+		return domain.LimitPosition{}, nil, err
 	}
 	if err := n.registerRequestedAssets(ctx, assets, "position limit", caller); err != nil {
-		return nil, err
+		return domain.LimitPosition{}, nil, err
 	}
 	audit, err := n.captureAuditTarget(ctx, store.AuditEntry{
 		Action: domain.AuditActionSetLimit, Account: key.Account(),
 		Detail: setPositionLimitDetail(key, limit),
 	})
 	if err != nil {
-		return nil, err
+		return domain.LimitPosition{}, nil, err
 	}
 	if err := n.realm.PutPositionLimit(ctx, limit); err != nil {
-		return nil, fmt.Errorf("put position limit: %w", err)
+		return domain.LimitPosition{}, nil, fmt.Errorf("put position limit: %w", err)
 	}
 	sink, err := n.applyPolicyChangeLocked(ctx, domain.PolicyPositionLimit, func() error {
 		return n.revertPositionBarrier(context.WithoutCancel(ctx), key, prev, hadPrev)
 	})
 	if err != nil {
-		return sink, fmt.Errorf("configure policy after limit: %w", err)
+		return domain.LimitPosition{}, sink, fmt.Errorf("configure policy after limit: %w", err)
 	}
 	if err := n.audit(ctx, caller, audit); err != nil {
-		return sink, n.fatalPostEngineAuditByCode(
+		return domain.LimitPosition{}, sink, n.fatalPostEngineAuditByCode(
 			"audit position limit", "policy", domain.PolicyPositionLimit,
 			fmt.Errorf("audit set limit: %w", err),
 		)
 	}
-	return sink, nil
+	return writtenBarrier(ctx, key, sink, n.readPositionBarrier)
 }
 
 // PutSpotFundsPnlBoundsLimit writes the whole SpotFunds self-computed P&L-bounds
@@ -402,15 +415,15 @@ func (n *localNode) PutPositionLimit(
 func (n *localNode) PutSpotFundsPnlBoundsLimit(
 	ctx context.Context, _ MutationKey, limit domain.LimitSpotFundsPnlBounds, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
-) (marketdata.Sink, error) {
+) (domain.LimitSpotFundsPnlBounds, marketdata.Sink, error) {
 	if err := n.beginLivePolicyConfiguration(); err != nil {
-		return nil, err
+		return domain.LimitSpotFundsPnlBounds{}, nil, err
 	}
 	defer n.endLivePolicyConfiguration()
 
 	key, err := limit.Key()
 	if err != nil {
-		return nil, err
+		return domain.LimitSpotFundsPnlBounds{}, nil, err
 	}
 	var groupCode, currency string
 	checkAccountAndCurrency := func() error {
@@ -440,32 +453,32 @@ func (n *localNode) PutSpotFundsPnlBoundsLimit(
 	// Preserve Replace's currency refusal before the barrier read.
 	if write == domain.LimitWriteReplace {
 		if err := checkAccountAndCurrency(); err != nil {
-			return nil, err
+			return domain.LimitSpotFundsPnlBounds{}, nil, err
 		}
 	}
 	prev, hadPrev, err := n.readSpotFundsPnlBoundsBarrier(ctx, key)
 	if err != nil {
-		return nil, err
+		return domain.LimitSpotFundsPnlBounds{}, nil, err
 	}
 	if err := checkLimitWrite(write, key, hadPrev); err != nil {
-		return nil, err
+		return domain.LimitSpotFundsPnlBounds{}, nil, err
 	}
 	if write != domain.LimitWriteReplace {
 		if err := checkAccountAndCurrency(); err != nil {
-			return nil, err
+			return domain.LimitSpotFundsPnlBounds{}, nil, err
 		}
 	}
 	if err := n.guardTightenOnlySpotFundsPnlBounds(
 		ctx, limit, prev, hadPrev, groupCode, currency, caller,
 	); err != nil {
-		return nil, fmt.Errorf("put spot funds pnl-bounds limit: %w", err)
+		return domain.LimitSpotFundsPnlBounds{}, nil, fmt.Errorf("put spot funds pnl-bounds limit: %w", err)
 	}
 	if limit.Scope != domain.ScopeAccount || missing == domain.MissingAccountCreate {
 		if err := n.ensureLimitAccount(
 			ctx, limit.Scope, limit.Account, missing,
 			"put spot-funds P&L bounds limit", caller,
 		); err != nil {
-			return nil, err
+			return domain.LimitSpotFundsPnlBounds{}, nil, err
 		}
 	}
 
@@ -474,10 +487,10 @@ func (n *localNode) PutSpotFundsPnlBoundsLimit(
 		Detail: setSpotFundsPnlBoundsLimitDetail(key, limit),
 	})
 	if err != nil {
-		return nil, err
+		return domain.LimitSpotFundsPnlBounds{}, nil, err
 	}
 	if err := n.realm.PutSpotFundsPnlBoundsLimit(ctx, limit); err != nil {
-		return nil, fmt.Errorf("put spot funds pnl-bounds limit: %w", err)
+		return domain.LimitSpotFundsPnlBounds{}, nil, fmt.Errorf("put spot funds pnl-bounds limit: %w", err)
 	}
 
 	sink, applyErr := n.applyPolicyChangeLocked(
@@ -488,17 +501,17 @@ func (n *localNode) PutSpotFundsPnlBoundsLimit(
 		},
 	)
 	if applyErr != nil {
-		return sink, fmt.Errorf("configure policy after limit: %w", applyErr)
+		return domain.LimitSpotFundsPnlBounds{}, sink, fmt.Errorf("configure policy after limit: %w", applyErr)
 	}
 
 	if err := n.audit(ctx, caller, audit); err != nil {
-		return sink, n.fatalPostEngineAuditByCode(
+		return domain.LimitSpotFundsPnlBounds{}, sink, n.fatalPostEngineAuditByCode(
 			"audit spot funds pnl-bounds limit", "policy",
 			key.Policy(),
 			fmt.Errorf("audit set limit: %w", err),
 		)
 	}
-	return sink, nil
+	return writtenBarrier(ctx, key, sink, n.readSpotFundsPnlBoundsBarrier)
 }
 
 // guardTightenOnlyOrderSize refuses a tighten-only caller's order-size barrier

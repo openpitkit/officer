@@ -61,8 +61,12 @@ type currencyPlan struct {
 // SetAccountCurrency sets or clears the account-level currency.
 func (n *localNode) SetAccountCurrency(
 	ctx context.Context, _ MutationKey, account domain.AccountID, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
-) error {
-	return n.editCurrency(ctx, currencyEdit{
+) (domain.Account, error) {
+	if err := n.beginLiveIdentityPublication(); err != nil {
+		return domain.Account{}, err
+	}
+	defer n.endLiveIdentityPublication()
+	if err := n.editCurrencyLocked(ctx, currencyEdit{
 		operation: "set account currency", kind: "account", target: account.String(),
 		currency: currency, caller: caller, missingAsset: missingAsset,
 		plan: func() (currencyPlan, error) {
@@ -71,14 +75,21 @@ func (n *localNode) SetAccountCurrency(
 		persist: func(change store.CurrencyChange) error {
 			return n.realm.SetAccountCurrency(context.WithoutCancel(ctx), account, change)
 		},
-	})
+	}); err != nil {
+		return domain.Account{}, err
+	}
+	return n.writtenAccount(ctx, account)
 }
 
 // SetGroupCurrency sets or clears a persisted account-group currency.
 func (n *localNode) SetGroupCurrency(
 	ctx context.Context, _ MutationKey, code string, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
-) error {
-	return n.editCurrency(ctx, currencyEdit{
+) (domain.AccountGroup, error) {
+	if err := n.beginLiveIdentityPublication(); err != nil {
+		return domain.AccountGroup{}, err
+	}
+	defer n.endLiveIdentityPublication()
+	if err := n.editCurrencyLocked(ctx, currencyEdit{
 		operation: "set group currency", kind: "group", target: code,
 		currency: currency, caller: caller, missingAsset: missingAsset,
 		plan: func() (currencyPlan, error) {
@@ -87,14 +98,21 @@ func (n *localNode) SetGroupCurrency(
 		persist: func(change store.CurrencyChange) error {
 			return n.realm.SetGroupCurrency(context.WithoutCancel(ctx), code, change)
 		},
-	})
+	}); err != nil {
+		return domain.AccountGroup{}, err
+	}
+	return n.writtenGroup(ctx, code)
 }
 
 // SetDefaultGroupCurrency sets or clears the reserved default group currency.
 func (n *localNode) SetDefaultGroupCurrency(
 	ctx context.Context, _ MutationKey, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
 ) error {
-	return n.editCurrency(ctx, currencyEdit{
+	if err := n.beginLiveIdentityPublication(); err != nil {
+		return err
+	}
+	defer n.endLiveIdentityPublication()
+	return n.editCurrencyLocked(ctx, currencyEdit{
 		operation: "set default group currency", kind: "group", target: "default",
 		currency: currency, caller: caller, missingAsset: missingAsset,
 		plan: func() (currencyPlan, error) {
@@ -106,17 +124,13 @@ func (n *localNode) SetDefaultGroupCurrency(
 	})
 }
 
-// editCurrency applies one currency edit in one exclusive engine section: the
+// editCurrencyLocked applies one currency edit in one exclusive engine section: the
 // engine takes the P&L resets and the currency, and the store commits both with
 // their audit in one transaction before any lane task runs.
-func (n *localNode) editCurrency(ctx context.Context, edit currencyEdit) error {
+func (n *localNode) editCurrencyLocked(ctx context.Context, edit currencyEdit) error {
 	if err := edit.missingAsset.ValidateFor(edit.currency); err != nil {
 		return err
 	}
-	if err := n.beginLiveIdentityPublication(); err != nil {
-		return err
-	}
-	defer n.endLiveIdentityPublication()
 
 	// A refused edit must leave no asset behind, so the edit is planned before
 	// its asset is registered. The section plans it again from settled state.

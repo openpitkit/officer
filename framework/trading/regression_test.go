@@ -396,7 +396,8 @@ func TestLateVenueOrder(t *testing.T) {
 
 			// One late order stops the account once: the operator's unblock holds.
 			_, before := f.venue.counts()
-			must(t, f.svc.UnblockAccount(auth.ContextWithCaller(testCtx, testCaller), "desk", domain.MissingAccountReject))
+			_, setUnblockAccountErr := f.svc.UnblockAccount(auth.ContextWithCaller(testCtx, testCaller), "desk", domain.MissingAccountReject)
+			must(t, setUnblockAccountErr)
 			if !tc.noEvent || tc.want != "" {
 				f.venue.push(event(link))
 			}

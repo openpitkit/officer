@@ -54,7 +54,7 @@ func TestSettlementAssetCoverPersists(t *testing.T) {
 	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetReject); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller); err != nil {
+	if _, err := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller); err != nil {
 		t.Fatal(err)
 	}
 	for _, req := range []domain.AdjustmentRequest{

@@ -194,7 +194,7 @@ func TestLocalNode_ForceAccountPnlResetRetainsHoldingsHistoryAndLatch(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.SetAccountBlocked(ctx, node.NewMutationKey(), "desk", true, "retained risk halt", domain.MissingAccountReject, caller); err != nil {
+	if _, err := n.SetAccountBlocked(ctx, node.NewMutationKey(), "desk", true, "retained risk halt", domain.MissingAccountReject, caller); err != nil {
 		t.Fatal(err)
 	}
 	reset := n.(node.AccountPnlResetter)
@@ -271,10 +271,10 @@ func TestArchivedScheduledReset(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := n.SetAccountArchived(ctx, key, "desk", node.AccountStatusChange{Archived: true}, caller); err != nil {
+			if _, _, err := n.SetAccountArchived(ctx, key, "desk", node.AccountStatusChange{Archived: true}, caller); err != nil {
 				t.Fatal(err)
 			}
-			if err := n.SetAccountBlocked(ctx, key, "desk", true, "risk", domain.MissingAccountReject, caller); err != nil {
+			if _, err := n.SetAccountBlocked(ctx, key, "desk", true, "risk", domain.MissingAccountReject, caller); err != nil {
 				t.Fatal(err)
 			}
 			reset := n.(node.AccountPnlResetter)
@@ -288,7 +288,7 @@ func TestArchivedScheduledReset(t *testing.T) {
 					t.Fatalf("archived reset: %+v %v", row, err)
 				}
 			}
-			if _, err := n.SetAccountArchived(ctx, key, "desk", node.AccountStatusChange{Archived: false}, caller); err != nil {
+			if _, _, err := n.SetAccountArchived(ctx, key, "desk", node.AccountStatusChange{Archived: false}, caller); err != nil {
 				t.Fatal(err)
 			}
 			row, _, err := r.GetAccount(ctx, "desk")
@@ -296,7 +296,7 @@ func TestArchivedScheduledReset(t *testing.T) {
 				t.Fatalf("reactivated: %+v %v", row, err)
 			}
 			if state == "realized" {
-				if err := n.SetAccountBlocked(ctx, key, "desk", false, "", domain.MissingAccountReject, caller); err != nil {
+				if _, err := n.SetAccountBlocked(ctx, key, "desk", false, "", domain.MissingAccountReject, caller); err != nil {
 					t.Fatal(err)
 				}
 				realizeResetPosition(t, n, "desk", "102")
@@ -622,7 +622,7 @@ func TestLocalNode_FirstCurrencyAfterRoundTripRestartsPnl(t *testing.T) {
 		t.Fatalf("round trip left %+v %v, want the missing-currency halt", account, err)
 	}
 
-	if err := n.SetAccountCurrency(ctx, node.NewMutationKey(), "desk", "USD", caller, domain.MissingAssetReject); err != nil {
+	if _, err := n.SetAccountCurrency(ctx, node.NewMutationKey(), "desk", "USD", caller, domain.MissingAssetReject); err != nil {
 		t.Fatalf("SetAccountCurrency: %v", err)
 	}
 	account, _, err = realm.GetAccount(ctx, "desk")

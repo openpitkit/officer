@@ -54,7 +54,7 @@ func TestLocalNode_FirstCurrencyAssignmentRetainsMatchingCashAndResetsPnlHalt(t 
 			t.Fatal(err)
 		}
 	}
-	if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetAccountCurrency: %v", err)
 	}
 	account, _, err := n.GetAccountState(ctx, id)
@@ -87,7 +87,7 @@ func TestLocalNode_FirstCurrencyAssignmentReportsOtherCurrencyBalance(t *testing
 			t.Fatal(err)
 		}
 	}
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate)
+	_, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate)
 	var blocked domain.CurrencyChangeBlockedError
 	if !errors.As(err, &blocked) || !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("currency error = %v", err)
@@ -130,7 +130,7 @@ func TestLocalNode_FirstCurrencyAssignmentRetainsPositionGuards(t *testing.T) {
 			if err := st.UpsertBalance(ctx, balance); err != nil {
 				t.Fatal(err)
 			}
-			err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate)
+			_, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate)
 			var blocked domain.CurrencyChangeBlockedError
 			if !errors.As(err, &blocked) || len(blocked.Reasons) != 1 ||
 				blocked.Reasons[0].Kind != test.kind {
@@ -150,7 +150,7 @@ func TestLocalNode_SetAccountCurrencyAuditsAndGuardsOpenBalances(t *testing.T) {
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetAccountCurrency: %v", err)
 	}
 	account, _, err := n.GetAccountState(ctx, id)
@@ -178,7 +178,7 @@ func TestLocalNode_SetAccountCurrencyAuditsAndGuardsOpenBalances(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpsertBalance: %v", err)
 	}
-	err = n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate)
+	_, err = n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrConflict) ||
 		!strings.Contains(err.Error(), "carry state that prevents a currency change") {
 		t.Fatalf("SetAccountCurrency guarded = %v, want ErrConflict", err)
@@ -661,7 +661,7 @@ func TestLocalNode_SetAccountCurrencyGuardsRealizedPnlRows(t *testing.T) {
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetAccountCurrency: %v", err)
 	}
 	if err := st.UpsertBalance(ctx, domain.Balance{
@@ -672,7 +672,7 @@ func TestLocalNode_SetAccountCurrencyGuardsRealizedPnlRows(t *testing.T) {
 		t.Fatalf("UpsertBalance: %v", err)
 	}
 
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate)
+	_, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrConflict) ||
 		!strings.Contains(err.Error(), "state that prevents a currency change") {
 		t.Fatalf("SetAccountCurrency guarded = %v, want ErrConflict", err)
@@ -699,7 +699,7 @@ func TestLocalNode_SetAccountCurrencyGuardsRetainedBalancePnlHalt(t *testing.T) 
 		t.Fatalf("UpsertBalance: %v", err)
 	}
 
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
+	_, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
 	var blocked domain.CurrencyChangeBlockedError
 	if !errors.Is(err, domain.ErrConflict) || !errors.As(err, &blocked) ||
 		blocked.Scope != domain.ScopeAccount || blocked.TargetID != id.String() {
@@ -767,7 +767,7 @@ func TestLocalNode_SetAccountCurrencyResetsAccountPnl(t *testing.T) {
 				t.Fatalf("ListAudit(before): %v", err)
 			}
 
-			if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, test.currency, testCaller, domain.MissingAssetCreate); err != nil {
+			if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, test.currency, testCaller, domain.MissingAssetCreate); err != nil {
 				t.Fatalf("SetAccountCurrency: %v", err)
 			}
 
@@ -825,7 +825,8 @@ func TestLocalNode_InheritedCurrencyEditsResetAccountPnl(t *testing.T) {
 		{
 			name: "group currency", inheriting: "desk",
 			set: func(ctx context.Context, n *localNode, currency string) error {
-				return n.SetGroupCurrency(ctx, NewMutationKey(), "desk", currency, testCaller, domain.MissingAssetCreate)
+				_, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", currency, testCaller, domain.MissingAssetCreate)
+				return err
 			},
 		},
 		{
@@ -956,7 +957,7 @@ func TestLocalNode_CurrencyChangeBlocksActiveOrder(t *testing.T) {
 		t.Fatalf("ListAudit(before): %v", err)
 	}
 
-	err = n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
+	_, err = n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
 	var blocked domain.CurrencyChangeBlockedError
 	if !errors.Is(err, domain.ErrConflict) || !errors.As(err, &blocked) ||
 		blocked.Scope != domain.ScopeAccount || blocked.TargetID != id.String() {
@@ -992,7 +993,7 @@ func TestLocalNode_GroupCurrencyIgnoresOwnCurrencyActiveOrder(t *testing.T) {
 	); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
-	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "USD", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "USD", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetGroupCurrency initial USD: %v", err)
 	}
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
@@ -1006,7 +1007,7 @@ func TestLocalNode_GroupCurrencyIgnoresOwnCurrencyActiveOrder(t *testing.T) {
 		t.Fatalf("CreateOrder own-currency: %v", err)
 	}
 
-	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "EUR", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "EUR", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetGroupCurrency with own-currency active order: %v", err)
 	}
 
@@ -1021,7 +1022,7 @@ func TestLocalNode_GroupCurrencyIgnoresOwnCurrencyActiveOrder(t *testing.T) {
 		t.Fatalf("CreateOrder inheriting: %v", err)
 	}
 
-	err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "USD", testCaller, domain.MissingAssetCreate)
+	_, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "USD", testCaller, domain.MissingAssetCreate)
 	var blocked domain.CurrencyChangeBlockedError
 	if !errors.Is(err, domain.ErrConflict) || !errors.As(err, &blocked) ||
 		blocked.Scope != domain.ScopeAccountGroup ||
@@ -1060,7 +1061,7 @@ func TestLocalNode_CurrencyChangeBlocksSpotFundsPnlBounds(t *testing.T) {
 		assertAuditRefusal := assertCurrencyRefusalAudit(t, n, ctx, domain.AuditRow{
 			Action: domain.AuditActionSetAccountCurrency, Account: "acc-1",
 		}, "Account acc-1 currency change EUR → USD refused: ")
-		err := n.SetAccountCurrency(ctx, NewMutationKey(), "acc-1", "USD", testCaller, domain.MissingAssetCreate)
+		_, err := n.SetAccountCurrency(ctx, NewMutationKey(), "acc-1", "USD", testCaller, domain.MissingAssetCreate)
 		var blocked domain.CurrencyChangeBlockedError
 		if !errors.As(err, &blocked) || blocked.Scope != domain.ScopeAccount ||
 			blocked.TargetID != "acc-1" {
@@ -1105,7 +1106,7 @@ func TestLocalNode_CurrencyChangeBlocksSpotFundsPnlBounds(t *testing.T) {
 		assertAuditRefusal := assertCurrencyRefusalAudit(t, n, ctx, domain.AuditRow{
 			Action: domain.AuditActionSetGroupCurrency, Group: "desk",
 		}, "Group desk currency change EUR → USD refused: ")
-		err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "USD", testCaller, domain.MissingAssetCreate)
+		_, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "USD", testCaller, domain.MissingAssetCreate)
 		var blocked domain.CurrencyChangeBlockedError
 		if !errors.As(err, &blocked) || blocked.Scope != domain.ScopeAccountGroup ||
 			blocked.TargetID != "desk" {
@@ -1204,7 +1205,7 @@ func TestLocalNode_CurrencyChangeBalanceDominatesCurrencyValuedLimit(t *testing.
 		t.Fatalf("PutSpotFundsPnlBoundsLimit: %v", err)
 	}
 
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), "acc-1", "USD", testCaller, domain.MissingAssetCreate)
+	_, err := n.SetAccountCurrency(ctx, NewMutationKey(), "acc-1", "USD", testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("SetAccountCurrency = %v, want ErrConflict", err)
 	}
@@ -1237,7 +1238,7 @@ func TestLocalNode_SetAccountCurrencyDoesNotRestateHaltWhenEffectiveUnchanged(
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetAccountCurrency: %v", err)
 	}
 	if len(eng.accountPnlStateCalls) != 0 {
@@ -1278,7 +1279,7 @@ func TestLocalNode_SetAccountCurrencyBlockerReadFailureLeavesStateUntouched(t *t
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
+	_, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, readErr) {
 		t.Fatalf("SetAccountCurrency error = %v, want open-balance read failure", err)
 	}
@@ -1304,7 +1305,7 @@ func TestLocalNode_SetAccountCurrencyGuardsAverageEntryPriceOne(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpsertBalance: %v", err)
 	}
-	if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); !errors.Is(err, domain.ErrConflict) {
+	if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("SetAccountCurrency = %v, want average-entry-price guard", err)
 	}
 }
@@ -1328,7 +1329,7 @@ func TestLocalNode_SetAccountCurrencyLeavesEmptyPnlAlone(t *testing.T) {
 			if err := st.SetAccountPnl(ctx, id, pnl, ""); err != nil {
 				t.Fatalf("SetAccountPnl: %v", err)
 			}
-			if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
+			if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
 				t.Fatalf("SetAccountCurrency: %v", err)
 			}
 			if len(eng.accountPnlStateCalls) != 0 {
@@ -1387,7 +1388,7 @@ func TestLocalNode_RefusedAccountCurrencyKeepsPnl(t *testing.T) {
 				Action: domain.AuditActionSetAccountCurrency, Account: id,
 			}, "Account acc-1 currency change USD → EUR refused: ")
 
-			err = n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate)
+			_, err = n.SetAccountCurrency(ctx, NewMutationKey(), id, "EUR", testCaller, domain.MissingAssetCreate)
 			var blocked domain.CurrencyChangeBlockedError
 			if !errors.Is(err, domain.ErrConflict) || !errors.As(err, &blocked) {
 				t.Fatalf("SetAccountCurrency = %v, want a currency refusal", err)
@@ -1432,7 +1433,7 @@ func TestLocalNode_AgentCurrencyEditCannotResetPnl(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "CHF", agentCaller, domain.MissingAssetCreate); !errors.Is(err, domain.ErrLoosening) {
+		if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "CHF", agentCaller, domain.MissingAssetCreate); !errors.Is(err, domain.ErrLoosening) {
 			t.Fatalf("agent SetAccountCurrency(%s) = %v, want ErrLoosening", id, err)
 		}
 		after, _, err := st.GetAccount(ctx, id)
@@ -1443,7 +1444,7 @@ func TestLocalNode_AgentCurrencyEditCannotResetPnl(t *testing.T) {
 	if _, found, err := st.GetAsset(ctx, "CHF"); err != nil || found {
 		t.Fatalf("refused agent edit registered the asset: found=%v err=%v", found, err)
 	}
-	if err := n.SetAccountCurrency(ctx, NewMutationKey(), "clean", "CHF", agentCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), "clean", "CHF", agentCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("agent SetAccountCurrency(clean): %v", err)
 	}
 	assertAccountPnlResets(t, eng)
@@ -1474,7 +1475,7 @@ func TestLocalNode_MembershipCurrencyGuardsAccountPnl(t *testing.T) {
 			Account: "account",
 			Group:   "desk-eur",
 		}, "Account account group change refused (currency USD → EUR): ")
-		err := n.SetAccountGroup(
+		_, err := n.SetAccountGroup(
 			ctx, NewMutationKey(),
 			"account",
 			"desk-eur",
@@ -1574,7 +1575,7 @@ func TestLocalNode_SetAccountCurrencyGuardLeavesNoAssetBeforeLane(t *testing.T) 
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetAccountCurrency: %v", err)
 	}
 	if err := st.UpsertBalance(ctx, domain.Balance{
@@ -1585,7 +1586,7 @@ func TestLocalNode_SetAccountCurrencyGuardLeavesNoAssetBeforeLane(t *testing.T) 
 		t.Fatalf("UpsertBalance: %v", err)
 	}
 
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "CHF", testCaller, domain.MissingAssetCreate)
+	_, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "CHF", testCaller, domain.MissingAssetCreate)
 	var blocked domain.CurrencyChangeBlockedError
 	if !errors.Is(err, domain.ErrConflict) || !errors.As(err, &blocked) ||
 		blocked.Scope != domain.ScopeAccount || blocked.TargetID != id.String() {
@@ -1695,7 +1696,7 @@ func TestLocalNode_SetAccountCurrencyUnchangedSkipsAssetRegistration(t *testing.
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetAccountCurrency initial: %v", err)
 	}
 	rowsBefore, err := n.ListAudit(ctx, 100)
@@ -1709,7 +1710,7 @@ func TestLocalNode_SetAccountCurrencyUnchangedSkipsAssetRegistration(t *testing.
 		err:        lookupErr,
 	}
 
-	if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetAccountCurrency unchanged: %v", err)
 	}
 	rowsAfter, err := n.ListAudit(ctx, 100)
@@ -1726,7 +1727,7 @@ func TestLocalNode_SetAccountCurrencyRejectsUnknownAccountBeforeAssetCreation(t 
 	n, _ := newTestNode(t, newFakeEngine())
 	ctx := context.Background()
 
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), "missing", "CHF", testCaller, domain.MissingAssetCreate)
+	_, err := n.SetAccountCurrency(ctx, NewMutationKey(), "missing", "CHF", testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("SetAccountCurrency = %v, want ErrNotFound", err)
 	}
@@ -1753,7 +1754,7 @@ func TestLocalNode_SetAccountCurrencyCreatesAndPublishesMissingAsset(t *testing.
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	if err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "CHF", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "CHF", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetAccountCurrency: %v", err)
 	}
 	account, _, err := n.GetAccountState(ctx, id)
@@ -1806,7 +1807,7 @@ func TestLocalNode_SetAccountCurrencyValidatesStoredAssetBeforeEngine(t *testing
 		RealmStore: n.realm,
 		asset:      "USD",
 	}
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
+	_, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
 	if err == nil || errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("SetAccountCurrency = %v, want internal error", err)
 	}
@@ -1829,7 +1830,7 @@ func TestLocalNode_SetAccountCurrencyRejectsMissingLiveAssetAlias(t *testing.T) 
 	eng.resolverMu.Lock()
 	delete(eng.assetResolverIDs, "USD")
 	eng.resolverMu.Unlock()
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
+	_, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
 	if err == nil || errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "live dictionary") {
 		t.Fatalf("missing live asset alias = %v, want internal error", err)
 	}
@@ -1854,7 +1855,7 @@ func TestLocalNode_SetAccountCurrencyRejectsStoredLiveAssetMismatch(t *testing.T
 		RealmStore: n.realm,
 		asset:      "USD",
 	}
-	err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
+	_, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
 	if err == nil || errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("SetAccountCurrency = %v, want internal error", err)
 	}
@@ -1876,10 +1877,12 @@ func TestLocalNode_CurrencyEditPostEngineStoreFailureFatals(t *testing.T) {
 		set  func(context.Context, *localNode) error
 	}{
 		{name: "account", set: func(ctx context.Context, n *localNode) error {
-			return n.SetAccountCurrency(ctx, NewMutationKey(), "acc-1", "USD", testCaller, domain.MissingAssetCreate)
+			_, err := n.SetAccountCurrency(ctx, NewMutationKey(), "acc-1", "USD", testCaller, domain.MissingAssetCreate)
+			return err
 		}},
 		{name: "group", set: func(ctx context.Context, n *localNode) error {
-			return n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "USD", testCaller, domain.MissingAssetCreate)
+			_, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "USD", testCaller, domain.MissingAssetCreate)
+			return err
 		}},
 		{name: "default group", set: func(ctx context.Context, n *localNode) error {
 			return n.SetDefaultGroupCurrency(ctx, NewMutationKey(), "USD", testCaller, domain.MissingAssetCreate)
@@ -1960,7 +1963,7 @@ func TestLocalNode_CurrencyEditEngineFailureRebuilds(t *testing.T) {
 				return fakeBuild(next, &rebuilt)(snapshot)
 			}
 
-			err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
+			_, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
 			if !errors.Is(err, asyncengine.ErrChainRetryUnsafe) || (test.cause != nil && !errors.Is(err, test.cause)) {
 				t.Fatalf("SetAccountCurrency = %v, want the cause and the retry-unsafe marker", err)
 			}
@@ -2010,7 +2013,7 @@ func TestLocalNode_CurrencyEditStoresBlockBeforeReset(t *testing.T) {
 				want = domain.Account{Currency: "EUR", Pnl: "-12"}
 			}
 
-			err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
+			_, err := n.SetAccountCurrency(ctx, NewMutationKey(), id, "USD", testCaller, domain.MissingAssetCreate)
 			if !errors.Is(err, cause) || !errors.Is(fatalErr, cause) {
 				t.Fatalf("edit error = %v, fatal = %v, want %v", err, fatalErr, cause)
 			}
@@ -2035,7 +2038,7 @@ func TestLocalNode_GroupCurrencyGuardsOnlyEffectiveCurrencyChanges(t *testing.T)
 	if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "desk-a"}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateGroup desk-a: %v", err)
 	}
-	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "USD", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "USD", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetGroupCurrency initial USD: %v", err)
 	}
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
@@ -2064,14 +2067,14 @@ func TestLocalNode_GroupCurrencyGuardsOnlyEffectiveCurrencyChanges(t *testing.T)
 	upsertNonzero("inheriting")
 	upsertNonzero("own-currency")
 
-	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "USD", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "USD", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetGroupCurrency same USD with nonempty members: %v", err)
 	}
 
 	if err := st.DeleteBalance(ctx, "own-currency", "USD"); err != nil {
 		t.Fatalf("DeleteBalance own-currency: %v", err)
 	}
-	err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "EUR", testCaller, domain.MissingAssetCreate)
+	_, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "EUR", testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, domain.ErrConflict) ||
 		!strings.Contains(err.Error(), "1 account(s)") {
 		t.Fatalf("SetGroupCurrency with inheriting member = %v, want blocker", err)
@@ -2081,7 +2084,7 @@ func TestLocalNode_GroupCurrencyGuardsOnlyEffectiveCurrencyChanges(t *testing.T)
 	if err := st.DeleteBalance(ctx, "inheriting", "USD"); err != nil {
 		t.Fatalf("DeleteBalance inheriting: %v", err)
 	}
-	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "EUR", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "EUR", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetGroupCurrency with own-currency member: %v", err)
 	}
 
@@ -2093,7 +2096,7 @@ func TestLocalNode_GroupCurrencyGuardsOnlyEffectiveCurrencyChanges(t *testing.T)
 	}); err != nil {
 		t.Fatalf("UpsertBalance zero: %v", err)
 	}
-	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "EUR", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "EUR", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetGroupCurrency with zero-only row: %v", err)
 	}
 	if err := st.UpsertBalance(ctx, domain.Balance{
@@ -2102,7 +2105,7 @@ func TestLocalNode_GroupCurrencyGuardsOnlyEffectiveCurrencyChanges(t *testing.T)
 	}); err != nil {
 		t.Fatalf("UpsertBalance halt: %v", err)
 	}
-	err = n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "JPY", testCaller, domain.MissingAssetCreate)
+	_, err = n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "JPY", testCaller, domain.MissingAssetCreate)
 	var blocked domain.CurrencyChangeBlockedError
 	if !errors.Is(err, domain.ErrConflict) || !errors.As(err, &blocked) ||
 		blocked.Scope != domain.ScopeAccountGroup || blocked.TargetID != "desk-a" {
@@ -2111,7 +2114,7 @@ func TestLocalNode_GroupCurrencyGuardsOnlyEffectiveCurrencyChanges(t *testing.T)
 	if err := st.DeleteBalance(ctx, "inheriting", "USD"); err != nil {
 		t.Fatalf("DeleteBalance halt: %v", err)
 	}
-	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "JPY", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "JPY", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetGroupCurrency after deleting halt row: %v", err)
 	}
 }
@@ -2142,7 +2145,7 @@ func TestLocalNode_GroupCurrencyClearAllowsUnchangedEffectiveCurrency(t *testing
 		t.Fatalf("UpsertBalance: %v", err)
 	}
 
-	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk", "", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("clear group currency with unchanged effective currency: %v", err)
 	}
 	group, ok, err := st.GetGroup(ctx, "desk")
@@ -2366,14 +2369,14 @@ func TestLocalNode_CurrencyAutoCreatesAssets(t *testing.T) {
 		t.Fatalf("GetAsset(CAD) = ok %v err %v, want auto-created", ok, err)
 	}
 
-	if err := n.SetAccountCurrency(ctx, NewMutationKey(), "acc-1", "SEK", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetAccountCurrency(ctx, NewMutationKey(), "acc-1", "SEK", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetAccountCurrency auto-create: %v", err)
 	}
 	if _, ok, err := st.GetAsset(ctx, "SEK"); err != nil || !ok {
 		t.Fatalf("GetAsset(SEK) = ok %v err %v, want auto-created", ok, err)
 	}
 
-	if err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "NOK", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, err := n.SetGroupCurrency(ctx, NewMutationKey(), "desk-a", "NOK", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetGroupCurrency auto-create: %v", err)
 	}
 	if _, ok, err := st.GetAsset(ctx, "NOK"); err != nil || !ok {

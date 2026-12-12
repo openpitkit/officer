@@ -150,7 +150,7 @@ func TestPutOrderSizeLimit_CreatedAccountBarrierIsEnforced(t *testing.T) {
 	const account = domain.AccountID("os-acc")
 
 	// Quantity caps are keyed by the traded underlying asset.
-	if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), domain.LimitOrderSize{
+	if _, _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), domain.LimitOrderSize{
 		Mode:        domain.RuleModeReject,
 		Scope:       domain.ScopeAccountUnderlyingAsset,
 		Account:     account,
@@ -186,7 +186,7 @@ func TestPutRateLimit_CreatedAccountBarrierIsEnforced(t *testing.T) {
 	n, caller := newMissingAccountNode(t)
 	const account = domain.AccountID("rl-acc")
 
-	if _, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
+	if _, _, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
 		Scope:     domain.ScopeAccount,
 		Account:   account,
 		MaxOrders: 1,
@@ -228,7 +228,7 @@ func TestPutSpotFundsPnlBoundsLimit_CreatedAccountBarrierIsEnforced(t *testing.T
 	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
-	if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+	if _, _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 		Axis:       domain.SpotFundsPnlAxisRealized,
 		Scope:      domain.ScopeAccount,
 		Account:    account,
@@ -286,7 +286,7 @@ func TestPutSpotFundsPnlBoundsLimit_UnrealizedAndTotalBlockOnNextOrder(t *testin
 			if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller, domain.MissingAssetCreate); err != nil {
 				t.Fatalf("SetDefaultGroupCurrency: %v", err)
 			}
-			if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+			if _, _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 				Axis:       axis,
 				Scope:      domain.ScopeAccount,
 				Account:    account,
@@ -325,7 +325,7 @@ func TestPutSpotFundsPnlBoundsLimit_UnrealizedAndTotalBlockOnNextOrder(t *testin
 				t.Fatalf("order after the restart: err=%v result=%+v, want rejected", err, result)
 			}
 
-			if err := n.SetAccountBlocked(
+			if _, err := n.SetAccountBlocked(
 				ctx, node.NewMutationKey(), account, false, "", domain.MissingAccountReject, caller,
 			); err != nil {
 				t.Fatalf("unblock: %v", err)
@@ -356,7 +356,7 @@ func TestPutSpotFundsPnlBoundsLimit_RestartWithinBoundStaysUnblocked(t *testing.
 	for _, axis := range []domain.SpotFundsPnlAxis{
 		domain.SpotFundsPnlAxisUnrealized, domain.SpotFundsPnlAxisTotal,
 	} {
-		if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+		if _, _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 			Axis: axis, Scope: domain.ScopeAccount, Account: account,
 			Currency: "USDT", LowerBound: "-1000",
 		}, domain.LimitWriteReplace, domain.MissingAccountCreate, caller); err != nil {
@@ -388,7 +388,7 @@ func TestPutSpotFundsPnlBoundsLimit_RealizedBlocksAtPreTrade(t *testing.T) {
 	if err := n.SetDefaultGroupCurrency(ctx, node.NewMutationKey(), "USDT", caller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("SetDefaultGroupCurrency: %v", err)
 	}
-	if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+	if _, _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 		Axis:       domain.SpotFundsPnlAxisRealized,
 		Scope:      domain.ScopeAccount,
 		Account:    account,
@@ -409,7 +409,7 @@ func TestPutSpotFundsPnlBoundsLimit_RealizedBlocksAtPreTrade(t *testing.T) {
 	}
 	assertPnlBlocked(t, n, account, "realized pnl")
 
-	if err := n.SetAccountBlocked(
+	if _, err := n.SetAccountBlocked(
 		ctx, node.NewMutationKey(), account, false, "", domain.MissingAccountReject, caller,
 	); err != nil {
 		t.Fatalf("unblock: %v", err)
@@ -478,7 +478,7 @@ func TestPutSpotFundsPnlBoundsLimit_RejectLeavesNoAccount(t *testing.T) {
 	n, caller := newMissingAccountNode(t)
 	const account = domain.AccountID("never-created")
 
-	_, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+	_, _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 		Axis:       domain.SpotFundsPnlAxisRealized,
 		Scope:      domain.ScopeAccount,
 		Account:    account,

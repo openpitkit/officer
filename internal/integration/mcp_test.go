@@ -1526,16 +1526,16 @@ func (s *captureNSource) UpdateAccount(ctx context.Context, oldID domain.Account
 	return domain.Account{}, domain.ErrNotImplemented
 }
 
-func (s *fakeSource) SetAccountStatus(context.Context, domain.AccountID, domain.AccountStatus) error {
-	return domain.ErrNotImplemented
+func (s *fakeSource) SetAccountStatus(context.Context, domain.AccountID, domain.AccountStatus) (domain.Account, error) {
+	return domain.Account{}, domain.ErrNotImplemented
 }
 
 func (s *fakeSource) DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error {
 	return domain.ErrNotImplemented
 }
 
-func (s *captureNSource) SetAccountStatus(context.Context, domain.AccountID, domain.AccountStatus) error {
-	return domain.ErrNotImplemented
+func (s *captureNSource) SetAccountStatus(context.Context, domain.AccountID, domain.AccountStatus) (domain.Account, error) {
+	return domain.Account{}, domain.ErrNotImplemented
 }
 
 func (s *captureNSource) DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error {
@@ -1590,20 +1590,20 @@ func (s *captureNSource) DeleteGroup(ctx context.Context, code string, force boo
 	return domain.ErrNotImplemented
 }
 
-func (s *fakeSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) error {
-	return domain.ErrNotImplemented
+func (s *fakeSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) (domain.Account, error) {
+	return domain.Account{}, domain.ErrNotImplemented
 }
 
-func (s *fakeSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
-	return domain.ErrNotImplemented
+func (s *fakeSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) (domain.Account, error) {
+	return domain.Account{}, domain.ErrNotImplemented
 }
 
-func (s *captureNSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) error {
-	return domain.ErrNotImplemented
+func (s *captureNSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) (domain.Account, error) {
+	return domain.Account{}, domain.ErrNotImplemented
 }
 
-func (s *captureNSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
-	return domain.ErrNotImplemented
+func (s *captureNSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) (domain.Account, error) {
+	return domain.Account{}, domain.ErrNotImplemented
 }
 
 func (s *fakeSource) ApplyExecutionReport(ctx context.Context, in domain.ExecutionReportInput) (engine.ExecutionReportResult, frameworkmcp.Attestation, error) {

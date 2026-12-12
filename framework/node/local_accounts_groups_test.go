@@ -83,7 +83,7 @@ func TestLocalNode_BlockRaceRechecksInsideChain(t *testing.T) {
 					}, testCaller); err != nil {
 						t.Fatal(err)
 					}
-				} else if err := n.SetAccountBlocked(ctx, NewMutationKey(), id, true, "operator block", domain.MissingAccountCreate, testCaller); err != nil {
+				} else if _, err := n.SetAccountBlocked(ctx, NewMutationKey(), id, true, "operator block", domain.MissingAccountCreate, testCaller); err != nil {
 					t.Fatal(err)
 				}
 				var err error
@@ -97,7 +97,7 @@ func TestLocalNode_BlockRaceRechecksInsideChain(t *testing.T) {
 				}
 			}
 			n.realm = probe
-			err := n.SetAccountBlocked(ctx, NewMutationKey(), id, true, "replacement", domain.MissingAccountCreate, tc.caller)
+			_, err := n.SetAccountBlocked(ctx, NewMutationKey(), id, true, "replacement", domain.MissingAccountCreate, tc.caller)
 			if tc.conflict {
 				if !errors.Is(err, domain.ErrConflict) {
 					t.Fatalf("block = %v, want conflict", err)
@@ -124,7 +124,7 @@ func TestLocalNode_BlockRaceRechecksInsideChain(t *testing.T) {
 			} else {
 				assertFakeOrderBlock(t, eng, id, true, "operator block")
 			}
-			if err := n.SetAccountBlocked(ctx, NewMutationKey(), id, false, "", domain.MissingAccountCreate, testCaller); err != nil {
+			if _, err := n.SetAccountBlocked(ctx, NewMutationKey(), id, false, "", domain.MissingAccountCreate, testCaller); err != nil {
 				t.Fatalf("node unusable after race: %v", err)
 			}
 		})
@@ -185,7 +185,7 @@ func TestLocalNode_SetGroupBlockedRejectsMissingLiveGroupAlias(t *testing.T) {
 	eng.resolverMu.Lock()
 	delete(eng.groupResolverIDs, "desk")
 	eng.resolverMu.Unlock()
-	err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk", true, "risk", testCaller)
+	_, err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk", true, "risk", testCaller)
 	if err == nil || errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "live dictionary") {
 		t.Fatalf("missing live group alias = %v, want internal error", err)
 	}
@@ -212,7 +212,7 @@ func TestLocalNode_SetGroupBlockedRejectsStoredLiveIdentityMismatch(t *testing.T
 		RealmStore: n.realm,
 		group:      "desk",
 	}
-	err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk", true, "risk", testCaller)
+	_, err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk", true, "risk", testCaller)
 	if err == nil || errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("SetGroupBlocked = %v, want internal error", err)
 	}
@@ -236,7 +236,7 @@ func TestLocalNode_BlockUnblockAccount(t *testing.T) {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	if err := n.SetAccountBlocked(ctx, NewMutationKey(), id, true, "risk", domain.MissingAccountCreate, testCaller); err != nil {
+	if _, err := n.SetAccountBlocked(ctx, NewMutationKey(), id, true, "risk", domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatalf("block: %v", err)
 	}
 	account, _, err := n.GetAccountState(ctx, id)
@@ -248,7 +248,7 @@ func TestLocalNode_BlockUnblockAccount(t *testing.T) {
 	}
 	assertFakeOrderBlock(t, eng, id, true, "risk")
 
-	if err := n.SetAccountBlocked(ctx, NewMutationKey(), id, false, "", domain.MissingAccountCreate, testCaller); err != nil {
+	if _, err := n.SetAccountBlocked(ctx, NewMutationKey(), id, false, "", domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatalf("unblock: %v", err)
 	}
 	assertFakeOrderBlock(t, eng, id, false, "")
@@ -276,7 +276,7 @@ func TestLocalNode_SetAccountBlockedChecksCapturedContext(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	err := n.SetAccountBlocked(
+	_, err := n.SetAccountBlocked(
 		cancelled, NewMutationKey(), id, true, "risk", domain.MissingAccountCreate, testCaller,
 	)
 	if !errors.Is(err, context.Canceled) {
@@ -303,7 +303,7 @@ func TestLocalNode_SetAccountGroupPersistsMembership(t *testing.T) {
 	if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "desk-a"}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
-	if err := n.SetAccountGroup(ctx, NewMutationKey(), id, "desk-a", domain.MissingAccountCreate, testCaller); err != nil {
+	if _, err := n.SetAccountGroup(ctx, NewMutationKey(), id, "desk-a", domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatalf("SetAccountGroup: %v", err)
 	}
 	account, ok, err := n.realm.GetAccount(ctx, id)
@@ -331,7 +331,7 @@ func TestLocalNode_ListGroupRowsAccountRestriction(t *testing.T) {
 		if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount(id), testCaller, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("CreateAccount(%s): %v", id, err)
 		}
-		if err := n.SetAccountGroup(ctx, NewMutationKey(), id, group, domain.MissingAccountCreate, testCaller); err != nil {
+		if _, err := n.SetAccountGroup(ctx, NewMutationKey(), id, group, domain.MissingAccountCreate, testCaller); err != nil {
 			t.Fatalf("SetAccountGroup(%s, %s): %v", id, group, err)
 		}
 	}
@@ -405,7 +405,7 @@ func TestLocalNode_SetAccountGroupAutoCreatesUnknownGroup(t *testing.T) {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	if err := n.SetAccountGroup(ctx, NewMutationKey(), id, "new-desk", domain.MissingAccountCreate, testCaller); err != nil {
+	if _, err := n.SetAccountGroup(ctx, NewMutationKey(), id, "new-desk", domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatalf("SetAccountGroup into unknown group: %v", err)
 	}
 
@@ -444,7 +444,10 @@ func TestLocalNode_SetGroupBlockedRunsUnderLiveIdentityGate(t *testing.T) {
 	}
 
 	errs := make(chan error, 1)
-	go func() { errs <- n.SetGroupBlocked(ctx, NewMutationKey(), "desk-a", true, "risk", testCaller) }()
+	go func() {
+		_, err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk-a", true, "risk", testCaller)
+		errs <- err
+	}()
 
 	<-entered
 
@@ -485,7 +488,7 @@ func TestLocalNode_SetGroupBlockedAutoCreatesUnknownGroup(t *testing.T) {
 	// "new-desk" has never been created, so it is absent from the resolver.
 	eng.enforceResolver = true
 
-	if err := n.SetGroupBlocked(ctx, NewMutationKey(), "new-desk", true, "risk", testCaller); err != nil {
+	if _, err := n.SetGroupBlocked(ctx, NewMutationKey(), "new-desk", true, "risk", testCaller); err != nil {
 		t.Fatalf("SetGroupBlocked on unknown group: %v", err)
 	}
 
@@ -525,7 +528,7 @@ func TestLocalNode_SetGroupBlockedReplacesUnmirroredEngineReason(t *testing.T) {
 	); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	if err := n.SetAccountGroup(
+	if _, err := n.SetAccountGroup(
 		ctx, NewMutationKey(),
 		"acc-1",
 		"desk-a",
@@ -544,7 +547,7 @@ func TestLocalNode_SetGroupBlockedReplacesUnmirroredEngineReason(t *testing.T) {
 		t.Fatalf("seed engine group block: %v", err)
 	}
 
-	if err := n.SetGroupBlocked(
+	if _, err := n.SetGroupBlocked(
 		ctx, NewMutationKey(), "desk-a", true, "operator reason", testCaller,
 	); err != nil {
 		t.Fatalf("SetGroupBlocked: %v", err)
@@ -583,7 +586,7 @@ func TestLocalNode_SetAccountBlockedAuditFailureFatals(t *testing.T) {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	err := n.SetAccountBlocked(
+	_, err := n.SetAccountBlocked(
 		ctx, NewMutationKey(), id, true, "risk", domain.MissingAccountCreate, testCaller,
 	)
 	if errors.Is(err, domain.ErrNotFound) {
@@ -670,7 +673,7 @@ func TestLocalNode_SetAccountGroupAuditFailureFatals(t *testing.T) {
 		t.Fatalf("CreateGroup: %v", err)
 	}
 
-	err := n.SetAccountGroup(ctx, NewMutationKey(), id, "desk-a", domain.MissingAccountCreate, testCaller)
+	_, err := n.SetAccountGroup(ctx, NewMutationKey(), id, "desk-a", domain.MissingAccountCreate, testCaller)
 	if !errors.Is(err, auditErr) {
 		t.Fatalf("SetAccountGroup error = %v, want audit failure", err)
 	}
@@ -716,7 +719,7 @@ func TestLocalNode_SetGroupBlockedAuditFailureFatals(t *testing.T) {
 		t.Fatalf("CreateGroup: %v", err)
 	}
 
-	err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk-a", true, "risk", testCaller)
+	_, err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk-a", true, "risk", testCaller)
 	if !errors.Is(err, auditErr) {
 		t.Fatalf("SetGroupBlocked error = %v, want audit failure", err)
 	}
@@ -757,7 +760,7 @@ func TestLocalNode_SetGroupNotesAutoCreatesRegisteredGroup(t *testing.T) {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	if err := n.SetGroupNotes(ctx, NewMutationKey(), "new-desk", "vip desk", testCaller); err != nil {
+	if _, err := n.SetGroupNotes(ctx, NewMutationKey(), "new-desk", "vip desk", testCaller); err != nil {
 		t.Fatalf("SetGroupNotes on unknown group: %v", err)
 	}
 
@@ -771,7 +774,7 @@ func TestLocalNode_SetGroupNotesAutoCreatesRegisteredGroup(t *testing.T) {
 
 	// The group is now engine-registered, so moving an account into it succeeds
 	// against the strict resolver.
-	if err := n.SetAccountGroup(ctx, NewMutationKey(), id, "new-desk", domain.MissingAccountCreate, testCaller); err != nil {
+	if _, err := n.SetAccountGroup(ctx, NewMutationKey(), id, "new-desk", domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatalf("SetAccountGroup into notes-created group: %v", err)
 	}
 	account, ok, err := st.GetAccount(ctx, id)
@@ -866,9 +869,10 @@ func TestLocalNode_SetAccountBlockedStoreWriteInsideChain(t *testing.T) {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	assertAdministrativeStoreWriteSerialized(t, eng, probe, id, func() error {
-		return n.SetAccountBlocked(
+		_, err := n.SetAccountBlocked(
 			ctx, NewMutationKey(), id, true, "risk", domain.MissingAccountCreate, testCaller,
 		)
+		return err
 	})
 }
 
@@ -888,7 +892,7 @@ func TestLocalNode_SetAccountBlockedPostEngineStoreFailureFatals(t *testing.T) {
 	probe.failErr = cause
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
-	err := n.SetAccountBlocked(
+	_, err := n.SetAccountBlocked(
 		ctx, NewMutationKey(), id, true, "risk", domain.MissingAccountCreate, testCaller,
 	)
 	if !errors.Is(err, cause) || !errors.Is(err, asyncengine.ErrChainRetryUnsafe) {
@@ -918,9 +922,10 @@ func TestLocalNode_SetAccountGroupStoreWriteInsideExclusiveSection(t *testing.T)
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	assertAdministrativeStoreWriteSerialized(t, eng, probe, id, func() error {
-		return n.SetAccountGroup(
+		_, err := n.SetAccountGroup(
 			ctx, NewMutationKey(), id, "desk-a", domain.MissingAccountCreate, testCaller,
 		)
+		return err
 	})
 }
 
@@ -944,7 +949,7 @@ func TestLocalNode_SetAccountGroupPostEngineStoreFailureFatals(t *testing.T) {
 	}
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
-	err := n.SetAccountGroup(
+	_, err := n.SetAccountGroup(
 		ctx, NewMutationKey(), id, "desk-a", domain.MissingAccountCreate, testCaller,
 	)
 	if !errors.Is(err, cause) || !errors.Is(err, asyncengine.ErrChainRetryUnsafe) {
@@ -972,7 +977,7 @@ func TestLocalNode_SetGroupBlockedPersistsAfterEngine(t *testing.T) {
 	if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "desk-a"}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
-	if err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk-a", true, "risk", testCaller); err != nil {
+	if _, err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk-a", true, "risk", testCaller); err != nil {
 		t.Fatalf("SetGroupBlocked: %v", err)
 	}
 	group, ok, err := n.realm.GetGroup(ctx, "desk-a")
@@ -1003,7 +1008,7 @@ func TestLocalNode_SetGroupBlockedPostEngineStoreFailureFatals(t *testing.T) {
 	probe.failErr = cause
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
-	err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk-a", true, "risk", testCaller)
+	_, err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk-a", true, "risk", testCaller)
 	if !errors.Is(err, cause) || !errors.Is(err, asyncengine.ErrChainRetryUnsafe) {
 		t.Fatalf("SetGroupBlocked error = %v, want cause and retry-unsafe marker", err)
 	}
@@ -1032,7 +1037,7 @@ func TestLocalNode_ReblockOperatorAccountReplacesReasonAndAudits(t *testing.T) {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 	for _, reason := range []string{"first operator reason", "replacement operator reason"} {
-		if err := n.SetAccountBlocked(
+		if _, err := n.SetAccountBlocked(
 			ctx, NewMutationKey(), id, true, reason, domain.MissingAccountCreate, testCaller,
 		); err != nil {
 			t.Fatalf("SetAccountBlocked(%q): %v", reason, err)
@@ -1092,7 +1097,7 @@ func TestLocalNode_ReblockTypedAccountConflictsWithoutAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAudit(before): %v", err)
 	}
-	err = n.SetAccountBlocked(
+	_, err = n.SetAccountBlocked(
 		ctx, NewMutationKey(), id, true, "operator override",
 		domain.MissingAccountCreate, testCaller,
 	)
@@ -1133,14 +1138,14 @@ func TestLocalNode_BlockAccountAuditRecordsReason(t *testing.T) {
 	}
 	block := func(reason string) {
 		t.Helper()
-		if err := n.SetAccountBlocked(
+		if _, err := n.SetAccountBlocked(
 			ctx, NewMutationKey(), id, true, reason, domain.MissingAccountCreate, testCaller,
 		); err != nil {
 			t.Fatalf("block %q: %v", reason, err)
 		}
 	}
 	block("margin breach")
-	if err := n.SetAccountBlocked(
+	if _, err := n.SetAccountBlocked(
 		ctx, NewMutationKey(), id, false, "", domain.MissingAccountCreate, testCaller,
 	); err != nil {
 		t.Fatalf("unblock: %v", err)
@@ -1189,10 +1194,10 @@ func TestLocalNode_BlockGroupAuditRecordsReasonAndGroup(t *testing.T) {
 			t.Fatalf("CreateGroup %q: %v", code, err)
 		}
 	}
-	if err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk-a", true, "desk over limit", testCaller); err != nil {
+	if _, err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk-a", true, "desk over limit", testCaller); err != nil {
 		t.Fatalf("SetGroupBlocked: %v", err)
 	}
-	if err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk-a", false, "", testCaller); err != nil {
+	if _, err := n.SetGroupBlocked(ctx, NewMutationKey(), "desk-a", false, "", testCaller); err != nil {
 		t.Fatalf("SetGroupBlocked unblock: %v", err)
 	}
 
@@ -1352,7 +1357,7 @@ func TestLocalNode_SetAccountGroupAuditFilesMoveUnderBothGroups(t *testing.T) {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	if err := n.SetAccountGroup(
+	if _, err := n.SetAccountGroup(
 		ctx, NewMutationKey(), id, "desk-b", domain.MissingAccountCreate, testCaller,
 	); err != nil {
 		t.Fatalf("SetAccountGroup: %v", err)
@@ -1394,7 +1399,7 @@ func TestLocalNode_SetAccountGroupAuditFilesOpenEndedMoveOnce(t *testing.T) {
 		t.Fatalf("CreateAccount: %v", err)
 	}
 
-	if err := n.SetAccountGroup(
+	if _, err := n.SetAccountGroup(
 		ctx, NewMutationKey(), id, "desk-a", domain.MissingAccountCreate, testCaller,
 	); err != nil {
 		t.Fatalf("SetAccountGroup join: %v", err)
@@ -1405,7 +1410,7 @@ func TestLocalNode_SetAccountGroupAuditFilesOpenEndedMoveOnce(t *testing.T) {
 		t.Fatalf("join rows = %+v, want one desk-a row %q", rows, wantJoin)
 	}
 
-	if err := n.SetAccountGroup(
+	if _, err := n.SetAccountGroup(
 		ctx, NewMutationKey(), id, "", domain.MissingAccountCreate, testCaller,
 	); err != nil {
 		t.Fatalf("SetAccountGroup leave: %v", err)

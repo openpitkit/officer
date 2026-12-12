@@ -52,7 +52,7 @@ func TestAuditIdentityCapturedBeforeRenameAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.SetAccountNotes(ctx, NewMutationKey(), account.Code, "note", testCaller); err != nil {
+	if _, err := n.SetAccountNotes(ctx, NewMutationKey(), account.Code, "note", testCaller); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := n.UpdateAccount(ctx, NewMutationKey(), account.Code, domain.Account{Code: "after"}, testCaller)

@@ -96,31 +96,38 @@ func (n *localNode) SpotFundsLimitMode(ctx context.Context) (domain.SpotFundsLim
 
 func (n *localNode) SetSpotFundsLimitMode(
 	ctx context.Context, _ MutationKey, mode domain.SpotFundsLimitMode, caller domain.Caller,
-) error {
+) (domain.LimitSpotFundsLimitMode, error) {
 	if err := domain.ValidateSpotFundsLimitMode(mode); err != nil {
-		return err
+		return domain.LimitSpotFundsLimitMode{}, err
 	}
 	if err := n.beginLivePolicyConfiguration(); err != nil {
-		return err
+		return domain.LimitSpotFundsLimitMode{}, err
 	}
 	defer n.endLivePolicyConfiguration()
 
 	prev, err := n.storedSpotFundsLimitMode(ctx)
 	if err != nil {
-		return fmt.Errorf("set spot funds limit mode: %w", err)
+		return domain.LimitSpotFundsLimitMode{}, fmt.Errorf("set spot funds limit mode: %w", err)
 	}
 	if caller.TightenOnly() {
 		if err := mode.NoLooserThan(prev); err != nil {
-			return fmt.Errorf("set spot funds limit mode: %w", err)
+			return domain.LimitSpotFundsLimitMode{}, fmt.Errorf("set spot funds limit mode: %w", err)
 		}
 	}
 	if err := n.applySpotFundsLimitMode(ctx, caller, mode, store.AuditEntry{
 		Action: domain.AuditActionSetLimit,
 		Detail: setSpotFundsLimitModeDetail(mode),
 	}); err != nil {
-		return fmt.Errorf("set spot funds limit mode: %w", err)
+		return domain.LimitSpotFundsLimitMode{}, fmt.Errorf("set spot funds limit mode: %w", err)
 	}
-	return nil
+	stored, found, err := n.storedSpotFundsLimitModeRow(context.WithoutCancel(ctx))
+	if err != nil {
+		return domain.LimitSpotFundsLimitMode{}, domain.Internal(err)
+	}
+	if !found {
+		return domain.LimitSpotFundsLimitMode{}, fmt.Errorf("stored spot funds limit mode missing after write")
+	}
+	return domain.LimitSpotFundsLimitMode{Scope: domain.ScopeGlobal, Mode: stored}, nil
 }
 
 // applySpotFundsLimitMode stores next, applies it to the live engine, and audits

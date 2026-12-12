@@ -47,7 +47,7 @@ func seedHeldReviewNode(t *testing.T, n node.Node, mixed bool) domain.Order {
 		modes = append(modes, domain.RuleModeReviewWithoutHold)
 	}
 	for _, mode := range modes {
-		if _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), domain.LimitOrderSize{
+		if _, _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), domain.LimitOrderSize{
 			Mode: mode, Scope: domain.ScopeBroker, MaxQuantity: "4",
 		}, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
@@ -229,7 +229,7 @@ func TestLocalNodeHeldReviewCancelAfterRejectedConfirm(t *testing.T) {
 			n, _ := newLocalNodeAt(t, path, engine.NewOpenPitEngineBuildFunc())
 			order := seedHeldReviewNode(t, n, false)
 			ctx, caller := systemCtx(), auth.SystemCaller()
-			if _, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
+			if _, _, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
 				Scope: domain.ScopeAccount, Account: order.Account,
 				MaxOrders: 1, Window: time.Hour,
 			}, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
@@ -317,7 +317,7 @@ func TestLocalNodeHeldReviewForce(t *testing.T) {
 						order.AmountKind, order.AmountValue = domain.OrderAmountKindVolume, "500"
 					}
 					ctx, caller := systemCtx(), auth.SystemCaller()
-					if _, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
+					if _, _, err := n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Mode: domain.RuleModeReject,
 						Scope: domain.ScopeAccount, Account: order.Account,
 						MaxOrders: 1, Window: time.Hour,
 					}, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
@@ -403,7 +403,7 @@ func TestLocalNodeHeldReviewForceBlocked(t *testing.T) {
 					if _, err := n.CreateGroup(ctx, node.NewMutationKey(), domain.AccountGroup{Code: "review-desk"}, caller, domain.MissingAssetCreate); err != nil {
 						t.Fatal(err)
 					}
-					if err := n.SetAccountGroup(ctx, node.NewMutationKey(), order.Account, "review-desk", domain.MissingAccountReject, caller); err != nil {
+					if _, err := n.SetAccountGroup(ctx, node.NewMutationKey(), order.Account, "review-desk", domain.MissingAccountReject, caller); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -414,9 +414,11 @@ func TestLocalNodeHeldReviewForceBlocked(t *testing.T) {
 				before := heldReviewBalances(t, n, "0", "500", "5")
 				setBlocked := func(blocked bool) error {
 					if tier == "group" {
-						return n.SetGroupBlocked(ctx, node.NewMutationKey(), "review-desk", blocked, "risk", caller)
+						_, err := n.SetGroupBlocked(ctx, node.NewMutationKey(), "review-desk", blocked, "risk", caller)
+						return err
 					}
-					return n.SetAccountBlocked(ctx, node.NewMutationKey(), order.Account, blocked, "risk", domain.MissingAccountReject, caller)
+					_, err := n.SetAccountBlocked(ctx, node.NewMutationKey(), order.Account, blocked, "risk", domain.MissingAccountReject, caller)
+					return err
 				}
 				if err := setBlocked(true); err != nil {
 					t.Fatal(err)

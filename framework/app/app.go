@@ -384,7 +384,8 @@ func (b *Builder) Build(
 			} else if current.BlockReason != "" {
 				reason = current.BlockReason + "; " + reason
 			}
-			return service.BlockAccount(ctx, account, domain.NormalizeReason(reason), domain.MissingAccountReject)
+			_, err = service.BlockAccount(ctx, account, domain.NormalizeReason(reason), domain.MissingAccountReject)
+			return err
 		}, logger)
 	if err != nil {
 		manager.Stop()

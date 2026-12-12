@@ -359,7 +359,8 @@ func (f *fixture) feeSkipSink(ctx context.Context, connection domain.ExternalID,
 }
 
 func (f *fixture) blockSink(ctx context.Context, account domain.AccountID, reason string) error {
-	return f.svc.BlockAccount(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, reason, domain.MissingAccountReject)
+	_, err := f.svc.BlockAccount(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, reason, domain.MissingAccountReject)
+	return err
 }
 
 func (f *fixture) start() {

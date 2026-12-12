@@ -568,19 +568,19 @@ func (n *fakeNode) CreateAccount(
 
 func (n *fakeNode) SetAccountArchived(
 	_ context.Context, _ node.MutationKey, id domain.AccountID, change node.AccountStatusChange, _ domain.Caller,
-) (marketdata.Sink, error) {
+) (domain.Account, marketdata.Sink, error) {
 	n.recordCall("SetAccountArchived", id, change.Archived)
-	return nil, nil
+	return domain.Account{Code: id, Archived: change.Archived}, nil, nil
 }
 
 func (n *fakeNode) SetAccountBlocked(
 	_ context.Context, _ node.MutationKey, account domain.AccountID, blocked bool, reason string,
 	missing domain.MissingAccountPolicy, _ domain.Caller,
-) error {
+) (domain.Account, error) {
 	n.recordCall("SetAccountBlocked", account, missing)
 	n.missingAccountCalls = append(n.missingAccountCalls, missing)
 	n.blockCalls = append(n.blockCalls, blockCall{account, blocked, reason})
-	return nil
+	return domain.Account{Code: account}, nil
 }
 
 func (n *fakeNode) GetAccountState(
@@ -610,7 +610,7 @@ func (n *fakeNode) ListPolicyRows(
 func (n *fakeNode) PutRateLimit(
 	_ context.Context, _ node.MutationKey, limit domain.LimitRate, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
-) (marketdata.Sink, error) {
+) (domain.LimitRate, marketdata.Sink, error) {
 	n.recordCall("PutRateLimit", limit.Account, missing)
 	n.missingAccountCalls = append(n.missingAccountCalls, missing)
 	if n.putRateLimitHook != nil {
@@ -619,25 +619,25 @@ func (n *fakeNode) PutRateLimit(
 	n.putRateLimitCalls = append(n.putRateLimitCalls, limit)
 	var err error
 	n.limits.RateLimits, err = putFakeLimit(n.limits.RateLimits, limit, write)
-	return n.restoreSink, err
+	return limit, n.restoreSink, err
 }
 
 func (n *fakeNode) PutPositionLimit(
 	_ context.Context, _ node.MutationKey, limit domain.LimitPosition, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
-) (marketdata.Sink, error) {
+) (domain.LimitPosition, marketdata.Sink, error) {
 	n.recordCall("PutPositionLimit", limit.Account, missing)
 	n.missingAccountCalls = append(n.missingAccountCalls, missing)
 	n.putPositionLimitCalls = append(n.putPositionLimitCalls, limit)
 	var err error
 	n.limits.PositionLimits, err = putFakeLimit(n.limits.PositionLimits, limit, write)
-	return n.restoreSink, err
+	return limit, n.restoreSink, err
 }
 
 func (n *fakeNode) PutOrderSizeLimit(
 	_ context.Context, _ node.MutationKey, limit domain.LimitOrderSize, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
-) (marketdata.Sink, error) {
+) (domain.LimitOrderSize, marketdata.Sink, error) {
 	n.recordCall("PutOrderSizeLimit", limit.Account, missing)
 	n.missingAccountCalls = append(n.missingAccountCalls, missing)
 	if n.putOrderSizeLimitHook != nil {
@@ -646,13 +646,13 @@ func (n *fakeNode) PutOrderSizeLimit(
 	n.putOrderSizeLimitCalls = append(n.putOrderSizeLimitCalls, limit)
 	var err error
 	n.limits.OrderSizeLimits, err = putFakeLimit(n.limits.OrderSizeLimits, limit, write)
-	return n.restoreSink, err
+	return limit, n.restoreSink, err
 }
 
 func (n *fakeNode) PutSpotFundsPnlBoundsLimit(
 	_ context.Context, _ node.MutationKey, limit domain.LimitSpotFundsPnlBounds, write domain.LimitWrite,
 	missing domain.MissingAccountPolicy, _ domain.Caller,
-) (marketdata.Sink, error) {
+) (domain.LimitSpotFundsPnlBounds, marketdata.Sink, error) {
 	n.recordCall(
 		"PutSpotFundsPnlBoundsLimit", limit.Account, limit.AccountGroup, missing,
 	)
@@ -663,7 +663,7 @@ func (n *fakeNode) PutSpotFundsPnlBoundsLimit(
 	)
 	var err error
 	n.limits.SpotFundsPnlBoundsLimits, err = putFakeLimit(n.limits.SpotFundsPnlBoundsLimits, limit, write)
-	return n.restoreSink, err
+	return limit, n.restoreSink, err
 }
 
 func putFakeLimit[Limit domain.KeyedLimit](rows []Limit, limit Limit, write domain.LimitWrite) ([]Limit, error) {
@@ -709,24 +709,24 @@ func (n *fakeNode) DeleteLimit(
 func (n *fakeNode) SetAccountGroup(
 	_ context.Context, _ node.MutationKey, account domain.AccountID, group string,
 	missing domain.MissingAccountPolicy, _ domain.Caller,
-) error {
+) (domain.Account, error) {
 	n.recordCall("SetAccountGroup", account, group, missing)
 	n.missingAccountCalls = append(n.missingAccountCalls, missing)
-	return nil
+	return domain.Account{Code: account}, nil
 }
 
 func (n *fakeNode) SetAccountCurrency(
 	_ context.Context, _ node.MutationKey, account domain.AccountID, _ string, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
-) error {
+) (domain.Account, error) {
 	n.recordCall("SetAccountCurrency", account)
-	return nil
+	return domain.Account{Code: account}, nil
 }
 
 func (n *fakeNode) SetAccountNotes(
 	_ context.Context, _ node.MutationKey, account domain.AccountID, _ string, _ domain.Caller,
-) error {
+) (domain.Account, error) {
 	n.recordCall("SetAccountNotes", account)
-	return nil
+	return domain.Account{Code: account}, nil
 }
 
 func (n *fakeNode) UpdateAccount(
@@ -778,16 +778,16 @@ func (n *fakeNode) GetGroup(
 
 func (n *fakeNode) SetGroupNotes(
 	_ context.Context, _ node.MutationKey, code string, _ string, _ domain.Caller,
-) error {
+) (domain.AccountGroup, error) {
 	n.recordCall("SetGroupNotes", code)
-	return nil
+	return domain.AccountGroup{Code: code}, nil
 }
 
 func (n *fakeNode) SetGroupCurrency(
 	_ context.Context, _ node.MutationKey, code string, _ string, _ domain.Caller, missingAsset domain.MissingAssetPolicy,
-) error {
+) (domain.AccountGroup, error) {
 	n.recordCall("SetGroupCurrency", code)
-	return nil
+	return domain.AccountGroup{Code: code}, nil
 }
 
 func (n *fakeNode) SetDefaultGroupCurrency(
@@ -809,9 +809,9 @@ func (n *fakeNode) UpdateGroup(
 
 func (n *fakeNode) SetGroupBlocked(
 	_ context.Context, _ node.MutationKey, code string, _ bool, _ string, _ domain.Caller,
-) error {
+) (domain.AccountGroup, error) {
 	n.recordCall("SetGroupBlocked", code)
-	return nil
+	return domain.AccountGroup{Code: code}, nil
 }
 
 func (n *fakeNode) DeleteGroup(
@@ -2082,7 +2082,7 @@ func (n *fakeNode) SpotFundsLimitMode(_ context.Context) (domain.SpotFundsLimitM
 
 func (n *fakeNode) SetSpotFundsLimitMode(
 	_ context.Context, _ node.MutationKey, mode domain.SpotFundsLimitMode, caller domain.Caller,
-) error {
+) (domain.LimitSpotFundsLimitMode, error) {
 	n.setSpotFundsLimitModeCalls = append(n.setSpotFundsLimitModeCalls,
 		setSpotFundsLimitModeCall{mode: mode, caller: caller})
 	n.spotFundsLimitMode.Mode = mode
@@ -2090,7 +2090,7 @@ func (n *fakeNode) SetSpotFundsLimitMode(
 	n.limits.SpotFundsLimitModes = []domain.LimitSpotFundsLimitMode{{
 		Scope: domain.ScopeGlobal, Mode: mode,
 	}}
-	return nil
+	return n.limits.SpotFundsLimitModes[0], nil
 }
 
 func (n *fakeNode) SetSetting(

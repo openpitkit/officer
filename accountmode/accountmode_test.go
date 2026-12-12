@@ -274,7 +274,7 @@ func TestArchivedSingleDefault(t *testing.T) {
 	caller := auth.SystemCaller()
 	key := node.NewMutationKey()
 	set := func(archived bool) error {
-		_, err := n.SetAccountArchived(ctx, key, desk, node.AccountStatusChange{Archived: archived}, caller)
+		_, _, err := n.SetAccountArchived(ctx, key, desk, node.AccountStatusChange{Archived: archived}, caller)
 		return err
 	}
 	refused := func(err error) {
@@ -323,7 +323,7 @@ func TestArchiveSavedModeAndPartialRestore(t *testing.T) {
 	key := node.NewMutationKey()
 	caller := auth.SystemCaller()
 	set := func() error {
-		_, err := n.SetAccountArchived(ctx, key, desk, node.AccountStatusChange{Archived: true}, caller)
+		_, _, err := n.SetAccountArchived(ctx, key, desk, node.AccountStatusChange{Archived: true}, caller)
 		return err
 	}
 	if err := set(); !errors.Is(err, domain.ErrConflict) {
@@ -506,7 +506,7 @@ func TestApplyMulti(t *testing.T) {
 		storeSettings(t, n, [2]string{SettingKeyMode, "single:desk"})
 		scope := singleAccount{account: desk, inner: backend.EveryAccount{}}
 		cp := newTestControlPlane(t, n, scope)
-		err := cp.SetAccountStatus(ctx, desk, domain.AccountStatusArchived)
+		_, err := cp.SetAccountStatus(ctx, desk, domain.AccountStatusArchived)
 		if !errors.Is(err, domain.ErrAccountsNotManaged) {
 			t.Fatalf("SetAccountStatus = %v, want ErrAccountsNotManaged", err)
 		}
@@ -1159,7 +1159,7 @@ func TestSingleAccountLimitWriteAnswersStoredAccount(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			n := newTestNode(t)
 			createAccounts(t, n, desk)
-			if err := n.SetAccountCurrency(
+			if _, err := n.SetAccountCurrency(
 				clientContext(), node.NewMutationKey(), desk, "USD", clientCaller, domain.MissingAssetCreate,
 			); err != nil {
 				t.Fatalf("SetAccountCurrency: %v", err)

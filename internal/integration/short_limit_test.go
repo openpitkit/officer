@@ -203,7 +203,7 @@ func TestShortLimitConfigureFailure(t *testing.T) {
 	h.requireDepth("desk", "5")
 	old, rows := h.live, storetest.RestoreDatabaseRows(t, h.db)
 	h.failure = errors.New("configure failed after the change")
-	sink, err := h.n.PutPositionLimit(ctx, node.NewMutationKey(), ceilings("desk", "AAPL", "", "10"), domain.LimitWriteChange,
+	_, sink, err := h.n.PutPositionLimit(ctx, node.NewMutationKey(), ceilings("desk", "AAPL", "", "10"), domain.LimitWriteChange,
 		domain.MissingAccountReject, caller, domain.MissingAssetReject)
 	if !errors.Is(err, h.failure) || h.fatal != nil {
 		t.Fatalf("change = %v, fatal %v", err, h.fatal)
@@ -273,7 +273,7 @@ func TestShortLimitArchivedAccount(t *testing.T) {
 	h := newShortLimitNode(t, ceilings("desk", "AAPL", "", "10"))
 	archive := func(archived bool) {
 		t.Helper()
-		_, err := h.n.SetAccountArchived(ctx, node.NewMutationKey(), "desk", node.AccountStatusChange{Archived: archived}, caller)
+		_, _, err := h.n.SetAccountArchived(ctx, node.NewMutationKey(), "desk", node.AccountStatusChange{Archived: archived}, caller)
 		must(t, fmt.Sprintf("archived=%t", archived), err)
 	}
 	h.requireDepth("desk", "10")
@@ -425,7 +425,7 @@ func TestShortLimitAcrossRebuilds(t *testing.T) {
 	limit := ceilings("A", "X", "", "10")
 	_, err := h.ref.ConfigurePolicy(systemCtx(), domain.PolicyPositionLimit, fw.LimitSet{PositionLimits: []domain.LimitPosition{limit}})
 	must(t, "reference S", err)
-	_, err = h.n.PutPositionLimit(systemCtx(), node.NewMutationKey(), limit, domain.LimitWriteAdd,
+	_, _, err = h.n.PutPositionLimit(systemCtx(), node.NewMutationKey(), limit, domain.LimitWriteAdd,
 		domain.MissingAccountReject, auth.SystemCaller(), domain.MissingAssetReject)
 	must(t, "node S", err)
 	order := func(side domain.OrderSide, quantity, price string) domain.Order {

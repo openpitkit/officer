@@ -61,7 +61,7 @@ func waitBlockAlerts(t *testing.T, service *alerts.Service, ctx context.Context,
 
 func TestAccountBlockedAlertLossLimit(t *testing.T) {
 	cp, service, ctx := orderReviewAlertApp(t)
-	if err := cp.SetAccountCurrency(ctx, "other", "USD", domain.MissingAssetReject); err != nil {
+	if _, err := cp.SetAccountCurrency(ctx, "other", "USD", domain.MissingAssetReject); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := cp.PutSpotFundsPnlBoundsLimit(ctx, domain.LimitSpotFundsPnlBounds{
@@ -103,7 +103,7 @@ func TestAccountBlockedAlertLossLimit(t *testing.T) {
 	if _, err := service.Resolve(ctx, alert.ID, "close", json.RawMessage(`{}`)); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("closing the alert of a blocked account = %v, want a conflict", err)
 	}
-	if err := cp.UnblockAccount(ctx, "other", domain.MissingAccountReject); err != nil {
+	if _, err := cp.UnblockAccount(ctx, "other", domain.MissingAccountReject); err != nil {
 		t.Fatal(err)
 	}
 	waitBlockAlerts(t, service, ctx)
@@ -121,7 +121,7 @@ func TestAccountBlockedAlertFollowsAccount(t *testing.T) {
 	cp, service, ctx := orderReviewAlertApp(t)
 	block := func(ctx context.Context, account domain.AccountID, reason string) {
 		t.Helper()
-		if err := cp.BlockAccount(ctx, account, reason, domain.MissingAccountReject); err != nil {
+		if _, err := cp.BlockAccount(ctx, account, reason, domain.MissingAccountReject); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -142,7 +142,7 @@ func TestAccountBlockedAlertFollowsAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitBlockAlerts(t, service, ctx, accountBlockedPayload{Account: "renamed", Reason: "operator stop"}, accountBlockedPayload{Account: "default"})
-	if err := cp.SetAccountStatus(ctx, "renamed", domain.AccountStatusArchived); err != nil {
+	if _, err := cp.SetAccountStatus(ctx, "renamed", domain.AccountStatusArchived); err != nil {
 		t.Fatal(err)
 	}
 	defaultAlert := waitBlockAlerts(t, service, ctx, accountBlockedPayload{Account: "default"})[0]
@@ -152,7 +152,7 @@ func TestAccountBlockedAlertFollowsAccount(t *testing.T) {
 	if err := service.Publish(ctx, second); err != nil {
 		t.Fatal(err)
 	}
-	if err := cp.SetAccountStatus(ctx, "renamed", domain.AccountStatusActive); err != nil {
+	if _, err := cp.SetAccountStatus(ctx, "renamed", domain.AccountStatusActive); err != nil {
 		t.Fatal(err)
 	}
 	waitBlockAlerts(t, service, ctx, accountBlockedPayload{Account: "renamed", Reason: "operator stop"}, accountBlockedPayload{Account: "default"})

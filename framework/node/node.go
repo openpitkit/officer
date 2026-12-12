@@ -127,6 +127,8 @@ type AccountStatusChange struct {
 // reverted on engine failure, and an audit row is appended last. Administrative
 // resets/restores and transitions the SDK cannot express online rebuild the
 // engine and reject new mutating requests while the rebuild is in progress.
+// When a mutation returns an account, group or limit, the row is the one
+// stored by that command, captured before releasing its write lock.
 type Node interface {
 	// Health returns the current aggregate health of the node's engine and
 	// store.
@@ -250,7 +252,7 @@ type Node interface {
 
 	// SetAccountArchived takes an account out of service or returns it to
 	// service. A replacement market data sink accompanies an engine swap.
-	SetAccountArchived(ctx context.Context, mutationKey MutationKey, code domain.AccountID, change AccountStatusChange, caller domain.Caller) (marketdata.Sink, error)
+	SetAccountArchived(ctx context.Context, mutationKey MutationKey, code domain.AccountID, change AccountStatusChange, caller domain.Caller) (domain.Account, marketdata.Sink, error)
 
 	// SetAccountBlocked persists and audits the block or unblock and applies
 	// it to the engine for active accounts. Archived accounts use only the store.
@@ -259,7 +261,7 @@ type Node interface {
 	SetAccountBlocked(
 		ctx context.Context, mutationKey MutationKey, account domain.AccountID, blocked bool, reason string,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
-	) error
+	) (domain.Account, error)
 
 	// SetAccountGroup sets or clears the account's group membership in the store
 	// and engine (unregistering from the old group and registering into the new),
@@ -268,21 +270,21 @@ type Node interface {
 	SetAccountGroup(
 		ctx context.Context, mutationKey MutationKey, account domain.AccountID, groupCode string,
 		missing domain.MissingAccountPolicy, caller domain.Caller,
-	) error
+	) (domain.Account, error)
 
 	// SetAccountCurrency sets or clears the account-level realized P&L currency.
 	// A change of the effective currency resets the account's realized P&L.
 	SetAccountCurrency(
 		ctx context.Context, mutationKey MutationKey, account domain.AccountID, currency string,
 		caller domain.Caller, missingAsset domain.MissingAssetPolicy,
-	) error
+	) (domain.Account, error)
 
 	// SetAccountNotes replaces the account's free-form notes in the store and
 	// audits the action. Notes never reach the engine.
 	SetAccountNotes(
 		ctx context.Context, mutationKey MutationKey, account domain.AccountID, notes string,
 		caller domain.Caller,
-	) error
+	) (domain.Account, error)
 
 	// UpdateAccount replaces the account's public code and display title in the
 	// store, publishes the alias change to the live resolver, and audits the action.
@@ -317,6 +319,7 @@ type Node interface {
 		ctx context.Context, filter store.PolicyListFilter,
 	) (store.PolicyListPage, error)
 
+	// Each limit write returns the stored barrier under the policy gate.
 	// PutRateLimit writes the whole rate-limit barrier with the given intent,
 	// rejecting Add on an existing key with domain.ErrLimitExists and Change on
 	// a missing key with domain.ErrNotFound. Invalid intents return
@@ -330,7 +333,7 @@ type Node interface {
 	PutRateLimit(
 		ctx context.Context, mutationKey MutationKey, limit domain.LimitRate, write domain.LimitWrite,
 		missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
-	) (marketdata.Sink, error)
+	) (domain.LimitRate, marketdata.Sink, error)
 
 	// PutOrderSizeLimit writes the order-size barrier with the given intent and
 	// reconfigures the live policy, including PutRateLimit's handling of missing.
@@ -338,7 +341,7 @@ type Node interface {
 	PutOrderSizeLimit(
 		ctx context.Context, mutationKey MutationKey, limit domain.LimitOrderSize, write domain.LimitWrite,
 		missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
-	) (marketdata.Sink, error)
+	) (domain.LimitOrderSize, marketdata.Sink, error)
 
 	// PutPositionLimit writes the whole position barrier, both ceilings, with
 	// the given intent and reconfigures the live SpotFunds policy from every
@@ -351,7 +354,7 @@ type Node interface {
 	PutPositionLimit(
 		ctx context.Context, mutationKey MutationKey, limit domain.LimitPosition, write domain.LimitWrite,
 		missing domain.MissingAccountPolicy, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
-	) (marketdata.Sink, error)
+	) (domain.LimitPosition, marketdata.Sink, error)
 
 	// PutSpotFundsPnlBoundsLimit writes the whole SpotFunds self-computed
 	// P&L-bounds barrier with the given intent, then reconfigures the live policy.
@@ -363,7 +366,7 @@ type Node interface {
 		write domain.LimitWrite,
 		missing domain.MissingAccountPolicy,
 		caller domain.Caller,
-	) (marketdata.Sink, error)
+	) (domain.LimitSpotFundsPnlBounds, marketdata.Sink, error)
 
 	// SpotFundsLimitMode reads the effective global mode and accounts without
 	// currency affected by P&L bounds from the store, without changing the engine
@@ -377,7 +380,7 @@ type Node interface {
 	// review mode, and both review modes are stricter than TrackOnly.
 	SetSpotFundsLimitMode(
 		ctx context.Context, mutationKey MutationKey, mode domain.SpotFundsLimitMode, caller domain.Caller,
-	) error
+	) (domain.LimitSpotFundsLimitMode, error)
 
 	// DeleteLimit removes the addressed barrier from the store, reconfigures the
 	// named policy from the persisted full barrier set, audits the action, and
@@ -415,14 +418,14 @@ type Node interface {
 	SetGroupNotes(
 		ctx context.Context, mutationKey MutationKey,
 		code, notes string, caller domain.Caller,
-	) error
+	) (domain.AccountGroup, error)
 
 	// SetGroupCurrency sets or clears a group-level realized P&L currency. It
 	// resets the realized P&L of the members whose effective currency changes.
 	SetGroupCurrency(
 		ctx context.Context, mutationKey MutationKey,
 		code, currency string, caller domain.Caller, missingAsset domain.MissingAssetPolicy,
-	) error
+	) (domain.AccountGroup, error)
 
 	// SetDefaultGroupCurrency sets or clears the reserved default group currency.
 	// It resets the realized P&L of the accounts whose effective currency changes.
@@ -445,7 +448,7 @@ type Node interface {
 	SetGroupBlocked(
 		ctx context.Context, mutationKey MutationKey,
 		code string, blocked bool, reason string, caller domain.Caller,
-	) error
+	) (domain.AccountGroup, error)
 
 	// DeleteGroup removes the group, detaches its member accounts, rebuilds the
 	// live engine from the surviving rows, and audits the action. Destructive

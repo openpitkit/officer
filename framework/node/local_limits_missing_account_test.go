@@ -74,7 +74,7 @@ func TestLocalNode_PutRateLimitCreatesNamedAccount(t *testing.T) {
 	ctx := context.Background()
 
 	limit := rateLimit(domain.ScopeAccount, "fresh", "", 100, time.Second)
-	if _, err := n.PutRateLimit(
+	if _, _, err := n.PutRateLimit(
 		ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("PutRateLimit: %v", err)
@@ -103,7 +103,7 @@ func TestLocalNode_PutRateLimitRejectsMissingAccount(t *testing.T) {
 	preparePolicyLifecycleBuild(n)
 	ctx := context.Background()
 
-	_, err := n.PutRateLimit(
+	_, _, err := n.PutRateLimit(
 		ctx, NewMutationKey(),
 		rateLimit(domain.ScopeAccount, "fresh", "", 100, time.Second),
 		domain.LimitWriteReplace,
@@ -147,7 +147,7 @@ func TestLocalNode_PutOrderSizeLimitCreatesNamedAccount(t *testing.T) {
 		Asset:       "AAPL",
 		MaxQuantity: "10",
 	}
-	if _, err := n.PutOrderSizeLimit(
+	if _, _, err := n.PutOrderSizeLimit(
 		ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate,
 	); err != nil {
 		t.Fatalf("PutOrderSizeLimit: %v", err)
@@ -176,7 +176,7 @@ func TestLocalNode_PutOrderSizeLimitRejectsMissingAccount(t *testing.T) {
 	preparePolicyLifecycleBuild(n)
 	ctx := context.Background()
 
-	_, err := n.PutOrderSizeLimit(ctx, NewMutationKey(), domain.LimitOrderSize{
+	_, _, err := n.PutOrderSizeLimit(ctx, NewMutationKey(), domain.LimitOrderSize{
 		Mode:        domain.RuleModeReject,
 		Scope:       domain.ScopeAccountUnderlyingAsset,
 		Account:     "fresh",
@@ -217,7 +217,7 @@ func TestLocalNode_PutSpotFundsPnlBoundsLimitCreatesNamedAccount(t *testing.T) {
 		Currency:   "USD",
 		LowerBound: "-100",
 	}
-	if _, err := n.PutSpotFundsPnlBoundsLimit(
+	if _, _, err := n.PutSpotFundsPnlBoundsLimit(
 		ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller,
 	); err != nil {
 		t.Fatalf("PutSpotFundsPnlBoundsLimit: %v", err)
@@ -270,7 +270,7 @@ func TestLocalNode_PutSpotFundsPnlBoundsLimitRejectsMissingAccount(t *testing.T)
 				}
 			}
 
-			_, err := n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+			_, _, err := n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 				Axis:       domain.SpotFundsPnlAxisRealized,
 				Scope:      domain.ScopeAccount,
 				Account:    "fresh",
@@ -305,7 +305,7 @@ func TestLocalNode_PutBrokerRateLimitIgnoresMissingAccountChoice(t *testing.T) {
 	ctx := context.Background()
 
 	limit := rateLimit(domain.ScopeBroker, "", "", 100, time.Second)
-	if _, err := n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, "", testCaller, domain.MissingAssetCreate); err != nil {
+	if _, _, err := n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, "", testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("PutRateLimit: %v", err)
 	}
 

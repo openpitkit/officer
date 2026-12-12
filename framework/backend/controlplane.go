@@ -83,20 +83,20 @@ type ControlPlane interface {
 		id domain.AccountID,
 		reason string,
 		missing domain.MissingAccountPolicy,
-	) error
+	) (domain.Account, error)
 	UnblockAccount(
 		ctx context.Context, id domain.AccountID, missing domain.MissingAccountPolicy,
-	) error
+	) (domain.Account, error)
 	DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error
-	SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) error
+	SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) (domain.Account, error)
 	SetAccountGroup(
 		ctx context.Context,
 		id domain.AccountID,
 		groupCode string,
 		missing domain.MissingAccountPolicy,
-	) error
-	SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error
-	SetAccountNotes(ctx context.Context, id domain.AccountID, notes string) error
+	) (domain.Account, error)
+	SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) (domain.Account, error)
+	SetAccountNotes(ctx context.Context, id domain.AccountID, notes string) (domain.Account, error)
 	ListLimits(ctx context.Context, account domain.AccountID) (node.AccountLimits, error)
 	ListPolicyRows(
 		ctx context.Context, filter store.PolicyListFilter,
@@ -219,10 +219,10 @@ type ControlPlane interface {
 		ctx context.Context, filter store.GroupListFilter,
 	) (store.GroupListPage, error)
 	GetGroup(ctx context.Context, code string) (domain.AccountGroup, []domain.Account, error)
-	SetGroupNotes(ctx context.Context, code, notes string) error
-	SetGroupCurrency(ctx context.Context, code, currency string, missingAsset domain.MissingAssetPolicy) error
+	SetGroupNotes(ctx context.Context, code, notes string) (domain.AccountGroup, error)
+	SetGroupCurrency(ctx context.Context, code, currency string, missingAsset domain.MissingAssetPolicy) (domain.AccountGroup, error)
 	SetDefaultGroupCurrency(ctx context.Context, currency string, missingAsset domain.MissingAssetPolicy) error
-	SetGroupBlocked(ctx context.Context, code string, blocked bool, reason string) error
+	SetGroupBlocked(ctx context.Context, code string, blocked bool, reason string) (domain.AccountGroup, error)
 	DeleteGroup(ctx context.Context, code string, force bool) error
 	ApplyAdjustment(
 		ctx context.Context,

@@ -1483,8 +1483,6 @@ func TestListBalances_CurrencyRequiredIsValidation(t *testing.T) {
 // --- PUT /api/v1/accounts/{id}/group ----------------------------------------
 
 func TestSetAccountGroup(t *testing.T) {
-	// writeAccount re-reads the account via GetAccountState, so the account
-	// must be seeded or the success response would itself 404.
 	svc := &fakeService{
 		accounts: []domain.Account{{Code: "acc-1"}},
 	}
@@ -1600,7 +1598,7 @@ func TestSetAccountNotes(t *testing.T) {
 	}
 	m := bodyMap(t, rec.Result())
 	acc, ok := m["account"].(map[string]any)
-	if !ok || acc["code"] != "acc-1" {
+	if !ok || acc["code"] != "acc-1" || acc["notes"] != "watch closely" {
 		t.Fatalf("want account object for acc-1, got %v", m["account"])
 	}
 }

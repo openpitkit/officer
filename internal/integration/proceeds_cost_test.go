@@ -218,7 +218,7 @@ func TestBalanceAccountArchivedWire(t *testing.T) {
 			AverageEntryPrice: "100", RealizedPnlHaltReason: domain.PnlHaltReasonMissingFx,
 		}))
 	}
-	_, err := n.SetAccountArchived(ctx, node.NewMutationKey(), "archived", node.AccountStatusChange{Archived: true}, caller)
+	_, _, err := n.SetAccountArchived(ctx, node.NewMutationKey(), "archived", node.AccountStatusChange{Archived: true}, caller)
 	must(t, "archive account", err)
 	_, err = n.SetBalanceRealizedPnl(ctx, node.NewMutationKey(), "archived", "AAPL", "0",
 		domain.MissingAccountReject, caller, domain.MissingAssetReject)
@@ -404,7 +404,8 @@ func newProceedsCostFixture(t *testing.T) *proceedsCostFixture {
 	if account.Pnl != "" {
 		t.Fatalf("initial account pnl=%q", account.Pnl)
 	}
-	must(t, "mode", f.n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller))
+	_, setSpotFundsLimitModeErr := f.n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller)
+	must(t, "mode", setSpotFundsLimitModeErr)
 	return f
 }
 
@@ -525,7 +526,7 @@ func TestProceedsCostRestoreTightenOnlyGuard(t *testing.T) {
 	req := domain.AdjustmentRequest{Type: domain.AdjustmentTypeCorrection, Asset: "AAPL", Balance: &domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "-1"}, AverageEntryPrice: "100", ShortProceeds: &domain.ShortProceedsAdjustment{Currency: "EUR", Amount: domain.AdjustmentAmount{Mode: domain.AdjustmentModeAbsolute, Value: "2"}, CostBasis: "2"}}
 	_, err := f.n.ApplyAdjustment(ctx, node.NewMutationKey(), "desk", "", req, domain.MissingAccountReject, caller, domain.MissingAssetReject)
 	must(t, "position", err)
-	_, err = f.n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Scope: domain.ScopeAccount, Account: "desk", MaxOrders: 10, Window: time.Minute, Mode: domain.RuleModeReject}, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetReject)
+	_, _, err = f.n.PutRateLimit(ctx, node.NewMutationKey(), domain.LimitRate{Scope: domain.ScopeAccount, Account: "desk", MaxOrders: 10, Window: time.Minute, Mode: domain.RuleModeReject}, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetReject)
 	must(t, "rate limit", err)
 	scope := backup.Scope{Sections: []backup.Section{backup.SectionPositions}}
 	archive, err := f.r.ExportBackup(ctx, scope)

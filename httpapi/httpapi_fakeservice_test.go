@@ -530,29 +530,39 @@ func (f *fakeService) GetAccountState(_ context.Context, id domain.AccountID) (d
 	return domain.Account{}, node.AccountLimits{}, domain.ErrNotFound
 }
 func (f *fakeService) BlockAccount(
-	_ context.Context, _ domain.AccountID, _ string,
+	ctx context.Context, id domain.AccountID, value string,
 	missing domain.MissingAccountPolicy,
-) error {
+) (domain.Account, error) {
 	f.missingAccount = missing
-	return f.blockErr
+	if f.blockErr != nil {
+		return domain.Account{}, f.blockErr
+	}
+	account, _, err := f.GetAccountState(ctx, id)
+	account.Blocked, account.BlockReason = true, value
+	return account, err
 }
 func (f *fakeService) UnblockAccount(
-	_ context.Context, _ domain.AccountID, missing domain.MissingAccountPolicy,
-) error {
+	ctx context.Context, id domain.AccountID, missing domain.MissingAccountPolicy,
+) (domain.Account, error) {
 	f.missingAccount = missing
-	return f.unblockErr
+	if f.unblockErr != nil {
+		return domain.Account{}, f.unblockErr
+	}
+	account, _, err := f.GetAccountState(ctx, id)
+	account.Blocked, account.BlockReason = false, ""
+	return account, err
 }
-func (f *fakeService) SetAccountStatus(_ context.Context, id domain.AccountID, status domain.AccountStatus) error {
+func (f *fakeService) SetAccountStatus(_ context.Context, id domain.AccountID, status domain.AccountStatus) (domain.Account, error) {
 	if f.stateErr != nil {
-		return f.stateErr
+		return domain.Account{}, f.stateErr
 	}
 	for i := range f.accounts {
 		if f.accounts[i].Code == id {
 			f.accounts[i].Archived = status == "archived"
-			return nil
+			return f.accounts[i], nil
 		}
 	}
-	return domain.ErrNotFound
+	return domain.Account{}, domain.ErrNotFound
 }
 
 func (f *fakeService) DeleteAccount(
@@ -739,33 +749,40 @@ func (f *fakeService) SearchMarketDataSymbols(
 	return f.mdSearch, f.mdSearchErr
 }
 func (f *fakeService) SetAccountGroup(
-	_ context.Context, _ domain.AccountID, _ string,
+	ctx context.Context, id domain.AccountID, value string,
 	missing domain.MissingAccountPolicy,
-) error {
+) (domain.Account, error) {
 	f.missingAccount = missing
-	return f.stateErr
+	if f.stateErr != nil {
+		return domain.Account{}, f.stateErr
+	}
+	account, _, err := f.GetAccountState(ctx, id)
+	account.GroupCode = value
+	return account, err
 }
 func (f *fakeService) SetAccountCurrency(
 	_ context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy,
-) error {
+) (domain.Account, error) {
 	for i, account := range f.accounts {
 		if account.Code == id {
 			f.accounts[i].Currency = currency
-			return f.stateErr
+			return f.accounts[i], f.stateErr
 		}
 	}
-	return f.stateErr
+	return domain.Account{}, f.stateErr
 }
 func (f *fakeService) SetAccountNotes(
-	_ context.Context, code domain.AccountID, notes string,
-) error {
+	ctx context.Context, code domain.AccountID, notes string,
+) (domain.Account, error) {
 	if f.stateErr != nil {
-		return f.stateErr
+		return domain.Account{}, f.stateErr
 	}
 	f.accountNotesWrites = append(
 		f.accountNotesWrites, accountNotesWrite{Code: code, Notes: notes},
 	)
-	return nil
+	account, _, err := f.GetAccountState(ctx, code)
+	account.Notes = notes
+	return account, err
 }
 func (f *fakeService) CreateGroup(
 	_ context.Context, g domain.AccountGroup, missingAsset domain.MissingAssetPolicy,
@@ -789,14 +806,14 @@ func (f *fakeService) ListGroups(_ context.Context) ([]domain.AccountGroup, erro
 }
 func (f *fakeService) SetGroupCurrency(
 	_ context.Context, code, currency string, missingAsset domain.MissingAssetPolicy,
-) error {
+) (domain.AccountGroup, error) {
 	for i, group := range f.groups {
 		if group.Code == code {
 			f.groups[i].Currency = currency
-			return f.groupErr
+			return f.groups[i], f.groupErr
 		}
 	}
-	return f.groupErr
+	return domain.AccountGroup{}, f.groupErr
 }
 func (f *fakeService) SetDefaultGroupCurrency(_ context.Context, currency string, missingAsset domain.MissingAssetPolicy) error {
 	for i, group := range f.groups {
@@ -837,11 +854,15 @@ func (f *fakeService) GetGroup(
 	}
 	return domain.AccountGroup{}, nil, domain.ErrNotFound
 }
-func (f *fakeService) SetGroupNotes(_ context.Context, _, _ string) error {
-	return f.groupErr
+func (f *fakeService) SetGroupNotes(ctx context.Context, code, notes string) (domain.AccountGroup, error) {
+	group, _, err := f.GetGroup(ctx, code)
+	group.Notes = notes
+	return group, err
 }
-func (f *fakeService) SetGroupBlocked(_ context.Context, _ string, _ bool, _ string) error {
-	return f.groupErr
+func (f *fakeService) SetGroupBlocked(ctx context.Context, code string, blocked bool, reason string) (domain.AccountGroup, error) {
+	group, _, err := f.GetGroup(ctx, code)
+	group.Blocked, group.BlockReason = blocked, reason
+	return group, err
 }
 func (f *fakeService) DeleteGroup(_ context.Context, _ string, force bool) error {
 	f.deleteGroupForce = force

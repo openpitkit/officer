@@ -329,7 +329,8 @@ func accountScopeSites() []scopeSite {
 		{
 			name: "BlockAccount",
 			run: func(ctx context.Context, svc *backend.Service, req scopeRequest) error {
-				return svc.BlockAccount(ctx, req.account, "risk", req.policy)
+				_, err := svc.BlockAccount(ctx, req.account, "risk", req.policy)
+				return err
 			},
 			asked:   []scopeCall{account(scopeClientAccount), policy(scopeClientPolicy)},
 			reached: []string{`SetAccountBlocked "scoped-acc" "reject"`},
@@ -337,7 +338,8 @@ func accountScopeSites() []scopeSite {
 		{
 			name: "UnblockAccount",
 			run: func(ctx context.Context, svc *backend.Service, req scopeRequest) error {
-				return svc.UnblockAccount(ctx, req.account, req.policy)
+				_, err := svc.UnblockAccount(ctx, req.account, req.policy)
+				return err
 			},
 			asked:   []scopeCall{account(scopeClientAccount), policy(scopeClientPolicy)},
 			reached: []string{`SetAccountBlocked "scoped-acc" "reject"`},
@@ -354,7 +356,8 @@ func accountScopeSites() []scopeSite {
 		{
 			name: "SetAccountCurrency",
 			run: func(ctx context.Context, svc *backend.Service, req scopeRequest) error {
-				return svc.SetAccountCurrency(ctx, req.account, "USD", domain.MissingAssetCreate)
+				_, err := svc.SetAccountCurrency(ctx, req.account, "USD", domain.MissingAssetCreate)
+				return err
 			},
 			asked:   []scopeCall{account(scopeClientAccount)},
 			reached: []string{`SetAccountCurrency "scoped-acc"`},
@@ -362,7 +365,8 @@ func accountScopeSites() []scopeSite {
 		{
 			name: "SetAccountNotes",
 			run: func(ctx context.Context, svc *backend.Service, req scopeRequest) error {
-				return svc.SetAccountNotes(ctx, req.account, "watch")
+				_, err := svc.SetAccountNotes(ctx, req.account, "watch")
+				return err
 			},
 			asked:   []scopeCall{account(scopeClientAccount)},
 			reached: []string{`SetAccountNotes "scoped-acc"`},
@@ -379,7 +383,6 @@ func accountScopeSites() []scopeSite {
 			asked: []scopeCall{account(scopeClientAccount), policy(scopeClientPolicy)},
 			reached: []string{
 				`PutRateLimit "scoped-acc" "reject"`,
-				`ListLimits "scoped-acc"`,
 			},
 		},
 		{
@@ -395,7 +398,6 @@ func accountScopeSites() []scopeSite {
 			asked: []scopeCall{account(scopeClientAccount), policy(scopeClientPolicy)},
 			reached: []string{
 				`PutOrderSizeLimit "scoped-acc" "reject"`,
-				`ListLimits "scoped-acc"`,
 			},
 		},
 		{
@@ -411,7 +413,6 @@ func accountScopeSites() []scopeSite {
 			asked: []scopeCall{account(scopeClientAccount), policy(scopeClientPolicy)},
 			reached: []string{
 				`PutSpotFundsPnlBoundsLimit "scoped-acc" "" "reject"`,
-				`ListLimits "scoped-acc"`,
 			},
 		},
 		{
@@ -427,7 +428,6 @@ func accountScopeSites() []scopeSite {
 			asked: []scopeCall{group, policy(scopeClientPolicy)},
 			reached: []string{
 				`PutSpotFundsPnlBoundsLimit "" "client-desk" "reject"`,
-				`ListLimits ""`,
 			},
 		},
 		{
@@ -690,7 +690,8 @@ func accountScopeSites() []scopeSite {
 		{
 			name: "SetAccountGroup",
 			run: func(ctx context.Context, svc *backend.Service, _ scopeRequest) error {
-				return svc.SetAccountGroup(ctx, "acc-1", "desk", domain.MissingAccountCreate)
+				_, err := svc.SetAccountGroup(ctx, "acc-1", "desk", domain.MissingAccountCreate)
+				return err
 			},
 			asked:   []scopeCall{manage},
 			reached: []string{`SetAccountGroup "acc-1" "desk" "create"`},
@@ -718,7 +719,8 @@ func accountScopeSites() []scopeSite {
 		{
 			name: "SetGroupNotes",
 			run: func(ctx context.Context, svc *backend.Service, _ scopeRequest) error {
-				return svc.SetGroupNotes(ctx, "desk", "watch")
+				_, err := svc.SetGroupNotes(ctx, "desk", "watch")
+				return err
 			},
 			asked:   []scopeCall{manage},
 			reached: []string{`SetGroupNotes "desk"`},
@@ -726,7 +728,8 @@ func accountScopeSites() []scopeSite {
 		{
 			name: "SetGroupCurrency",
 			run: func(ctx context.Context, svc *backend.Service, _ scopeRequest) error {
-				return svc.SetGroupCurrency(ctx, "desk", "USD", domain.MissingAssetCreate)
+				_, err := svc.SetGroupCurrency(ctx, "desk", "USD", domain.MissingAssetCreate)
+				return err
 			},
 			asked:   []scopeCall{manage},
 			reached: []string{`SetGroupCurrency "desk"`},
@@ -742,7 +745,8 @@ func accountScopeSites() []scopeSite {
 		{
 			name: "SetGroupBlocked",
 			run: func(ctx context.Context, svc *backend.Service, _ scopeRequest) error {
-				return svc.SetGroupBlocked(ctx, "desk", true, "risk")
+				_, err := svc.SetGroupBlocked(ctx, "desk", true, "risk")
+				return err
 			},
 			asked:   []scopeCall{manage},
 			reached: []string{`SetGroupBlocked "desk"`},
@@ -862,7 +866,7 @@ func TestService_AccountScopeLeavesAxisFreeLimitsUnowned(t *testing.T) {
 				}, domain.LimitWriteReplace, "", domain.MissingAssetCreate)
 				return err
 			},
-			reached: []string{`PutRateLimit "" "reject"`, `ListLimits ""`},
+			reached: []string{`PutRateLimit "" "reject"`},
 		},
 		{
 			name: "PutOrderSizeLimit/broker",
@@ -873,7 +877,7 @@ func TestService_AccountScopeLeavesAxisFreeLimitsUnowned(t *testing.T) {
 				}, domain.LimitWriteReplace, "", domain.MissingAssetCreate)
 				return err
 			},
-			reached: []string{`PutOrderSizeLimit "" "reject"`, `ListLimits ""`},
+			reached: []string{`PutOrderSizeLimit "" "reject"`},
 		},
 		{
 			name: "PutSpotFundsPnlBoundsLimit/global",
@@ -884,7 +888,7 @@ func TestService_AccountScopeLeavesAxisFreeLimitsUnowned(t *testing.T) {
 				}, domain.LimitWriteReplace, "")
 				return err
 			},
-			reached: []string{`PutSpotFundsPnlBoundsLimit "" "" "reject"`, `ListLimits ""`},
+			reached: []string{`PutSpotFundsPnlBoundsLimit "" "" "reject"`},
 		},
 		{
 			name: "DeleteLimit/asset",

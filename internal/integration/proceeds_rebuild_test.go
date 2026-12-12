@@ -255,7 +255,7 @@ func proceedsLimit() domain.LimitSpotFundsPnlBounds {
 }
 
 func putProceedsLimit(t *testing.T, n node.Node) {
-	_, err := n.PutSpotFundsPnlBoundsLimit(systemCtx(), node.NewMutationKey(), proceedsLimit(), domain.LimitWriteReplace, domain.MissingAccountReject, auth.SystemCaller())
+	_, _, err := n.PutSpotFundsPnlBoundsLimit(systemCtx(), node.NewMutationKey(), proceedsLimit(), domain.LimitWriteReplace, domain.MissingAccountReject, auth.SystemCaller())
 	must(t, "set P&L limit", err)
 }
 
@@ -316,7 +316,8 @@ func TestProceedsSeedDelegation(t *testing.T) {
 	if live.restored != 1 {
 		t.Fatalf("block cause calls %d", live.restored)
 	}
-	must(t, "set mode", n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller))
+	_, setSpotFundsLimitModeErr := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller)
+	must(t, "set mode", setSpotFundsLimitModeErr)
 	putProceedsLimit(t, n)
 	for i, side := range []domain.OrderSide{domain.OrderSideBuy, domain.OrderSideSell} {
 		id := domain.ExternalID(side)
@@ -339,7 +340,8 @@ func TestProceedsSeedDelegation(t *testing.T) {
 	}
 	_, err = n.CreateGroup(ctx, node.NewMutationKey(), domain.AccountGroup{Code: "empty"}, caller, domain.MissingAssetReject)
 	must(t, "create group", err)
-	must(t, "unblock account", n.SetAccountBlocked(ctx, node.NewMutationKey(), "A", false, "", domain.MissingAccountReject, caller))
+	_, setAccountBlockedErr := n.SetAccountBlocked(ctx, node.NewMutationKey(), "A", false, "", domain.MissingAccountReject, caller)
+	must(t, "unblock account", setAccountBlockedErr)
 	storedBlock(t, r, false)
 	old := live
 	auditCount := func() int {

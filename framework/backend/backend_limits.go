@@ -61,10 +61,7 @@ func (s *Service) PutSpotFundsLimitMode(ctx context.Context, limit domain.LimitS
 	}
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
-	if err := s.node.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), limit.Mode, caller); err != nil {
-		return domain.LimitSpotFundsLimitMode{}, err
-	}
-	return persistedSpotFundsLimitMode(ctx, s.node)
+	return s.node.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), limit.Mode, caller)
 }
 
 // ListLimits always includes the realm-wide duplicate order limit.
@@ -169,12 +166,11 @@ func (s *Service) PutRateLimit(
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	n := s.node
-	sink, err := n.PutRateLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller, missingAsset)
+	stored, sink, err := n.PutRateLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller, missingAsset)
 	if err := s.finishLimitChangeLocked(sink, err); err != nil {
 		return domain.LimitRate{}, err
 	}
-	return persistedLimit(ctx, n, scoped,
-		func(limits node.AccountLimits) []domain.LimitRate { return limits.RateLimits })
+	return stored, nil
 }
 
 // PutOrderSizeLimit validates and writes with the given intent. missing
@@ -210,12 +206,11 @@ func (s *Service) PutOrderSizeLimit(
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	n := s.node
-	sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller, missingAsset)
+	stored, sink, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller, missingAsset)
 	if err := s.finishLimitChangeLocked(sink, err); err != nil {
 		return domain.LimitOrderSize{}, err
 	}
-	return persistedLimit(ctx, n, scoped,
-		func(limits node.AccountLimits) []domain.LimitOrderSize { return limits.OrderSizeLimits })
+	return stored, nil
 }
 
 // PutPositionLimit validates and writes the whole account-asset barrier, both
@@ -252,12 +247,11 @@ func (s *Service) PutPositionLimit(
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	n := s.node
-	sink, err := n.PutPositionLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller, missingAsset)
+	stored, sink, err := n.PutPositionLimit(ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller, missingAsset)
 	if err := s.finishLimitChangeLocked(sink, err); err != nil {
 		return domain.LimitPosition{}, err
 	}
-	return persistedLimit(ctx, n, scoped,
-		func(limits node.AccountLimits) []domain.LimitPosition { return limits.PositionLimits })
+	return stored, nil
 }
 
 // PutSpotFundsPnlBoundsLimit validates the SpotFunds P&L-bounds barrier and
@@ -298,16 +292,13 @@ func (s *Service) PutSpotFundsPnlBoundsLimit(
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
 	n := s.node
-	sink, err := n.PutSpotFundsPnlBoundsLimit(
+	stored, sink, err := n.PutSpotFundsPnlBoundsLimit(
 		ctx, node.NewMutationKey(), scoped, write, scopedMissing, caller,
 	)
 	if err := s.finishLimitChangeLocked(sink, err); err != nil {
 		return domain.LimitSpotFundsPnlBounds{}, err
 	}
-	return persistedLimit(ctx, n, scoped,
-		func(limits node.AccountLimits) []domain.LimitSpotFundsPnlBounds {
-			return limits.SpotFundsPnlBoundsLimits
-		})
+	return stored, nil
 }
 
 // DeleteLimit validates the target's scope/axes for its policy and removes the
@@ -365,43 +356,4 @@ func (s *Service) finishLimitChangeLocked(sink marketdata.Sink, err error) error
 	}
 	// A failed restore is internal even when either cause has a caller code.
 	return domain.Internal(errors.Join(err, restoreErr))
-}
-
-func persistedSpotFundsLimitMode(
-	ctx context.Context, n node.Node,
-) (domain.LimitSpotFundsLimitMode, error) {
-	limits, err := n.ListLimits(ctx, "")
-	if err != nil {
-		return domain.LimitSpotFundsLimitMode{}, err
-	}
-	if len(limits.SpotFundsLimitModes) == 0 {
-		return domain.LimitSpotFundsLimitMode{}, domain.Internal(
-			errors.New("limit mode write was stored but its read-back did not find it"))
-	}
-	return limits.SpotFundsLimitModes[0], nil
-}
-
-func persistedLimit[Limit domain.KeyedLimit](
-	ctx context.Context, n node.Node,
-	target Limit,
-	slice func(node.AccountLimits) []Limit,
-) (Limit, error) {
-	var zero Limit
-	key, err := target.Key()
-	if err != nil {
-		return zero, err
-	}
-	limits, err := n.ListLimits(ctx, key.Account())
-	if err != nil {
-		return zero, err
-	}
-	limit, found, err := domain.FindLimit(slice(limits), key)
-	if err != nil {
-		return zero, err
-	}
-	if !found {
-		return zero, domain.Internal(
-			errors.New("limit write was stored but its read-back did not find it"))
-	}
-	return limit, nil
 }

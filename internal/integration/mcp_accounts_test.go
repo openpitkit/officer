@@ -25,7 +25,6 @@ import (
 
 	"go.openpit.dev/officer/framework/domain"
 	frameworkmcp "go.openpit.dev/officer/framework/mcp"
-	"go.openpit.dev/officer/framework/node"
 )
 
 // accountsSource records the account calls the account tools make and answers
@@ -44,31 +43,20 @@ func (s *accountsSource) UpdateAccount(_ context.Context, oldID domain.AccountID
 	return s.stored, s.record("update", oldID, account)
 }
 
-func (s *accountsSource) SetAccountStatus(_ context.Context, id domain.AccountID, status domain.AccountStatus) error {
-	return s.record("status", id, status)
+func (s *accountsSource) SetAccountStatus(_ context.Context, id domain.AccountID, status domain.AccountStatus) (domain.Account, error) {
+	return s.stored, s.record("status", id, status)
 }
 
 func (s *accountsSource) DeleteAccount(_ context.Context, id domain.AccountID, force bool) error {
 	return s.record("delete", id, force)
 }
 
-func (s *accountsSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) error {
-	return s.record("block", id, reason)
+func (s *accountsSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) (domain.Account, error) {
+	return s.stored, s.record("block", id, reason)
 }
 
-func (s *accountsSource) SetAccountCurrency(_ context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
-	return s.record("currency", id, currency)
-}
-
-// GetAccountState answers the read-back that follows a write with stored, or
-// with accStateErr, and records it as a read of id, keeping the write's
-// arguments.
-func (s *accountsSource) GetAccountState(_ context.Context, id domain.AccountID) (domain.Account, node.AccountLimits, error) {
-	s.calls = append(s.calls, fmt.Sprintf("read %q", id))
-	if s.accStateErr != nil {
-		return domain.Account{}, node.AccountLimits{}, s.accStateErr
-	}
-	return s.stored, node.AccountLimits{}, nil
+func (s *accountsSource) SetAccountCurrency(_ context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) (domain.Account, error) {
+	return s.stored, s.record("currency", id, currency)
 }
 
 // accountsFixture answers with a stored account that differs from every input
@@ -114,8 +102,7 @@ func accountsRecorded() (frameworkmcp.Source, *fakeSource, *sourceRecorder) {
 }
 
 // TestAccountToolsSuccess covers each account tool's success: its arguments
-// reach the Source verbatim, spaces included, and the result is the REST body,
-// which a currency change reads back under the account it named, as REST does.
+// reach the Source verbatim and the mutation supplies the returned row.
 func TestAccountToolsSuccess(t *testing.T) {
 	t.Parallel()
 	runToolSuccess(t, accountsRecorded, []toolSuccessCase{
@@ -132,19 +119,19 @@ func TestAccountToolsSuccess(t *testing.T) {
 			[]string{"delete"}, []any{domain.AccountID(" desk-1 "), true},
 			"account  desk-1  deleted", `{"account":" desk-1 ","force":true}`},
 		{"set_account_status", map[string]any{"account": " desk-1 ", "status": " archived "},
-			[]string{"status", `read " desk-1 "`}, []any{domain.AccountID(" desk-1 "), domain.AccountStatus(" archived ")},
+			[]string{"status"}, []any{domain.AccountID(" desk-1 "), domain.AccountStatus(" archived ")},
 			"account desk-2 status set", storedAccountBody},
 		{"delete_account", map[string]any{"account": "desk-1"},
 			[]string{"delete"}, []any{domain.AccountID("desk-1"), false},
 			"account desk-1 deleted", `{"account":"desk-1"}`},
 		{"arm_killswitch", map[string]any{"account": " desk-1 ", "reason": " stop "},
-			[]string{"block", `read " desk-1 "`}, []any{domain.AccountID(" desk-1 "), " stop "},
+			[]string{"block"}, []any{domain.AccountID(" desk-1 "), " stop "},
 			"account desk-2 blocked", storedAccountBody},
 		{"set_account_currency", map[string]any{"account": " desk-1 ", "currency": " EUR "},
-			[]string{"currency", `read " desk-1 "`}, []any{domain.AccountID(" desk-1 "), " EUR "},
+			[]string{"currency"}, []any{domain.AccountID(" desk-1 "), " EUR "},
 			"account desk-2 currency set", storedAccountBody},
 		{"set_account_currency", map[string]any{"account": "desk-1", "currency": ""},
-			[]string{"currency", `read "desk-1"`}, []any{domain.AccountID("desk-1"), ""},
+			[]string{"currency"}, []any{domain.AccountID("desk-1"), ""},
 			"account desk-2 currency cleared", storedAccountBody},
 	})
 }
@@ -186,30 +173,15 @@ func TestAccountToolsSourceRefusal(t *testing.T) {
 		{"not_found", fmt.Errorf("account %q: %w", "desk-1", domain.ErrNotFound),
 			`not_found: account "desk-1": not found`},
 	})
-	// The reads that build the result after the change fail as REST's do.
-	for _, tc := range []struct {
-		name string
-		fail func(*accountsSource)
-		want string
-	}{
-		{"read-back", func(src *accountsSource) {
-			src.accStateErr = fmt.Errorf("account %q: %w", "desk-1", domain.ErrNotFound)
-		}, `not_found: account "desk-1": not found`},
-		{"group-read", func(src *accountsSource) {
-			src.listGroupsErr = errors.New("store down")
-		}, "internal: internal error"},
-	} {
-		t.Run("set_account_currency/"+tc.name, func(t *testing.T) {
-			src := accountsFixture()
-			tc.fail(src)
-			res := callTool[map[string]any](t, src, "set_account_currency",
-				accountCurrencyInputs["set_account_currency"])
-			requireToolError(t, res.IsError)
-			if got := textContent(res.Content); got != tc.want {
-				t.Fatalf("%s failure = %q, want %q", tc.name, got, tc.want)
-			}
-		})
-	}
+	t.Run("set_account_currency/group-read", func(t *testing.T) {
+		src := accountsFixture()
+		src.listGroupsErr = errors.New("store down")
+		res := callTool[map[string]any](t, src, "set_account_currency", accountCurrencyInputs["set_account_currency"])
+		requireToolError(t, res.IsError)
+		if got := textContent(res.Content); got != "internal: internal error" {
+			t.Fatalf("group read failure = %q", got)
+		}
+	})
 }
 
 // TestAccountToolsDisabled covers each account tool with its command disabled:

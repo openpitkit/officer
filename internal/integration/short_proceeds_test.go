@@ -197,7 +197,7 @@ func TestProceedsRebuildRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	originalSink := old.MarketDataSink()
-	_, err = n.SetAccountArchived(ctx, node.NewMutationKey(), "other", node.AccountStatusChange{Archived: true}, caller)
+	_, _, err = n.SetAccountArchived(ctx, node.NewMutationKey(), "other", node.AccountStatusChange{Archived: true}, caller)
 	if err == nil || !strings.Contains(err.Error(), "without a short") || fatal != nil || !old.Running() {
 		t.Fatalf("prepare err=%v fatal=%v", err, fatal)
 	}
@@ -247,7 +247,7 @@ func TestProceedsRestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller); err != nil {
+			if _, err := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller); err != nil {
 				t.Fatal(err)
 			}
 			order := domain.Order{Account: "desk", BaseAsset: "AAPL", QuoteAsset: "USD", Side: domain.OrderSideSell, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "2", Price: "100"}
@@ -322,7 +322,7 @@ func TestProceedsRestart(t *testing.T) {
 			if _, err := n.CreateGroup(ctx, node.NewMutationKey(), domain.AccountGroup{Code: "group"}, caller, domain.MissingAssetReject); err != nil {
 				t.Fatal(err)
 			}
-			if err := n.SetAccountGroup(ctx, node.NewMutationKey(), "desk", "group", domain.MissingAccountReject, caller); err != nil {
+			if _, err := n.SetAccountGroup(ctx, node.NewMutationKey(), "desk", "group", domain.MissingAccountReject, caller); err != nil {
 				t.Fatal(err)
 			}
 			bucket("move", false)
@@ -332,7 +332,7 @@ func TestProceedsRestart(t *testing.T) {
 			}
 			rebuilt("delete group", previous, false)
 			before := n.CurrentMarketDataSink()
-			if err := n.SetAccountCurrency(ctx, node.NewMutationKey(), "desk", "AAPL", caller, domain.MissingAssetReject); err == nil {
+			if _, err := n.SetAccountCurrency(ctx, node.NewMutationKey(), "desk", "AAPL", caller, domain.MissingAssetReject); err == nil {
 				t.Fatal("assigned short asset as account currency")
 			}
 			if n.CurrentMarketDataSink() != before {
@@ -350,7 +350,7 @@ func TestProceedsRestart(t *testing.T) {
 			}
 			for _, archived := range []bool{true, false} {
 				previous = live
-				if _, err := n.SetAccountArchived(ctx, node.NewMutationKey(), "desk", node.AccountStatusChange{Archived: archived}, caller); err != nil {
+				if _, _, err := n.SetAccountArchived(ctx, node.NewMutationKey(), "desk", node.AccountStatusChange{Archived: archived}, caller); err != nil {
 					t.Fatal(err)
 				}
 				rebuilt(fmt.Sprintf("archived=%v", archived), previous, archived)
@@ -418,7 +418,8 @@ func TestProceedsPostEngineFailure(t *testing.T) {
 			}, func(err error) { fatal = err })
 			_, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "A", Currency: "USD"}, caller, domain.MissingAssetCreate)
 			must(t, "create account", err)
-			must(t, "set mode", n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller))
+			_, setSpotFundsLimitModeErr := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller)
+			must(t, "set mode", setSpotFundsLimitModeErr)
 			o := domain.Order{ExternalID: "first", Account: "A", BaseAsset: "X", QuoteAsset: "USD", Side: domain.OrderSideSell, AmountKind: domain.OrderAmountKindQuantity, AmountValue: "1", Price: "100"}
 			live.expect(t, o.ExternalID, "1")
 			out, _, err := n.SubmitImmediate(ctx, node.NewMutationKey(), o, domain.MissingAccountReject, caller, nil)
@@ -493,7 +494,7 @@ func testProceedsImmediateFailure(t *testing.T) {
 	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk"}, caller, domain.MissingAssetReject); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller); err != nil {
+	if _, err := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("sqlite", path)
@@ -539,7 +540,8 @@ func TestProceedsFirstCurrency(t *testing.T) {
 			}
 		}
 		return r, func() error {
-			return n.SetAccountCurrency(ctx, node.NewMutationKey(), "desk", "AAPL", caller, domain.MissingAssetReject)
+			_, err := n.SetAccountCurrency(ctx, node.NewMutationKey(), "desk", "AAPL", caller, domain.MissingAssetReject)
+			return err
 		}
 	})
 }

@@ -318,7 +318,7 @@ func TestLocalNode_ColdStartCreateGroupThenAssign(t *testing.T) {
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("cold"), testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	if err := n.SetAccountGroup(ctx, NewMutationKey(), "cold", "vips", domain.MissingAccountCreate, testCaller); err != nil {
+	if _, err := n.SetAccountGroup(ctx, NewMutationKey(), "cold", "vips", domain.MissingAccountCreate, testCaller); err != nil {
 		t.Fatalf("SetAccountGroup: %v", err)
 	}
 }

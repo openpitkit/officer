@@ -155,11 +155,12 @@ func handleBlockAccount(svc backend.ControlPlane) http.HandlerFunc {
 		if !httpx.DecodeBody(w, r, &req) {
 			return
 		}
-		if err := svc.BlockAccount(r.Context(), id, req.Reason, missing); err != nil {
+		account, err := svc.BlockAccount(r.Context(), id, req.Reason, missing)
+		if err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}
-		writeAccount(w, svc, r, id)
+		writeAccountBody(w, r, svc, account, http.StatusOK)
 	}
 }
 
@@ -177,11 +178,12 @@ func handleUnblockAccount(svc backend.ControlPlane) http.HandlerFunc {
 			httpx.WriteErr(w, err)
 			return
 		}
-		if err := svc.UnblockAccount(r.Context(), id, missing); err != nil {
+		account, err := svc.UnblockAccount(r.Context(), id, missing)
+		if err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}
-		writeAccount(w, svc, r, id)
+		writeAccountBody(w, r, svc, account, http.StatusOK)
 	}
 }
 
@@ -198,11 +200,12 @@ func handleAccountStatus(svc backend.ControlPlane) http.HandlerFunc {
 		if !httpx.DecodeBody(w, r, &req) {
 			return
 		}
-		if err := svc.SetAccountStatus(r.Context(), id, req.Status); err != nil {
+		account, err := svc.SetAccountStatus(r.Context(), id, req.Status)
+		if err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}
-		writeAccount(w, svc, r, id)
+		writeAccountBody(w, r, svc, account, http.StatusOK)
 	}
 }
 
@@ -220,19 +223,6 @@ func handleDeleteAccount(svc backend.ControlPlane) http.HandlerFunc {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-// writeAccount re-reads the account and writes it as {"account": {...}} with a
-// 200. Account-mutating handlers (block/unblock, group, notes) use it so the
-// response body is valid JSON reflecting the real persisted state, not an empty
-// 200 the SPA would fail to parse. The limits returned alongside are ignored.
-func writeAccount(w http.ResponseWriter, svc backend.ControlPlane, r *http.Request, id domain.AccountID) {
-	account, _, err := svc.GetAccountState(r.Context(), id)
-	if err != nil {
-		httpx.WriteErr(w, err)
-		return
-	}
-	writeAccountBody(w, r, svc, account, http.StatusOK)
 }
 
 // writeAccountBody writes {"account": {...}} with status, joining the group
@@ -294,11 +284,12 @@ func handleSetAccountGroup(svc backend.ControlPlane) http.HandlerFunc {
 		if !httpx.DecodeBody(w, r, &req) {
 			return
 		}
-		if err := svc.SetAccountGroup(r.Context(), id, req.Group, missing); err != nil {
+		account, err := svc.SetAccountGroup(r.Context(), id, req.Group, missing)
+		if err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}
-		writeAccount(w, svc, r, id)
+		writeAccountBody(w, r, svc, account, http.StatusOK)
 	}
 }
 
@@ -319,11 +310,12 @@ func handleSetAccountCurrency(svc backend.ControlPlane) http.HandlerFunc {
 			httpx.WriteErr(w, err)
 			return
 		}
-		if err := svc.SetAccountCurrency(r.Context(), id, currency, missingAsset); err != nil {
+		account, err := svc.SetAccountCurrency(r.Context(), id, currency, missingAsset)
+		if err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}
-		writeAccount(w, svc, r, id)
+		writeAccountBody(w, r, svc, account, http.StatusOK)
 	}
 }
 
@@ -357,11 +349,12 @@ func handleSetAccountNotes(svc backend.ControlPlane) http.HandlerFunc {
 		if !httpx.DecodeBody(w, r, &req) {
 			return
 		}
-		if err := svc.SetAccountNotes(r.Context(), id, req.Notes); err != nil {
+		account, err := svc.SetAccountNotes(r.Context(), id, req.Notes)
+		if err != nil {
 			httpx.WriteErr(w, err)
 			return
 		}
-		writeAccount(w, svc, r, id)
+		writeAccountBody(w, r, svc, account, http.StatusOK)
 	}
 }
 

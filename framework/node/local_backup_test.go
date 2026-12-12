@@ -42,7 +42,7 @@ func TestLocalNode_RestoreBackupPositionLimitOnlyConfiguresOnline(t *testing.T) 
 	limit := domain.LimitPosition{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: "100",
 	}
-	if _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
+	if _, _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	archive, err := n.ExportBackup(ctx, NewMutationKey(), backup.Scope{All: true}, testCaller)
@@ -91,7 +91,7 @@ func TestLocalNode_RestoreBackupPublishesNewPositionLimitAxesOnline(t *testing.T
 	existing := domain.LimitPosition{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: "100",
 	}
-	if _, err := n.PutPositionLimit(ctx, NewMutationKey(), existing, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
+	if _, _, err := n.PutPositionLimit(ctx, NewMutationKey(), existing, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
 	archive, err := n.ExportBackup(ctx, NewMutationKey(), backup.Scope{All: true}, testCaller)
@@ -150,7 +150,7 @@ func TestLocalNode_RestoreBackupDropsAssetPositionLimit(t *testing.T) {
 		Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "MSFT", MaxPosition: "25",
 	}
 	for _, limit := range []domain.LimitPosition{removed, kept} {
-		if _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
+		if _, _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -704,7 +704,7 @@ func TestLocalNode_RestoreBackupOverwriteUpdatesRuntimeOnline(t *testing.T) {
 	prepared := newFakeEngine()
 	prepared.enforceResolver = true
 	n.build = fakeBuild(prepared, new(engine.Snapshot))
-	if _, err := n.PutRateLimit(ctx, NewMutationKey(), initialRate, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
+	if _, _, err := n.PutRateLimit(ctx, NewMutationKey(), initialRate, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("PutRateLimit: %v", err)
 	}
 	eng = prepared
@@ -1055,7 +1055,7 @@ func TestLocalNode_RestoreBackupNonRuntimeScopePublishesForceIncludedGroup(t *te
 
 	// The store lists the group and, because the rebuild reconciled the resolver,
 	// a group block into it succeeds instead of failing with ErrInvalid.
-	if err := n.SetGroupBlocked(ctx, NewMutationKey(), "restored-desk", true, "risk", testCaller); err != nil {
+	if _, err := n.SetGroupBlocked(ctx, NewMutationKey(), "restored-desk", true, "risk", testCaller); err != nil {
 		t.Fatalf("SetGroupBlocked into restored group: %v", err)
 	}
 	group, ok, err := n.realm.GetGroup(ctx, "restored-desk")
@@ -1835,7 +1835,7 @@ func TestLocalNode_ErrorMessagesNoNodePrefix(t *testing.T) {
 
 	// A rejecting SetAccountBlocked on a missing account must also not carry
 	// "node: ".
-	err = n.SetAccountBlocked(
+	_, err = n.SetAccountBlocked(
 		ctx, NewMutationKey(), "no-such-account", true, "test",
 		domain.MissingAccountReject, testCaller,
 	)
@@ -1868,7 +1868,7 @@ func TestLocalNode_MissingAccountAdminRejectsWithResolver(t *testing.T) {
 
 	// SetAccountBlocked on a missing account must be ErrAccountMissing (404),
 	// not the resolver's ErrInvalid (400).
-	err := n.SetAccountBlocked(
+	_, err := n.SetAccountBlocked(
 		ctx, NewMutationKey(), "no-such-account", true, "risk",
 		domain.MissingAccountReject, testCaller,
 	)
@@ -1883,7 +1883,7 @@ func TestLocalNode_MissingAccountAdminRejectsWithResolver(t *testing.T) {
 	if _, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{Code: "desk-a"}, testCaller, domain.MissingAssetCreate); err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
-	err = n.SetAccountGroup(
+	_, err = n.SetAccountGroup(
 		ctx, NewMutationKey(), "no-such-account", "desk-a",
 		domain.MissingAccountReject, testCaller,
 	)

@@ -63,7 +63,7 @@ func TestLocalNode_PositionLimitCRUD(t *testing.T) {
 	other.Account, other.Asset, other.MaxPosition, other.MaxShort = "other", "USD", "", "0"
 	wantSets := [][]domain.LimitPosition{{first}, {replacement}, {replacement, review}, {replacement, review, other}}
 	for i, limit := range []domain.LimitPosition{first, replacement, review, other} {
-		if sink, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil || sink != nil {
+		if _, sink, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil || sink != nil {
 			t.Fatalf("PutPositionLimit = %T, %v, want online configure", sink, err)
 		}
 		if builds != 0 || n.currentEngine() != eng || len(eng.configureCalls) != i+1 {
@@ -136,7 +136,7 @@ func TestLocalNode_PositionLimitAudit(t *testing.T) {
 		{"", "0", line + " max_short=0", []domain.AuditDetailField{{Name: "max_short", Value: "0"}}},
 		{"0", "7.0", line + " max_position=0 max_short=7.0", []domain.AuditDetailField{{Name: "max_position", Value: "0"}, {Name: "max_short", Value: "7.0"}}},
 	} {
-		if _, err := n.PutPositionLimit(ctx, NewMutationKey(), domain.LimitPosition{
+		if _, _, err := n.PutPositionLimit(ctx, NewMutationKey(), domain.LimitPosition{
 			Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL",
 			MaxPosition: tc.maxPosition, MaxShort: tc.maxShort,
 		}, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
@@ -160,7 +160,7 @@ func TestLocalNode_PositionLimitMissingAccount(t *testing.T) {
 			eng.enforceResolver = true
 			n, st := newTestNode(t, eng)
 			limit := domain.LimitPosition{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "fresh", Asset: "AAPL", MaxPosition: "0"}
-			_, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, missing, testCaller, domain.MissingAssetCreate)
+			_, _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, missing, testCaller, domain.MissingAssetCreate)
 			if missing == domain.MissingAccountReject {
 				if !errors.Is(err, domain.ErrAccountMissing) {
 					t.Fatalf("PutPositionLimit = %v, want ErrAccountMissing", err)
@@ -197,14 +197,14 @@ func TestLocalNode_PositionLimitTightensOnly(t *testing.T) {
 	limit := domain.LimitPosition{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: "100"}
 	for _, maximum := range []string{"100", "50", "0"} {
 		limit.MaxPosition = maximum
-		if _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate); err != nil {
+		if _, _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate); err != nil {
 			t.Fatalf("agent put %s: %v", maximum, err)
 		}
 	}
 	unchanged := refusalKeepsRiskState(t, n, probe)
 	calls := len(eng.configureCalls)
 	limit.MaxPosition = "0.00000001"
-	_, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate)
+	_, _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountReject, agentCaller, domain.MissingAssetCreate)
 	requireLoosening(t, "raise position limit", err)
 	_, err = n.DeleteLimit(ctx, NewMutationKey(), LimitTarget{Mode: domain.RuleModeReject, Policy: domain.PolicyPositionLimit, Scope: limit.Scope, Account: limit.Account, Asset: limit.Asset}, agentCaller)
 	requireLoosening(t, "delete position limit", err)
@@ -230,7 +230,7 @@ func TestLocalNode_ShortCeilingTightensOnly(t *testing.T) {
 		}
 	}
 	put := func(limit domain.LimitPosition, write domain.LimitWrite, caller domain.Caller) error {
-		_, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, write, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
+		_, _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, write, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
 		return err
 	}
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), testAccount("acc"), testCaller, domain.MissingAssetCreate); err != nil {
@@ -259,7 +259,7 @@ func TestLocalNode_ShortCeilingTightensOnly(t *testing.T) {
 	for _, missingAsset := range []domain.MissingAssetPolicy{"", "bogus", domain.MissingAssetReject} {
 		unregistered := limit("", "5")
 		unregistered.Asset = "NEW"
-		if _, err := n.PutPositionLimit(ctx, NewMutationKey(), unregistered, domain.LimitWriteAdd, domain.MissingAccountCreate, agentCaller, missingAsset); !errors.Is(err, domain.ErrLoosening) {
+		if _, _, err := n.PutPositionLimit(ctx, NewMutationKey(), unregistered, domain.LimitWriteAdd, domain.MissingAccountCreate, agentCaller, missingAsset); !errors.Is(err, domain.ErrLoosening) {
 			t.Fatalf("agent add with missing asset policy %q = %v, want %v", missingAsset, err, domain.ErrLoosening)
 		}
 	}
@@ -311,7 +311,7 @@ func TestLocalNode_PositionLimitConfigureFailureRebuilds(t *testing.T) {
 					limit.Mode, limit.Scope, limit.Account, limit.Asset = domain.RuleModeReject, domain.ScopeAccountAsset, "acc", "AAPL"
 					var want []domain.LimitPosition
 					if operation != "create" {
-						if _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
+						if _, _, err := n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate); err != nil {
 							t.Fatal(err)
 						}
 						want = []domain.LimitPosition{limit}
@@ -324,7 +324,7 @@ func TestLocalNode_PositionLimitConfigureFailureRebuilds(t *testing.T) {
 						_, err = n.DeleteLimit(ctx, NewMutationKey(), LimitTarget{Mode: domain.RuleModeReject, Policy: domain.PolicyPositionLimit, Scope: limit.Scope, Account: limit.Account, Asset: limit.Asset}, testCaller)
 					} else {
 						limit.MaxPosition, limit.MaxShort = ceilings[1].MaxPosition, ceilings[1].MaxShort
-						_, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
+						_, _, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 					}
 					if !errors.Is(err, failure.cause) || !errors.Is(err, configureErr) {
 						t.Fatalf("configure error = %v, want wrapping %v and %v", err, configureErr, failure.cause)
@@ -353,7 +353,7 @@ func TestLocalNode_PositionLimitRebuildFailureFatals(t *testing.T) {
 	n.build = func(engine.Snapshot) (engine.Engine, error) { return nil, rebuildErr }
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
-	_, err := n.PutPositionLimit(ctx, NewMutationKey(), domain.LimitPosition{Mode: domain.RuleModeReject,
+	_, _, err := n.PutPositionLimit(ctx, NewMutationKey(), domain.LimitPosition{Mode: domain.RuleModeReject,
 		Scope: domain.ScopeAccountAsset, Account: "acc", Asset: "AAPL", MaxPosition: "100",
 	}, domain.LimitWriteReplace, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	if !errors.Is(err, configureErr) || !errors.Is(err, rebuildErr) ||

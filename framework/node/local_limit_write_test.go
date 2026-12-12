@@ -93,7 +93,8 @@ func limitWriteCases() []limitWriteCase {
 				{RateLimits: []domain.LimitRate{rateLimit(domain.ScopeAccountAsset, "intent-account", "INTENT", 20, time.Second)}},
 			},
 			put: func(ctx context.Context, n Node, value AccountLimits, write domain.LimitWrite, caller domain.Caller) (marketdata.Sink, error) {
-				return n.PutRateLimit(ctx, NewMutationKey(), value.RateLimits[0], write, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
+				_, sink, err := n.PutRateLimit(ctx, NewMutationKey(), value.RateLimits[0], write, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
+				return sink, err
 			},
 		},
 		{
@@ -103,7 +104,8 @@ func limitWriteCases() []limitWriteCase {
 				{OrderSizeLimits: []domain.LimitOrderSize{{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountUnderlyingAsset, Account: "intent-account", Asset: "INTENT", MaxQuantity: "20"}}},
 			},
 			put: func(ctx context.Context, n Node, value AccountLimits, write domain.LimitWrite, caller domain.Caller) (marketdata.Sink, error) {
-				return n.PutOrderSizeLimit(ctx, NewMutationKey(), value.OrderSizeLimits[0], write, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
+				_, sink, err := n.PutOrderSizeLimit(ctx, NewMutationKey(), value.OrderSizeLimits[0], write, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
+				return sink, err
 			},
 		},
 		{
@@ -113,7 +115,8 @@ func limitWriteCases() []limitWriteCase {
 				{PositionLimits: []domain.LimitPosition{{Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, Account: "intent-account", Asset: "INTENT", MaxPosition: "20"}}},
 			},
 			put: func(ctx context.Context, n Node, value AccountLimits, write domain.LimitWrite, caller domain.Caller) (marketdata.Sink, error) {
-				return n.PutPositionLimit(ctx, NewMutationKey(), value.PositionLimits[0], write, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
+				_, sink, err := n.PutPositionLimit(ctx, NewMutationKey(), value.PositionLimits[0], write, domain.MissingAccountCreate, caller, domain.MissingAssetCreate)
+				return sink, err
 			},
 		},
 	}
@@ -129,7 +132,8 @@ func limitWriteCases() []limitWriteCase {
 				{SpotFundsPnlBoundsLimits: []domain.LimitSpotFundsPnlBounds{{Mode: domain.RuleModeReject, Axis: axis, Scope: domain.ScopeAccount, Account: "intent-account", Currency: "USD", LowerBound: "-20"}}},
 			},
 			put: func(ctx context.Context, n Node, value AccountLimits, write domain.LimitWrite, caller domain.Caller) (marketdata.Sink, error) {
-				return n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), value.SpotFundsPnlBoundsLimits[0], write, domain.MissingAccountCreate, caller)
+				_, sink, err := n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), value.SpotFundsPnlBoundsLimits[0], write, domain.MissingAccountCreate, caller)
+				return sink, err
 			},
 		})
 	}
@@ -279,6 +283,43 @@ func (r *concurrentLimitRealm) ListSpotFundsPnlBoundsLimits(ctx context.Context,
 	return limits, err
 }
 
+// A store may fail to supply the written row even after the policy was
+// applied and audited. Neither a missing row nor a read error is a refusal.
+type unreadableWrittenRate struct {
+	store.RealmStore
+	audited bool
+	err     error
+}
+
+func (r *unreadableWrittenRate) AppendAudit(ctx context.Context, entry store.AuditEntry) error {
+	if err := r.RealmStore.AppendAudit(ctx, entry); err != nil {
+		return err
+	}
+	r.audited = entry.Action == domain.AuditActionSetLimit
+	return nil
+}
+
+func (r *unreadableWrittenRate) ListRateLimits(ctx context.Context, account domain.AccountID) ([]domain.LimitRate, error) {
+	if r.audited {
+		return nil, r.err
+	}
+	return r.RealmStore.ListRateLimits(ctx, account)
+}
+
+func TestLocalNode_MissingWrittenBarrier(t *testing.T) {
+	for _, failure := range []error{nil, domain.ErrNotFound} {
+		n, _ := newLimitWriteNode(t)
+		realm := &unreadableWrittenRate{RealmStore: n.realm, err: failure}
+		n.realm = realm
+		limit := domain.LimitRate{Scope: domain.ScopeBroker, Mode: domain.RuleModeReject, MaxOrders: 1, Window: time.Second}
+		got, _, err := n.PutRateLimit(t.Context(), NewMutationKey(), limit, domain.LimitWriteAdd,
+			domain.MissingAccountReject, testCaller, domain.MissingAssetReject)
+		if !realm.audited || err == nil || errors.Is(err, domain.ErrNotFound) || got != (domain.LimitRate{}) {
+			t.Fatalf("read failure %v: audited=%t, barrier=%+v, error=%v", failure, realm.audited, got, err)
+		}
+	}
+}
+
 func TestLocalNode_ConcurrentLimitAdds(t *testing.T) {
 	t.Parallel()
 	for _, tc := range limitWriteCases() {
@@ -379,7 +420,7 @@ func TestLocalNode_LimitAddPrecedesPnlCurrencyCheck(t *testing.T) {
 			other.Currency = "EUR"
 			unchanged := refusalKeepsRiskState(t, n, probe)
 			calls := len(eng.configureCalls)
-			sink, err := n.PutSpotFundsPnlBoundsLimit(context.Background(), NewMutationKey(), other,
+			_, sink, err := n.PutSpotFundsPnlBoundsLimit(context.Background(), NewMutationKey(), other,
 				domain.LimitWriteChange, domain.MissingAccountReject, testCaller)
 			if !errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrPnlBoundCurrencyMismatch) || sink != nil {
 				t.Fatalf("missing Change in EUR = (%T, %v), want (nil, ErrNotFound)", sink, err)
@@ -388,13 +429,13 @@ func TestLocalNode_LimitAddPrecedesPnlCurrencyCheck(t *testing.T) {
 			if len(eng.configureCalls) != calls {
 				t.Fatal("missing Change configured the engine")
 			}
-			if _, err := n.PutSpotFundsPnlBoundsLimit(context.Background(), NewMutationKey(), first,
+			if _, _, err := n.PutSpotFundsPnlBoundsLimit(context.Background(), NewMutationKey(), first,
 				domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller); err != nil {
 				t.Fatal(err)
 			}
 			unchanged = refusalKeepsRiskState(t, n, probe)
 			calls = len(eng.configureCalls)
-			sink, err = n.PutSpotFundsPnlBoundsLimit(context.Background(), NewMutationKey(), other,
+			_, sink, err = n.PutSpotFundsPnlBoundsLimit(context.Background(), NewMutationKey(), other,
 				domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
 			if !errors.Is(err, domain.ErrLimitExists) || errors.Is(err, domain.ErrPnlBoundCurrencyMismatch) || sink != nil {
 				t.Fatalf("duplicate Add in EUR = %v, want ErrLimitExists", err)

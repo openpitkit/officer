@@ -32,7 +32,7 @@ func TestArchivedAccountBeforeMissingAsset(t *testing.T) {
 	if _, err := svc.CreateAccount(ctx, domain.Account{Code: "desk"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetAccountStatus(ctx, "desk", domain.AccountStatusArchived); err != nil {
+	if _, err := svc.SetAccountStatus(ctx, "desk", domain.AccountStatusArchived); err != nil {
 		t.Fatal(err)
 	}
 	router := restRouter(t, svc, nil)

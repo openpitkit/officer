@@ -87,14 +87,14 @@ func TestExclusiveOperationsBesideOrderFlow(t *testing.T) {
 	const rounds = 30
 	for round := range rounds {
 		group := groups[round%len(groups)]
-		if err := n.SetAccountGroup(
+		if _, err := n.SetAccountGroup(
 			ctx, node.NewMutationKey(), mover, group, domain.MissingAccountReject, caller,
 		); err != nil {
 			close(stop)
 			wg.Wait()
 			t.Fatalf("round %d: SetAccountGroup(%q): %v", round, group, err)
 		}
-		if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
+		if _, _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject,
 			Axis:       domain.SpotFundsPnlAxisRealized,
 			Scope:      domain.ScopeAccount,
 			Account:    mover,

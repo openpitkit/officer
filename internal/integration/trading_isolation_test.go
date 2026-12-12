@@ -145,7 +145,7 @@ func TestMixedTradingAccessTransitionSequence(t *testing.T) {
 			if (step/14)%2 != 0 {
 				group = "opposite"
 			}
-			err = n.SetAccountGroup(ctx, node.NewMutationKey(), "A", group, domain.MissingAccountReject, auth.SystemCaller())
+			_, err = n.SetAccountGroup(ctx, node.NewMutationKey(), "A", group, domain.MissingAccountReject, auth.SystemCaller())
 		}
 		if err != nil {
 			t.Fatalf("step %d: %v", step, err)
@@ -200,7 +200,8 @@ func TestNodeTradingIsolationMoveReversed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireIsolation409(t, n.SetAccountGroup(ctx, node.NewMutationKey(), "A", "opposite", domain.MissingAccountReject, auth.SystemCaller()), "A")
+	_, setAccountGroupErr := n.SetAccountGroup(ctx, node.NewMutationKey(), "A", "opposite", domain.MissingAccountReject, auth.SystemCaller())
+	requireIsolation409(t, setAccountGroupErr, "A")
 	stored, ok, err := realm.GetAccount(ctx, "A")
 	if err != nil || !ok || stored.GroupCode != "opposite" {
 		t.Fatalf("stored account = %+v, %t, %v", stored, ok, err)
@@ -304,7 +305,7 @@ func TestBackendTradingIsolationPublicMessages(t *testing.T) {
 					t.Fatal(err)
 				}
 				if path == "SetAccountGroup" {
-					err = svc.SetAccountGroup(ctx, account, "opposite", domain.MissingAccountReject)
+					_, err = svc.SetAccountGroup(ctx, account, "opposite", domain.MissingAccountReject)
 				} else {
 					scope := backup.Scope{Sections: []backup.Section{backup.SectionAccountsGroups}}
 					archive, exportErr := realm.ExportBackup(ctx, scope)
@@ -461,7 +462,8 @@ func TestTradingAccessObserversAfterGroupMoveAndRestore(t *testing.T) {
 			switch operation {
 			case "group move":
 				repeat = func() error {
-					return n.SetAccountGroup(ctx, node.NewMutationKey(), "A", "empty", domain.MissingAccountReject, caller)
+					_, err := n.SetAccountGroup(ctx, node.NewMutationKey(), "A", "empty", domain.MissingAccountReject, caller)
+					return err
 				}
 				err := repeat()
 				var notification *domain.TradingAccessNotificationError

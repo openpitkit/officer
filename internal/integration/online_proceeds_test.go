@@ -263,7 +263,8 @@ func TestOnlineProceedsTransaction(t *testing.T) {
 			n, _, err := node.NewLocalNode(ctx, domain.DefaultRealm, st, build, onFatal, node.WithBalanceSeedCheck(check))
 			must(t, "start", err)
 			t.Cleanup(func() { _ = n.Close() })
-			must(t, "track", n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller))
+			_, setSpotFundsLimitModeErr := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller)
+			must(t, "track", setSpotFundsLimitModeErr)
 			probe := func(id string, accepted bool) {
 				t.Helper()
 				o := domain.Order{Account: "other", ExternalID: domain.ExternalID(id), BaseAsset: "AAPL", QuoteAsset: "USD",

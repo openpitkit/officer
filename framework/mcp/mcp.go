@@ -92,9 +92,9 @@ type Source interface {
 	// SetAccountStatus changes administrative status. A tighten-only caller
 	// cannot reactivate an account. Any rate limit also prevents that caller
 	// from archiving an active account.
-	SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) error
+	SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) (domain.Account, error)
 	// BlockAccount blocks an existing account. MCP cannot remove a block.
-	BlockAccount(ctx context.Context, id domain.AccountID, reason string) error
+	BlockAccount(ctx context.Context, id domain.AccountID, reason string) (domain.Account, error)
 	// SetAccountCurrency sets the account's own realized P&L currency, or
 	// clears it when currency is empty. A change of the account's effective
 	// currency while the account is not economically empty, or while a
@@ -102,7 +102,7 @@ type Source interface {
 	// domain.CurrencyChangeBlockedError. The change resets the account's realized
 	// P&L, so an agent's is refused with domain.ErrLoosening while that P&L is
 	// non-zero or halted.
-	SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error
+	SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) (domain.Account, error)
 	// ApplyAdjustment applies one adjustment to an account's balances of one
 	// asset through the engine and returns the recorded adjustment: one the
 	// engine rejects is recorded with its reason and is not an error. A
@@ -1096,7 +1096,7 @@ func (s controlPlaneSource) UpdateAccount(
 	return s.cp.UpdateAccount(ctx, oldID, account)
 }
 
-func (s controlPlaneSource) SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) error {
+func (s controlPlaneSource) SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) (domain.Account, error) {
 	return s.cp.SetAccountStatus(ctx, id, status)
 }
 
@@ -1106,13 +1106,13 @@ func (s controlPlaneSource) DeleteAccount(
 	return s.cp.DeleteAccount(ctx, id, force)
 }
 
-func (s controlPlaneSource) BlockAccount(ctx context.Context, id domain.AccountID, reason string) error {
+func (s controlPlaneSource) BlockAccount(ctx context.Context, id domain.AccountID, reason string) (domain.Account, error) {
 	return s.cp.BlockAccount(ctx, id, reason, domain.MissingAccountReject)
 }
 
 func (s controlPlaneSource) SetAccountCurrency(
 	ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy,
-) error {
+) (domain.Account, error) {
 	return s.cp.SetAccountCurrency(ctx, id, currency, missingAsset)
 }
 

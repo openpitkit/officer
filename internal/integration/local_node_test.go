@@ -213,7 +213,7 @@ func TestLocalNodeShortCovers(t *testing.T) {
 	if _, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk"}, caller, domain.MissingAssetReject); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller); err != nil {
+	if _, err := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller); err != nil {
 		t.Fatal(err)
 	}
 	order := domain.Order{
@@ -244,14 +244,14 @@ func TestLocalNodeShortCovers(t *testing.T) {
 	if err != nil || flat.Rejected == nil || flat.Rejected.Code != "invalid_field_value" {
 		t.Fatalf("flatten with held proceeds = %+v, %v, want invalid_field_value", flat.Rejected, err)
 	}
-	if _, err := n.PutPositionLimit(ctx, node.NewMutationKey(), domain.LimitPosition{
+	if _, _, err := n.PutPositionLimit(ctx, node.NewMutationKey(), domain.LimitPosition{
 		Account: "desk", Asset: "AAPL", Mode: domain.RuleModeReject, Scope: domain.ScopeAccountAsset, MaxPosition: "2",
 	}, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetReject); err != nil {
 		t.Fatal(err)
 	}
 	order.AmountValue = "1"
 	reject("position_limit_exceeded")
-	if err := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeEnforce, caller); err != nil {
+	if _, err := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeEnforce, caller); err != nil {
 		t.Fatal(err)
 	}
 	order.Side, order.AmountValue = domain.OrderSideBuy, "3"
@@ -327,7 +327,7 @@ func TestLocalNodeSettledFillWithPnlBlockClearsReservation(t *testing.T) {
 	}, caller, domain.MissingAssetCreate); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{
+	if _, _, err := n.PutSpotFundsPnlBoundsLimit(ctx, node.NewMutationKey(), domain.LimitSpotFundsPnlBounds{
 		Mode: domain.RuleModeReject, Axis: domain.SpotFundsPnlAxisRealized,
 		Scope: domain.ScopeAccount, Account: "desk", Currency: "USD", LowerBound: "-1",
 	}, domain.LimitWriteReplace, domain.MissingAccountReject, caller); err != nil {

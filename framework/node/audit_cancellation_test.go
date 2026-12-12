@@ -495,7 +495,7 @@ func TestLocalNode_MutationAuditSurvivesRequestCancellation(t *testing.T) {
 			}
 			if operation == "SetAccountBlocked" {
 				n.build = fakeBuild(newFakeEngine(), &engine.Snapshot{})
-				if _, err := n.SetAccountArchived(background, NewMutationKey(), "account", AccountStatusChange{Archived: true}, testCaller); err != nil {
+				if _, _, err := n.SetAccountArchived(background, NewMutationKey(), "account", AccountStatusChange{Archived: true}, testCaller); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -577,9 +577,9 @@ func TestLocalNode_MutationAuditSurvivesRequestCancellation(t *testing.T) {
 			case "CreateAsset":
 				_, mutationErr = n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 			case "SetAccountBlocked":
-				mutationErr = n.SetAccountBlocked(ctx, NewMutationKey(), "account", true, "reason", domain.MissingAccountReject, testCaller)
+				_, mutationErr = n.SetAccountBlocked(ctx, NewMutationKey(), "account", true, "reason", domain.MissingAccountReject, testCaller)
 			case "SetGroupNotes":
-				mutationErr = n.SetGroupNotes(ctx, NewMutationKey(), "desk", "changed", testCaller)
+				_, mutationErr = n.SetGroupNotes(ctx, NewMutationKey(), "desk", "changed", testCaller)
 			case "CreateAssetClass":
 				_, mutationErr = n.CreateAssetClass(ctx, NewMutationKey(), class, testCaller)
 			case "UpdateAssetClass":
@@ -588,7 +588,7 @@ func TestLocalNode_MutationAuditSurvivesRequestCancellation(t *testing.T) {
 			case "DeleteAssetClass":
 				mutationErr = n.DeleteAssetClass(ctx, NewMutationKey(), class.Code, false, testCaller)
 			case "SetAccountNotes":
-				mutationErr = n.SetAccountNotes(ctx, NewMutationKey(), "account", "changed", testCaller)
+				_, mutationErr = n.SetAccountNotes(ctx, NewMutationKey(), "account", "changed", testCaller)
 			case "SetMcpAccess":
 				mutationErr = n.SetMcpAccess(ctx, NewMutationKey(), "get_account_state", true, testCaller)
 			case "SetSetting":
@@ -712,7 +712,7 @@ func TestLocalNode_CancelledMutationWritesNothing(t *testing.T) {
 				}
 				if tc.name == "ArchivedAccountBlock" {
 					n.build = fakeBuild(newFakeEngine(), &engine.Snapshot{})
-					if _, err := n.SetAccountArchived(background, NewMutationKey(), "existing", AccountStatusChange{Archived: true}, testCaller); err != nil {
+					if _, _, err := n.SetAccountArchived(background, NewMutationKey(), "existing", AccountStatusChange{Archived: true}, testCaller); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -752,19 +752,19 @@ func TestLocalNode_CancelledMutationWritesNothing(t *testing.T) {
 					}
 					_, err = n.CreateGroup(ctx, NewMutationKey(), group, testCaller, domain.MissingAssetReject)
 				case "EnsureGroup":
-					err = n.SetGroupNotes(ctx, NewMutationKey(), "new", "note", testCaller)
+					_, err = n.SetGroupNotes(ctx, NewMutationKey(), "new", "note", testCaller)
 				case "CreateAsset":
 					_, err = n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
 				case "PublishMissingAsset":
-					err = n.SetAccountCurrency(ctx, NewMutationKey(), "existing", "GOLD", testCaller, domain.MissingAssetCreate)
+					_, err = n.SetAccountCurrency(ctx, NewMutationKey(), "existing", "GOLD", testCaller, domain.MissingAssetCreate)
 				case "UpdateAsset":
 					_, err = n.UpdateAsset(ctx, NewMutationKey(), "AAPL", domain.Asset{Code: "AAPL", Title: "changed"}, testCaller)
 				case "ArchivedAccountBlock":
-					err = n.SetAccountBlocked(ctx, NewMutationKey(), "existing", true, "reason", domain.MissingAccountReject, testCaller)
+					_, err = n.SetAccountBlocked(ctx, NewMutationKey(), "existing", true, "reason", domain.MissingAccountReject, testCaller)
 				case "SetAccountNotes":
-					err = n.SetAccountNotes(ctx, NewMutationKey(), "existing", "changed", testCaller)
+					_, err = n.SetAccountNotes(ctx, NewMutationKey(), "existing", "changed", testCaller)
 				case "SetGroupNotes":
-					err = n.SetGroupNotes(ctx, NewMutationKey(), "existing", "changed", testCaller)
+					_, err = n.SetGroupNotes(ctx, NewMutationKey(), "existing", "changed", testCaller)
 				}
 				if !errors.Is(err, context.Canceled) || ctx.Err() == nil {
 					t.Errorf("cancelled mutation = %v, request = %v", err, ctx.Err())
@@ -858,13 +858,13 @@ func TestLocalNode_EnsuredGroupSurvivesRequestCancellation(t *testing.T) {
 			switch operation {
 			case "notes":
 				action = domain.AuditActionSetGroupNotes
-				err = n.SetGroupNotes(ctx, NewMutationKey(), "created-group", "note", testCaller)
+				_, err = n.SetGroupNotes(ctx, NewMutationKey(), "created-group", "note", testCaller)
 			case "block":
 				action = domain.AuditActionBlockGroup
-				err = n.SetGroupBlocked(ctx, NewMutationKey(), "created-group", true, "reason", testCaller)
+				_, err = n.SetGroupBlocked(ctx, NewMutationKey(), "created-group", true, "reason", testCaller)
 			case "membership":
 				action = domain.AuditActionSetGroup
-				err = n.SetAccountGroup(ctx, NewMutationKey(), "member", "created-group", domain.MissingAccountReject, testCaller)
+				_, err = n.SetAccountGroup(ctx, NewMutationKey(), "member", "created-group", domain.MissingAccountReject, testCaller)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -926,7 +926,7 @@ func TestLocalNode_CreateGroupRuntimeSurvivesRequestCancellation(t *testing.T) {
 	}
 	assertFakeAccountGroup(t, eng, "member", created.Code)
 	assertFakeOrderBlock(t, eng, "member", true, "operator")
-	if err := n.SetGroupBlocked(context.WithoutCancel(ctx), NewMutationKey(), created.Code, false, "", testCaller); err != nil {
+	if _, err := n.SetGroupBlocked(context.WithoutCancel(ctx), NewMutationKey(), created.Code, false, "", testCaller); err != nil {
 		t.Fatal(err)
 	}
 	assertFakeEffectiveCurrency(t, eng, "member", "USD")
@@ -939,7 +939,7 @@ func TestLocalNode_AutoCreatedAccountSurvivesRequestCancellation(t *testing.T) {
 	defer cancel()
 	realm := &cancelMutationRealm{RealmStore: inner, operation: "CreateAccount", cancel: cancel}
 	n.realm = realm
-	err := n.SetAccountBlocked(ctx, NewMutationKey(), "missing", true, "reason", domain.MissingAccountCreate, testCaller)
+	_, err := n.SetAccountBlocked(ctx, NewMutationKey(), "missing", true, "reason", domain.MissingAccountCreate, testCaller)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("block after automatic account creation = %v", err)
 	}
@@ -1093,9 +1093,9 @@ func TestLocalNode_PolicyChangeSurvivesRequestCancellation(t *testing.T) {
 			bound := domain.LimitSpotFundsPnlBounds{Mode: domain.RuleModeReject, Axis: domain.SpotFundsPnlAxisRealized, Scope: domain.ScopeGlobal, Currency: "USD", LowerBound: "-100"}
 			var mutationErr error
 			if operation == "PutPositionLimit" {
-				_, mutationErr = n.PutPositionLimit(ctx, NewMutationKey(), position, domain.LimitWriteReplace, domain.MissingAccountReject, testCaller, domain.MissingAssetReject)
+				_, _, mutationErr = n.PutPositionLimit(ctx, NewMutationKey(), position, domain.LimitWriteReplace, domain.MissingAccountReject, testCaller, domain.MissingAssetReject)
 			} else {
-				_, mutationErr = n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), bound, domain.LimitWriteReplace, domain.MissingAccountReject, testCaller)
+				_, _, mutationErr = n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), bound, domain.LimitWriteReplace, domain.MissingAccountReject, testCaller)
 			}
 			if mutationErr != nil {
 				t.Errorf("committed policy change: %v", mutationErr)

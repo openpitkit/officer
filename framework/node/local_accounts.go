@@ -327,30 +327,30 @@ type accountBlockChainState struct {
 func (n *localNode) SetAccountBlocked(
 	ctx context.Context, _ MutationKey, account domain.AccountID, blocked bool, reason string,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
-) error {
+) (domain.Account, error) {
 	if blocked {
 		if err := domain.ValidateBlockReason(reason); err != nil {
-			return err
+			return domain.Account{}, err
 		}
 	}
 	// Only missing accounts need registration. Blocking an archived account
 	// does not publish an identity.
 	if err := domain.ValidateAccountID(account); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := domain.ValidateMissingAccountPolicy(missing); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if _, exists, err := n.realm.GetAccount(ctx, account); err != nil {
-		return err
+		return domain.Account{}, err
 	} else if !exists {
 		if err := n.ensureAccountAndAssetsRegisteredExclusive(ctx, account, missing, blockOperation(blocked), caller); err != nil {
-			return err
+			return domain.Account{}, err
 		}
 	}
 	eng, endLane, err := n.beginLane()
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	laneHeld := true
 	defer func() {
@@ -361,56 +361,67 @@ func (n *localNode) SetAccountBlocked(
 
 	previous, err := n.readAccount(ctx, account)
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if previous.Archived {
 		if err := n.beginMutation(); err != nil {
-			return err
+			return domain.Account{}, err
 		}
 		defer n.endMutation()
 		previous, err = n.readAccount(ctx, account)
 		if err != nil {
-			return err
+			return domain.Account{}, err
 		}
 	}
 	if blocked && previous.Blocked && caller.TightenOnly() {
-		return nil
+		return previous, nil
 	}
 	if blocked && previous.Blocked && previous.BlockCode != "" {
-		return fmt.Errorf("account %q is already blocked by typed cause %q; unblock it before applying an operator reason: %w", account, previous.BlockCode, domain.ErrConflict)
+		return domain.Account{}, fmt.Errorf("account %q is already blocked by typed cause %q; unblock it before applying an operator reason: %w", account, previous.BlockCode, domain.ErrConflict)
 	}
 	if previous.Archived {
 		if err := ctx.Err(); err != nil {
-			return err
+			return domain.Account{}, err
 		}
 		ctx = context.WithoutCancel(ctx)
 		if err := n.realm.SetAccountBlocked(ctx, account, blocked, reason); err != nil {
-			return fmt.Errorf("set account blocked: %w", err)
+			return domain.Account{}, fmt.Errorf("set account blocked: %w", err)
 		}
 		if err := n.auditAccountBlock(ctx, caller, previous, blocked, reason); err != nil {
-			return n.fatalPostCommitAudit("audit account block", account, err)
+			return domain.Account{}, n.fatalPostCommitAudit("audit account block", account, err)
 		}
-		return nil
+		return n.writtenAccount(ctx, account)
 	}
 	source, err := eng.AccountID(account)
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := validateAccountAdministrativeSource(previous, source); err != nil {
-		return fmt.Errorf("read account for block: %w", err)
+		return domain.Account{}, fmt.Errorf("read account for block: %w", err)
+	}
+	// Replacing a reason and changing notes both persist outside the
+	// account chain. Keep the row read together with the block write.
+	var stored domain.Account
+	var readErr error
+	write := func(ctx context.Context) error {
+		n.mutate.Lock()
+		defer n.mutate.Unlock()
+		if err := n.realm.SetAccountBlocked(ctx, account, blocked, reason); err != nil {
+			return err
+		}
+		stored, readErr = n.writtenAccount(ctx, account)
+		return nil
 	}
 	if blocked && previous.Blocked {
 		pending := eng.AsyncEngine().Accounts().ReplaceBlockReason(
 			ctx, source, reason,
 		)
 		if _, replaceErr := pending.Await(context.Background()); replaceErr != nil {
-			return fmt.Errorf("replace account block reason: %w", replaceErr)
+			return domain.Account{}, fmt.Errorf("replace account block reason: %w", replaceErr)
 		}
 		mutationCtx := context.WithoutCancel(ctx)
-		if storeErr := n.realm.SetAccountBlocked(
-			mutationCtx, account, true, reason,
-		); storeErr != nil {
-			return n.fatalPostEnginePersistence(
+		if storeErr := write(mutationCtx); storeErr != nil {
+			return domain.Account{}, n.fatalPostEnginePersistence(
 				"set account blocked",
 				account,
 				errors.Join(
@@ -420,7 +431,7 @@ func (n *localNode) SetAccountBlocked(
 			)
 		}
 		if auditErr := n.auditAccountBlock(mutationCtx, caller, previous, true, reason); auditErr != nil {
-			return n.fatalPostCommitAudit(
+			return domain.Account{}, n.fatalPostCommitAudit(
 				"audit account block",
 				account,
 				errors.Join(
@@ -429,7 +440,7 @@ func (n *localNode) SetAccountBlocked(
 				),
 			)
 		}
-		return nil
+		return stored, readErr
 	}
 	state := &accountBlockChainState{
 		administrativeChainState: administrativeChainState{ctx: ctx},
@@ -459,6 +470,7 @@ func (n *localNode) SetAccountBlocked(
 			return nil, state.err
 		}
 		if blocked && previous.Blocked && caller.TightenOnly() {
+			state.previous = previous
 			state.err = domain.ErrNoChange
 			return nil, state.err
 		}
@@ -474,9 +486,7 @@ func (n *localNode) SetAccountBlocked(
 		state.engineApplied = true
 		mutationCtx := context.WithoutCancel(state.ctx)
 		state.failureOperation = "set account blocked"
-		if err := n.realm.SetAccountBlocked(
-			mutationCtx, account, state.blocked, state.reason,
-		); err != nil {
+		if err := write(mutationCtx); err != nil {
 			state.err = fmt.Errorf("set account blocked: %w", err)
 			return state.err
 		}
@@ -529,7 +539,7 @@ func (n *localNode) SetAccountBlocked(
 		ctx, eng.AsyncEngine(),
 	).Await(context.Background())
 	if errors.Is(state.err, domain.ErrNoChange) {
-		return nil
+		return state.previous, nil
 	}
 	runErr := accountChainRunError("account block", state.err, chainErr)
 	if administrativeChainNeedsReconciliation(runErr) {
@@ -537,14 +547,17 @@ func (n *localNode) SetAccountBlocked(
 		// beginEngineRestartFromLane consumes endLane on both outcomes.
 		if restartErr := n.beginEngineRestartFromLane(endLane); restartErr != nil {
 			laneHeld = false
-			return internalPostCommitNodeMutationError(
+			return domain.Account{}, internalPostCommitNodeMutationError(
 				errors.Join(runErr, restartErr),
 			)
 		}
 		laneHeld = false
 		defer n.endEngineRestart()
 	}
-	return n.reconcileAdministrativeChainFailure(ctx, "account block", runErr)
+	if runErr != nil {
+		return domain.Account{}, n.reconcileAdministrativeChainFailure(ctx, "account block", runErr)
+	}
+	return stored, readErr
 }
 
 func (n *localNode) auditAccountBlock(ctx context.Context, caller domain.Caller, previous domain.Account, blocked bool, reason string) error {
@@ -745,7 +758,7 @@ func (n *localNode) GetAccountState(
 func (n *localNode) SetAccountGroup(
 	ctx context.Context, _ MutationKey, account domain.AccountID, groupCode string,
 	missing domain.MissingAccountPolicy, caller domain.Caller,
-) (resultErr error) {
+) (stored domain.Account, resultErr error) {
 	ctx, finish := PostCommitNotifications(ctx)
 	defer func() {
 		if err := finish(); err != nil {
@@ -753,7 +766,7 @@ func (n *localNode) SetAccountGroup(
 		}
 	}()
 	if err := n.beginLiveIdentityPublication(); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	defer n.endLiveIdentityPublication()
 
@@ -763,14 +776,14 @@ func (n *localNode) SetAccountGroup(
 	if err := n.ensureAccount(
 		ctx, account, missing, "set account group", caller,
 	); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	eng := n.currentEngine()
 	resolver := eng
 	if groupCode != "" {
 		_, created, err := n.ensureGroupRegisteredLocked(ctx, groupCode, resolver)
 		if err != nil {
-			return fmt.Errorf("ensure group for set: %w", err)
+			return domain.Account{}, fmt.Errorf("ensure group for set: %w", err)
 		}
 		if created {
 			ctx = context.WithoutCancel(ctx)
@@ -779,41 +792,41 @@ func (n *localNode) SetAccountGroup(
 
 	previous, ok, err := n.realm.GetAccount(ctx, account)
 	if err != nil {
-		return fmt.Errorf("read account for set group: %w", err)
+		return domain.Account{}, fmt.Errorf("read account for set group: %w", err)
 	}
 	if !ok {
-		return fmt.Errorf("account %q: %w", account, domain.ErrNotFound)
+		return domain.Account{}, fmt.Errorf("account %q: %w", account, domain.ErrNotFound)
 	}
 	if err := previous.RequireActive(); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if previous.GroupCode == groupCode {
-		return nil
+		return previous, nil
 	}
 	beforeAccess, err := n.captureTradingAccessState(ctx, account, "")
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	routingAccount, err := eng.AccountID(account)
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := validateAccountAdministrativeSource(previous, routingAccount); err != nil {
-		return fmt.Errorf("read account for set group: %w", err)
+		return domain.Account{}, fmt.Errorf("read account for set group: %w", err)
 	}
 
 	groupSources := make(map[string]param.AccountGroupID, 2)
 	for _, code := range accountGroupAuditCodes(previous.GroupCode, groupCode) {
 		group, found, readErr := n.realm.GetGroup(ctx, code)
 		if readErr != nil {
-			return fmt.Errorf("read group for set account group: %w", readErr)
+			return domain.Account{}, fmt.Errorf("read group for set account group: %w", readErr)
 		}
 		if !found {
-			return fmt.Errorf("group %q: %w", code, domain.ErrNotFound)
+			return domain.Account{}, fmt.Errorf("group %q: %w", code, domain.ErrNotFound)
 		}
 		groupSource, sourceErr := administrativeGroupSource(resolver, group)
 		if sourceErr != nil {
-			return sourceErr
+			return domain.Account{}, sourceErr
 		}
 		groupSources[code] = groupSource
 	}
@@ -894,11 +907,11 @@ func (n *localNode) SetAccountGroup(
 	}
 	switch {
 	case runErr == nil:
-		return nil
+		return n.writtenAccount(ctx, account)
 	case !engineEntered:
-		return runErr
+		return domain.Account{}, runErr
 	case persistFailure != "":
-		return errors.Join(
+		return domain.Account{}, errors.Join(
 			n.fatalPostEngineAuditByCode(
 				persistFailure, "account", account.String(), runErr,
 			),
@@ -906,9 +919,9 @@ func (n *localNode) SetAccountGroup(
 		)
 	case restored:
 		// The failed registration was reverted: the engine is as it was.
-		return runErr
+		return domain.Account{}, runErr
 	default:
-		return internalPostCommitNodeMutationError(
+		return domain.Account{}, internalPostCommitNodeMutationError(
 			n.reconcileEngineAfterFailure(
 				context.WithoutCancel(ctx),
 				"reconcile engine after account group failure",
@@ -1039,25 +1052,25 @@ func accountGroupAuditCodes(prevGroupCode, groupCode string) []string {
 // engine lane touches.
 func (n *localNode) SetAccountNotes(
 	ctx context.Context, _ MutationKey, account domain.AccountID, notes string, caller domain.Caller,
-) error {
+) (domain.Account, error) {
 	if err := n.beginMutation(); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	defer n.endMutation()
 	target, found, err := n.realm.GetAccount(ctx, account)
 	if err != nil {
-		return fmt.Errorf("read account for notes: %w", err)
+		return domain.Account{}, fmt.Errorf("read account for notes: %w", err)
 	}
 	if !found {
-		return domain.ErrNotFound
+		return domain.Account{}, domain.ErrNotFound
 	}
 
 	if err := ctx.Err(); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	ctx = context.WithoutCancel(ctx)
 	if err := n.realm.SetAccountNotes(ctx, account, notes); err != nil {
-		return fmt.Errorf("set account notes: %w", err)
+		return domain.Account{}, fmt.Errorf("set account notes: %w", err)
 	}
 	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action:          domain.AuditActionSetNotes,
@@ -1068,9 +1081,9 @@ func (n *localNode) SetAccountNotes(
 			domain.AuditDetailParams{"account": account.String()},
 		),
 	}); err != nil {
-		return fmt.Errorf("audit set account notes: %w", err)
+		return domain.Account{}, fmt.Errorf("audit set account notes: %w", err)
 	}
-	return nil
+	return n.writtenAccount(ctx, account)
 }
 
 // UpdateAccount replaces an account's public code and title and atomically
@@ -1172,6 +1185,12 @@ func (n *localNode) UpdateAccount(
 	return updated, nil
 }
 
+// A failed read of the committed row is not a caller error.
+func (n *localNode) writtenAccount(ctx context.Context, code domain.AccountID) (domain.Account, error) {
+	account, err := n.readAccount(context.WithoutCancel(ctx), code)
+	return account, domain.Internal(err)
+}
+
 func (n *localNode) readAccount(ctx context.Context, code domain.AccountID) (domain.Account, error) {
 	account, ok, err := n.realm.GetAccount(ctx, code)
 	if err != nil {
@@ -1204,7 +1223,7 @@ func (n *localNode) requireActiveAccount(ctx context.Context, code domain.Accoun
 // the account's balances, barriers, execution history or kill switch.
 func (n *localNode) SetAccountArchived(
 	ctx context.Context, _ MutationKey, code domain.AccountID, change AccountStatusChange, caller domain.Caller,
-) (marketdata.Sink, error) {
+) (domain.Account, marketdata.Sink, error) {
 	defer n.accountBlocksChanged()
 	archived := change.Archived
 	check := func() (domain.Account, error) {
@@ -1226,19 +1245,19 @@ func (n *localNode) SetAccountArchived(
 	account, err := check()
 	release()
 	if err != nil || account.Archived == archived {
-		return nil, err
+		return account, nil, err
 	}
 	if err := n.beginEngineRestart(); err != nil {
-		return nil, err
+		return domain.Account{}, nil, err
 	}
 	defer n.endEngineRestart()
 	account, err = check()
 	if err != nil || account.Archived == archived {
-		return nil, err
+		return account, nil, err
 	}
 	snapshot, _, err := n.loadSnapshotForActivation(ctx, code)
 	if err != nil {
-		return nil, err
+		return domain.Account{}, nil, err
 	}
 	if archived {
 		snapshot = snapshotWithoutAccount(snapshot, code)
@@ -1248,12 +1267,13 @@ func (n *localNode) SetAccountArchived(
 		return n.realm.SetAccountArchived(durable, code, archived, change.TradingProviderRequiresFeeAccount)
 	})
 	if err != nil {
-		return sink, err
+		return domain.Account{}, sink, err
 	}
 	if err := n.audit(durable, caller, store.AccountStatusAudit(account, archived)); err != nil {
-		return sink, n.fatalPostEngineAuditByCode("audit account status", "account", code.String(), err)
+		return domain.Account{}, sink, n.fatalPostEngineAuditByCode("audit account status", "account", code.String(), err)
 	}
-	return sink, nil
+	stored, err := n.writtenAccount(durable, code)
+	return stored, sink, err
 }
 
 // DeleteAccount removes an account from the store, rebuilds the engine from the

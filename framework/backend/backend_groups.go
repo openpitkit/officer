@@ -185,37 +185,37 @@ func (s *Service) GetGroup(
 }
 
 // SetGroupNotes validates the code and notes and replaces the group's notes.
-func (s *Service) SetGroupNotes(ctx context.Context, code, notes string) error {
+func (s *Service) SetGroupNotes(ctx context.Context, code, notes string) (domain.AccountGroup, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	if err := s.scope.ManageAccounts(caller); err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	if err := domain.ValidateGroupID(code); err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	if err := domain.ValidateNotes(notes); err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	return s.node.SetGroupNotes(ctx, node.NewMutationKey(), code, notes, caller)
 }
 
 // SetGroupCurrency validates and sets or clears a group-level currency.
-func (s *Service) SetGroupCurrency(ctx context.Context, code, currency string, missingAsset domain.MissingAssetPolicy) error {
+func (s *Service) SetGroupCurrency(ctx context.Context, code, currency string, missingAsset domain.MissingAssetPolicy) (domain.AccountGroup, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	if err := s.scope.ManageAccounts(caller); err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	if err := domain.ValidateGroupID(code); err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	if err := validateOptionalCurrency(currency); err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	return s.node.SetGroupCurrency(ctx, node.NewMutationKey(), code, currency, caller, missingAsset)
 }
@@ -239,19 +239,19 @@ func (s *Service) SetDefaultGroupCurrency(ctx context.Context, currency string, 
 // reason.
 func (s *Service) SetGroupBlocked(
 	ctx context.Context, code string, blocked bool, reason string,
-) error {
+) (domain.AccountGroup, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	if err := s.scope.ManageAccounts(caller); err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	if err := domain.ValidateGroupID(code); err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	if err := domain.ValidateBlockReason(reason); err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	return s.node.SetGroupBlocked(ctx, node.NewMutationKey(), code, blocked, reason, caller)
 }

@@ -202,6 +202,14 @@ func (n *localNode) GetGroup(
 	return group, members, true, nil
 }
 
+func (n *localNode) writtenGroup(ctx context.Context, code string) (domain.AccountGroup, error) {
+	group, found, err := n.realm.GetGroup(context.WithoutCancel(ctx), code)
+	if err == nil && !found {
+		err = fmt.Errorf("group %q missing after write", code)
+	}
+	return group, domain.Internal(err)
+}
+
 // SetGroupNotes replaces a group's notes in the store and audits the action.
 // If no group record exists yet (e.g. the group is known only via account
 // membership), a default record is created first so the update succeeds.
@@ -210,26 +218,26 @@ func (n *localNode) GetGroup(
 // the live resolver under the identity gate.
 func (n *localNode) SetGroupNotes(
 	ctx context.Context, _ MutationKey, code, notes string, caller domain.Caller,
-) error {
+) (domain.AccountGroup, error) {
 	if err := n.beginLiveIdentityPublication(); err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	defer n.endLiveIdentityPublication()
 
 	resolver := n.currentEngine()
 	target, created, err := n.ensureGroupRegisteredLocked(ctx, code, resolver)
 	if err != nil {
-		return fmt.Errorf("ensure group for set notes: %w", err)
+		return domain.AccountGroup{}, fmt.Errorf("ensure group for set notes: %w", err)
 	}
 	if !created {
 		if err := ctx.Err(); err != nil {
-			return err
+			return domain.AccountGroup{}, err
 		}
 	}
 	ctx = context.WithoutCancel(ctx)
 
 	if err := n.realm.SetGroupNotes(ctx, code, notes); err != nil {
-		return fmt.Errorf("set group notes: %w", err)
+		return domain.AccountGroup{}, fmt.Errorf("set group notes: %w", err)
 	}
 	if err := n.audit(ctx, caller, store.AuditEntry{
 		Action:        domain.AuditActionSetGroupNotes,
@@ -240,14 +248,14 @@ func (n *localNode) SetGroupNotes(
 		),
 	}); err != nil {
 		if !created {
-			return fmt.Errorf("audit set group notes: %w", err)
+			return domain.AccountGroup{}, fmt.Errorf("audit set group notes: %w", err)
 		}
-		return n.fatalPostEngineAuditByCode(
+		return domain.AccountGroup{}, n.fatalPostEngineAuditByCode(
 			"audit set group notes", "group", code,
 			fmt.Errorf("audit set group notes: %w", err),
 		)
 	}
-	return nil
+	return n.writtenGroup(ctx, code)
 }
 
 // UpdateGroup replaces a group's public code and title while retaining its
@@ -339,9 +347,9 @@ func renamedGroupAuditCodes(prevCode, code string) []string {
 // administrative key; the gate is not a replacement lane.
 func (n *localNode) SetGroupBlocked(
 	ctx context.Context, _ MutationKey, code string, blocked bool, reason string, caller domain.Caller,
-) error {
+) (domain.AccountGroup, error) {
 	if err := n.beginLiveIdentityPublication(); err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	defer n.endLiveIdentityPublication()
 
@@ -349,17 +357,17 @@ func (n *localNode) SetGroupBlocked(
 	resolver := eng
 	prev, created, err := n.ensureGroupRegisteredLocked(ctx, code, resolver)
 	if err != nil {
-		return fmt.Errorf("read group for block: %w", err)
+		return domain.AccountGroup{}, fmt.Errorf("read group for block: %w", err)
 	}
 	if created {
 		ctx = context.WithoutCancel(ctx)
 	}
 	source, err := administrativeGroupSource(resolver, prev)
 	if err != nil {
-		return err
+		return domain.AccountGroup{}, err
 	}
 	if err := validateGroupAdministrativeSource(prev, source); err != nil {
-		return fmt.Errorf("read group for block: %w", err)
+		return domain.AccountGroup{}, fmt.Errorf("read group for block: %w", err)
 	}
 	type groupBlockChainState struct {
 		administrativeChainState
@@ -486,17 +494,20 @@ func (n *localNode) SetGroupBlocked(
 		chainErr = groupAdministrativeBlockError(operation, code, chainErr)
 	}
 	runErr := accountChainRunError("group block", state.err, chainErr)
+	if runErr == nil {
+		return n.writtenGroup(ctx, code)
+	}
 	needsReconciliation := administrativeChainNeedsReconciliation(runErr)
 	if needsReconciliation && state.engineApplied {
-		return n.reconcileAdministrativeChainFailure(
+		return domain.AccountGroup{}, n.reconcileAdministrativeChainFailure(
 			ctx, "group block", runErr,
 		)
 	}
 	var blockErr *reject.AccountBlockError
 	if errors.As(runErr, &blockErr) {
-		return runErr
+		return domain.AccountGroup{}, runErr
 	}
-	return n.reconcileAdministrativeChainFailure(ctx, "group block", runErr)
+	return domain.AccountGroup{}, n.reconcileAdministrativeChainFailure(ctx, "group block", runErr)
 }
 
 func groupAdministrativeBlockError(operation, group string, err error) error {

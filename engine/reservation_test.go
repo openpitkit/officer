@@ -1612,7 +1612,7 @@ func TestNodeVolumeRoundingToZeroIsRejected(t *testing.T) {
 					order := domain.Order{Account: "my3", BaseAsset: base, QuoteAsset: "USDT", Side: side,
 						AmountKind: domain.OrderAmountKindVolume, AmountValue: "0.0000000000000000000000000001", Price: "1000"}
 					limit := domain.LimitRate{Scope: domain.ScopeBroker, Mode: domain.RuleModeReject, Window: time.Hour, MaxOrders: 1}
-					if _, err := n.PutRateLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetReject); err != nil {
+					if _, _, err := n.PutRateLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetReject); err != nil {
 						t.Fatal(err)
 					}
 					before, err := n.ListBalances(ctx, order.Account, "")

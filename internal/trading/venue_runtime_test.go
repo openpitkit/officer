@@ -128,7 +128,8 @@ func (h *venueRuntime) startVenue(observe func(domain.ExecutionReportInput), ski
 		h.t.Error("unexpected separate fee adjustment")
 		return errors.New("unexpected fee adjustment")
 	}, skipped, func(ctx context.Context, account domain.AccountID, reason string) error {
-		return service.BlockAccount(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, reason, domain.MissingAccountReject)
+		_, err := service.BlockAccount(auth.ContextWithCaller(ctx, auth.SystemCaller()), account, reason, domain.MissingAccountReject)
+		return err
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	h.must(err)
 	h.must(h.runtime.Start(auth.ContextWithCaller(h.ctx, h.caller)))

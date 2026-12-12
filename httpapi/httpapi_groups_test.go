@@ -649,8 +649,6 @@ func TestSetGroupCurrency_AllowsLiteralDefaultGroupCode(t *testing.T) {
 // --- PUT /api/v1/groups/{id}/notes (handleSetGroupNotes) --------------------
 
 func TestSetGroupNotes(t *testing.T) {
-	// The group must already exist: after the no-op setter, writeGroup re-reads
-	// it via GetGroup and serializes the current server state.
 	svc := &fakeService{
 		groups: []domain.AccountGroup{{Code: "grp-1", Notes: "old"}},
 	}
@@ -667,7 +665,7 @@ func TestSetGroupNotes(t *testing.T) {
 	}
 	m := bodyMap(t, rec.Result())
 	g, ok := m["group"].(map[string]any)
-	if !ok || g["code"] != "grp-1" {
+	if !ok || g["code"] != "grp-1" || g["notes"] != "updated" {
 		t.Fatalf("want group object, got %v", m["group"])
 	}
 }
@@ -695,8 +693,6 @@ func TestSetGroupNotes_InvalidJSON(t *testing.T) {
 }
 
 func TestSetGroupNotes_NotFound(t *testing.T) {
-	// SetGroupNotes succeeds (no groupErr), but writeGroup's re-read finds no
-	// such group and surfaces 404.
 	svc := &fakeService{}
 	r, err := newRouter(svc)
 	if err != nil {
@@ -717,7 +713,6 @@ func TestSetGroupNotes_NotFound(t *testing.T) {
 }
 
 func TestSetGroupNotes_ServiceError(t *testing.T) {
-	// groupErr makes the setter itself fail before writeGroup runs.
 	svc := &fakeService{groupErr: fmt.Errorf("boom")}
 	r, err := newRouter(svc)
 	if err != nil {
@@ -783,7 +778,6 @@ func TestBlockGroup_InvalidJSON(t *testing.T) {
 }
 
 func TestBlockGroup_NotFound(t *testing.T) {
-	// The block setter succeeds, then writeGroup's re-read 404s on the absent id.
 	svc := &fakeService{}
 	r, err := newRouter(svc)
 	if err != nil {
@@ -821,7 +815,6 @@ func TestBlockGroup_ServiceError(t *testing.T) {
 // --- POST /api/v1/groups/{id}/unblock (handleUnblockGroup) ------------------
 
 func TestUnblockGroup(t *testing.T) {
-	// Unblock takes no body; writeGroup re-reads the seeded group.
 	svc := &fakeService{
 		groups: []domain.AccountGroup{
 			{Code: "grp-1", Blocked: true, BlockReason: "risk"},

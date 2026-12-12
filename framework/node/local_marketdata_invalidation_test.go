@@ -549,7 +549,7 @@ func TestLocalNode_PolicyLifecycleRebuildPreservesQuotes(t *testing.T) {
 
 	builds := 0
 	n.build = sharedLifecycleQuoteBuild(sink, &builds)
-	if _, err := n.PutRateLimit(
+	if _, _, err := n.PutRateLimit(
 		ctx, NewMutationKey(),
 		rateLimit(domain.ScopeBroker, "", "", 100, time.Second),
 		domain.LimitWriteReplace,

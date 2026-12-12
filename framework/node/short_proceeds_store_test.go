@@ -484,7 +484,8 @@ func TestProceedsFirstCurrency(t *testing.T) {
 			}
 		}
 		return r, func() error {
-			return n.SetAccountCurrency(ctx, NewMutationKey(), "desk", "AAPL", caller, domain.MissingAssetReject)
+			_, err := n.SetAccountCurrency(ctx, NewMutationKey(), "desk", "AAPL", caller, domain.MissingAssetReject)
+			return err
 		}
 	})
 }

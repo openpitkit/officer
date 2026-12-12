@@ -1119,8 +1119,8 @@ func (s *customHostSource) UpdateAccount(ctx context.Context, oldID domain.Accou
 	return domain.Account{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) SetAccountStatus(context.Context, domain.AccountID, domain.AccountStatus) error {
-	return domain.ErrNotImplemented
+func (s *customHostSource) SetAccountStatus(context.Context, domain.AccountID, domain.AccountStatus) (domain.Account, error) {
+	return domain.Account{}, domain.ErrNotImplemented
 }
 
 func (s *customHostSource) DeleteAccount(ctx context.Context, id domain.AccountID, force bool) error {
@@ -1151,12 +1151,12 @@ func (s *customHostSource) DeleteGroup(ctx context.Context, code string, force b
 	return domain.ErrNotImplemented
 }
 
-func (s *customHostSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) error {
-	return domain.ErrNotImplemented
+func (s *customHostSource) BlockAccount(_ context.Context, id domain.AccountID, reason string) (domain.Account, error) {
+	return domain.Account{}, domain.ErrNotImplemented
 }
 
-func (s *customHostSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) error {
-	return domain.ErrNotImplemented
+func (s *customHostSource) SetAccountCurrency(ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy) (domain.Account, error) {
+	return domain.Account{}, domain.ErrNotImplemented
 }
 
 func (s *customHostSource) ApplyExecutionReport(ctx context.Context, in domain.ExecutionReportInput) (engine.ExecutionReportResult, mcp.Attestation, error) {

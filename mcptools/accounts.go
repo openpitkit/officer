@@ -164,10 +164,7 @@ func updateAccountHandler(
 func setAccountStatusHandler(src frameworkmcp.Source) frameworkmcp.ToolBody[setAccountStatusInput, accountOutput] {
 	return func(ctx context.Context, _ *sdkmcp.ServerSession, in setAccountStatusInput) (string, accountOutput, error) {
 		id := domain.AccountID(in.Account)
-		if err := src.SetAccountStatus(ctx, id, in.Status); err != nil {
-			return "", accountOutput{}, toolError(err)
-		}
-		account, _, err := src.GetAccountState(ctx, id)
+		account, err := src.SetAccountStatus(ctx, id, in.Status)
 		if err != nil {
 			return "", accountOutput{}, toolError(err)
 		}
@@ -199,10 +196,7 @@ func armKillswitchHandler(
 		in armKillswitchInput,
 	) (string, accountOutput, error) {
 		id := domain.AccountID(in.Account)
-		if err := src.BlockAccount(ctx, id, in.Reason); err != nil {
-			return "", accountOutput{}, toolError(err)
-		}
-		account, _, err := src.GetAccountState(ctx, id)
+		account, err := src.BlockAccount(ctx, id, in.Reason)
 		if err != nil {
 			return "", accountOutput{}, toolError(err)
 		}
@@ -211,7 +205,7 @@ func armKillswitchHandler(
 }
 
 // setAccountCurrencyHandler sets or clears the currency and answers, as REST
-// does, with the account read back under the same account argument.
+// does, with the account returned by the mutation.
 func setAccountCurrencyHandler(
 	src frameworkmcp.Source,
 ) frameworkmcp.ToolBody[setAccountCurrencyInput, accountOutput] {
@@ -221,10 +215,7 @@ func setAccountCurrencyHandler(
 		in setAccountCurrencyInput,
 	) (string, accountOutput, error) {
 		id := domain.AccountID(in.Account)
-		if err := src.SetAccountCurrency(ctx, id, in.Currency, domain.MissingAssetPolicy(in.MissingAsset)); err != nil {
-			return "", accountOutput{}, toolError(err)
-		}
-		account, _, err := src.GetAccountState(ctx, id)
+		account, err := src.SetAccountCurrency(ctx, id, in.Currency, domain.MissingAssetPolicy(in.MissingAsset))
 		if err != nil {
 			return "", accountOutput{}, toolError(err)
 		}

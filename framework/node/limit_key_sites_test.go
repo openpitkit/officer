@@ -138,13 +138,13 @@ func TestLimitKeySites(t *testing.T) {
 					var err error
 					switch limit := limit.(type) {
 					case domain.LimitRate:
-						_, err = n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
+						_, _, err = n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 					case domain.LimitOrderSize:
-						_, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
+						_, _, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 					case domain.LimitPosition:
-						_, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
+						_, _, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 					case domain.LimitSpotFundsPnlBounds:
-						_, err = n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+						_, _, err = n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
 					default:
 						t.Fatalf("unsupported test limit %T", limit)
 					}
@@ -316,13 +316,13 @@ func putKeySiteLimit(n *localNode, limit domain.KeyedLimit) error {
 	var err error
 	switch limit := limit.(type) {
 	case domain.LimitRate:
-		_, err = n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
+		_, _, err = n.PutRateLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	case domain.LimitOrderSize:
-		_, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
+		_, _, err = n.PutOrderSizeLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	case domain.LimitPosition:
-		_, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
+		_, _, err = n.PutPositionLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller, domain.MissingAssetCreate)
 	case domain.LimitSpotFundsPnlBounds:
-		_, err = n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
+		_, _, err = n.PutSpotFundsPnlBoundsLimit(ctx, NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountCreate, testCaller)
 	default:
 		return errors.New("unsupported test barrier")
 	}

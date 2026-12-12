@@ -260,7 +260,8 @@ func newProceedsOracle(t *testing.T, reverse, missingFX bool, wrap func(store.St
 		_, err := h.n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: code, Currency: "USD"}, caller, domain.MissingAssetReject)
 		must(t, "create account", err)
 	}
-	must(t, "set mode", h.n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), h.mode, caller))
+	_, setSpotFundsLimitModeErr := h.n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), h.mode, caller)
+	must(t, "set mode", setSpotFundsLimitModeErr)
 	h.resolve()
 	return h
 }
@@ -895,7 +896,8 @@ func (h *proceedsOracle) modeProbe() {
 
 func (h *proceedsOracle) switchMode(mode domain.SpotFundsLimitMode) {
 	must(h.t, "reference mode", h.ref.SetSpotFundsLimitMode(systemCtx(), mode))
-	must(h.t, "node mode", h.n.SetSpotFundsLimitMode(systemCtx(), node.NewMutationKey(), mode, auth.SystemCaller()))
+	_, setSpotFundsLimitModeErr := h.n.SetSpotFundsLimitMode(systemCtx(), node.NewMutationKey(), mode, auth.SystemCaller())
+	must(h.t, "node mode", setSpotFundsLimitModeErr)
 	h.mode = mode
 	h.modeProbe()
 }

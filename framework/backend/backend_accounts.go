@@ -181,7 +181,7 @@ func (s *Service) BlockAccount(
 	id domain.AccountID,
 	reason string,
 	missing domain.MissingAccountPolicy,
-) error {
+) (domain.Account, error) {
 	return s.setAccountBlocked(ctx, id, true, reason, missing)
 }
 
@@ -189,32 +189,32 @@ func (s *Service) BlockAccount(
 // BlockAccount.
 func (s *Service) UnblockAccount(
 	ctx context.Context, id domain.AccountID, missing domain.MissingAccountPolicy,
-) error {
+) (domain.Account, error) {
 	return s.setAccountBlocked(ctx, id, false, "", missing)
 }
 
 // SetAccountStatus changes the administrative status of an existing account.
-func (s *Service) SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) error {
+func (s *Service) SetAccountStatus(ctx context.Context, id domain.AccountID, status domain.AccountStatus) (domain.Account, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := s.scope.ManageAccounts(caller); err != nil {
-		return fmt.Errorf("change status of account %q: %w", id, err)
+		return domain.Account{}, fmt.Errorf("change status of account %q: %w", id, err)
 	}
 	if err := domain.ValidateAccountID(id); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := domain.ValidateAccountStatus(status); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	s.marketDataMu.Lock()
 	defer s.marketDataMu.Unlock()
-	sink, err := s.node.SetAccountArchived(ctx, node.NewMutationKey(), id, node.AccountStatusChange{
+	account, sink, err := s.node.SetAccountArchived(ctx, node.NewMutationKey(), id, node.AccountStatusChange{
 		Archived:                          status == domain.AccountStatusArchived,
 		TradingProviderRequiresFeeAccount: feeAccountLookup(s.lookupTradingProvider),
 	}, caller)
-	return s.finishLimitChangeLocked(sink, err)
+	return account, s.finishLimitChangeLocked(sink, err)
 }
 
 // DeleteAccount validates the id and removes the account. Destructive cascades
@@ -249,27 +249,27 @@ func (s *Service) DeleteAccount(
 func (s *Service) setAccountBlocked(
 	ctx context.Context, id domain.AccountID, blocked bool, reason string,
 	missing domain.MissingAccountPolicy,
-) error {
+) (domain.Account, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	scopedAccount, err := s.scope.Account(caller, id)
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	scopedMissing, err := s.scope.MissingAccount(caller, missing)
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := domain.ValidateAccountID(scopedAccount); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := domain.ValidateBlockReason(reason); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := validateMissingAccountPolicy(id, missing); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	return s.node.SetAccountBlocked(
 		ctx, node.NewMutationKey(), scopedAccount, blocked, reason, scopedMissing, caller,
@@ -304,25 +304,25 @@ func (s *Service) SetAccountGroup(
 	id domain.AccountID,
 	groupCode string,
 	missing domain.MissingAccountPolicy,
-) error {
+) (domain.Account, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := s.scope.ManageAccounts(caller); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := domain.ValidateAccountID(id); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := validateMissingAccountPolicy(id, missing); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if groupCode != "" {
 		if err := domain.WithValidationPointer(
 			"/group", domain.ValidateGroupID(groupCode),
 		); err != nil {
-			return err
+			return domain.Account{}, err
 		}
 	}
 	return s.node.SetAccountGroup(
@@ -333,20 +333,20 @@ func (s *Service) SetAccountGroup(
 // SetAccountCurrency validates and sets or clears the account-level currency.
 func (s *Service) SetAccountCurrency(
 	ctx context.Context, id domain.AccountID, currency string, missingAsset domain.MissingAssetPolicy,
-) error {
+) (domain.Account, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	scopedAccount, err := s.scope.Account(caller, id)
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := domain.ValidateAccountID(scopedAccount); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := validateOptionalCurrency(currency); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	return s.node.SetAccountCurrency(ctx, node.NewMutationKey(), scopedAccount, currency, caller, missingAsset)
 }
@@ -355,20 +355,20 @@ func (s *Service) SetAccountCurrency(
 // account's free-form notes.
 func (s *Service) SetAccountNotes(
 	ctx context.Context, id domain.AccountID, notes string,
-) error {
+) (domain.Account, error) {
 	caller, err := auth.CallerFromContext(ctx)
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	scopedAccount, err := s.scope.Account(caller, id)
 	if err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := domain.ValidateAccountID(scopedAccount); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	if err := domain.ValidateNotes(notes); err != nil {
-		return err
+		return domain.Account{}, err
 	}
 	return s.node.SetAccountNotes(ctx, node.NewMutationKey(), scopedAccount, notes, caller)
 }

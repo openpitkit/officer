@@ -391,7 +391,8 @@ func TestFeeAccountThroughGroup(t *testing.T) {
 			_, err := f.n.CreateGroup(testCtx, node.NewMutationKey(), domain.AccountGroup{Code: "team"}, testCaller, domain.MissingAssetCreate)
 			must(t, err)
 			for _, account := range members {
-				must(t, f.n.SetAccountGroup(testCtx, node.NewMutationKey(), account, "team", domain.MissingAccountReject, testCaller))
+				_, setAccountGroupErr := f.n.SetAccountGroup(testCtx, node.NewMutationKey(), account, "team", domain.MissingAccountReject, testCaller)
+				must(t, setAccountGroupErr)
 			}
 			must(t, f.n.SetTradingConnectionFeeAccount(testCtx, node.NewMutationKey(), f.connection.ExternalID, "fees", testCaller))
 			must(t, f.n.PutTradingAccess(testCtx, node.NewMutationKey(), domain.TradingAccess{AccountGroup: "team", Connection: f.connection.ExternalID}, true, testCaller))

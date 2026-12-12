@@ -135,11 +135,12 @@ func handleCreateGroup(svc backend.ControlPlane) http.HandlerFunc {
 			httpx.WriteErr(w, err)
 			return
 		}
-		if _, err := svc.CreateGroup(r.Context(), group, missingAsset); err != nil {
+		stored, err := svc.CreateGroup(r.Context(), group, missingAsset)
+		if err != nil {
 			writeGroupErr(w, err)
 			return
 		}
-		writeGroup(w, svc, r, req.Code, http.StatusCreated)
+		httpx.WriteJSON(w, http.StatusCreated, map[string]any{"group": httpx.ToGroupDTO(stored)})
 	}
 }
 
@@ -229,11 +230,12 @@ func handleSetGroupCurrency(svc backend.ControlPlane) http.HandlerFunc {
 			httpx.WriteErr(w, err)
 			return
 		}
-		if err := svc.SetGroupCurrency(r.Context(), code, currency, missingAsset); err != nil {
+		stored, err := svc.SetGroupCurrency(r.Context(), code, currency, missingAsset)
+		if err != nil {
 			writeGroupErr(w, err)
 			return
 		}
-		writeGroup(w, svc, r, code, http.StatusOK)
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"group": httpx.ToGroupDTO(stored)})
 	}
 }
 
@@ -279,11 +281,12 @@ func handleSetGroupNotes(svc backend.ControlPlane) http.HandlerFunc {
 		if !httpx.DecodeBody(w, r, &req) {
 			return
 		}
-		if err := svc.SetGroupNotes(r.Context(), code, req.Notes); err != nil {
+		stored, err := svc.SetGroupNotes(r.Context(), code, req.Notes)
+		if err != nil {
 			writeGroupErr(w, err)
 			return
 		}
-		writeGroup(w, svc, r, code, http.StatusOK)
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"group": httpx.ToGroupDTO(stored)})
 	}
 }
 
@@ -304,11 +307,12 @@ func handleBlockGroup(svc backend.ControlPlane) http.HandlerFunc {
 		if !httpx.DecodeBody(w, r, &req) {
 			return
 		}
-		if err := svc.SetGroupBlocked(r.Context(), code, true, req.Reason); err != nil {
+		stored, err := svc.SetGroupBlocked(r.Context(), code, true, req.Reason)
+		if err != nil {
 			writeGroupErr(w, err)
 			return
 		}
-		writeGroup(w, svc, r, code, http.StatusOK)
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"group": httpx.ToGroupDTO(stored)})
 	}
 }
 
@@ -323,11 +327,12 @@ func handleUnblockGroup(svc backend.ControlPlane) http.HandlerFunc {
 		if refuseReservedGroup(w, code) {
 			return
 		}
-		if err := svc.SetGroupBlocked(r.Context(), code, false, ""); err != nil {
+		stored, err := svc.SetGroupBlocked(r.Context(), code, false, "")
+		if err != nil {
 			writeGroupErr(w, err)
 			return
 		}
-		writeGroup(w, svc, r, code, http.StatusOK)
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"group": httpx.ToGroupDTO(stored)})
 	}
 }
 
@@ -349,19 +354,3 @@ func handleDeleteGroup(svc backend.ControlPlane) http.HandlerFunc {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
-
-// writeGroup re-reads the group and writes it as {"group": {...}} with status,
-// so group-mutating handlers return valid JSON reflecting real server state.
-// The member accounts returned alongside the group are ignored here.
-func writeGroup(w http.ResponseWriter, svc backend.ControlPlane, r *http.Request, code string, status int) {
-	group, _, err := svc.GetGroup(r.Context(), code)
-	if err != nil {
-		writeGroupErr(w, err)
-		return
-	}
-	httpx.WriteJSON(w, status, map[string]any{"group": httpx.ToGroupDTO(group)})
-}
-
-// --- spot funds -------------------------------------------------------------
-
-// handleListBalances handles GET /api/v1/balances[?account=&asset=].

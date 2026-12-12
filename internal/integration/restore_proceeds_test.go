@@ -285,7 +285,8 @@ func newUSDDesk(t *testing.T) *usdDesk {
 	ctx, caller := systemCtx(), auth.SystemCaller()
 	_, err := h.n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "EUR"}, caller)
 	must(t, "asset", err)
-	must(t, "currency", h.n.SetAccountCurrency(ctx, node.NewMutationKey(), "desk", "USD", caller, domain.MissingAssetReject))
+	_, setAccountCurrencyErr := h.n.SetAccountCurrency(ctx, node.NewMutationKey(), "desk", "USD", caller, domain.MissingAssetReject)
+	must(t, "currency", setAccountCurrencyErr)
 	h.set("10", domain.AdjustmentRequest{Asset: "AAPL", AverageEntryPrice: "50"})
 	return h
 }

@@ -57,7 +57,8 @@ func TestProceedsWire(t *testing.T) {
 	}
 	_, err := n.CreateAccount(ctx, node.NewMutationKey(), domain.Account{Code: "desk", Currency: "USD"}, caller, domain.MissingAssetReject)
 	must(t, "account", err)
-	must(t, "track", n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller))
+	_, setSpotFundsLimitModeErr := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller)
+	must(t, "track", setSpotFundsLimitModeErr)
 	quote := func(base, price string) {
 		t.Helper()
 		must(t, "quote", n.CurrentMarketDataSink().Push(marketdata.QuoteUpdate{
@@ -472,7 +473,8 @@ func TestAdjustmentProceedsRegistration(t *testing.T) {
 	router := restRouter(t, newOfficerService(t, n, nil, nil), nil)
 	_, err := n.CreateAsset(ctx, node.NewMutationKey(), domain.Asset{Code: "USD"}, caller)
 	must(t, "USD", err)
-	must(t, "track", n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller))
+	_, setSpotFundsLimitModeErr := n.SetSpotFundsLimitMode(ctx, node.NewMutationKey(), domain.SpotFundsLimitModeTrackOnly, caller)
+	must(t, "track", setSpotFundsLimitModeErr)
 	const prefix = `{"type":"correction","asset":"AAPL",`
 	const p = `"shortProceeds":{"currency":"USD","amount":{"mode":"absolute","value":"500"}}}`
 	postProceeds(t, router, "flat", prefix+p, "rejected")
