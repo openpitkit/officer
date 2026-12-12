@@ -137,6 +137,7 @@ import {
 } from "@/lib/numberStep";
 import { shareUrl, textParam } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
+import { localDateTimeFilter } from "@/lib/dateTimeFilter";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
 import { cn } from "@/lib/utils";
 import {
@@ -4838,85 +4839,61 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
-function dateTimeFilter(value: string): string | undefined {
-  const trimmed = value.trim();
-  if (trimmed === "") {
-    return undefined;
-  }
-  const date = new Date(trimmed);
-  if (Number.isNaN(date.getTime())) {
-    return undefined;
-  }
-  return date.toISOString();
+const UPPER_RANGE_MODES: readonly RangeFilterMode[] = [
+  "lt",
+  "lte",
+  "before",
+  "less_than",
+];
+
+/** The stored bound a single-value mode compares against. The controls keep
+ *  the operand of "less_than" in max and of every other mode in min. */
+function rangeOperand(mode: RangeFilterMode, min: string, max: string): string {
+  return mode === "less_than" ? max : min;
 }
 
-function addAmountRange(
-  filter: OrderListFilters,
+/** Add one range to a list request, or nothing while an operand is missing.
+ *  The server reads the operand of an upper mode from max alone. */
+function addRange(
+  filter: OrderListFilters | TradesFilter,
+  key: "amount" | "price" | "at" | "quantity" | "lockPrice",
   mode: RangeFilterMode,
   min: string,
   max: string,
 ) {
-  if (mode === "greater_than" && min !== "") {
-    filter.amountMode = mode;
-    filter.amountMin = min;
-  } else if (
-    (mode === "lt" || mode === "lte" || mode === "less_than") &&
-    min !== ""
-  ) {
-    filter.amountMode = mode;
-    filter.amountMax = min;
-  } else if (mode === "between" && min !== "" && max !== "") {
-    filter.amountMode = mode;
-    filter.amountMin = min;
-    filter.amountMax = max;
+  if (mode === "all") {
+    return;
   }
+  const target = filter as Record<string, string | undefined>;
+  if (mode === "between") {
+    if (min === "" || max === "") {
+      return;
+    }
+    target[`${key}Min`] = min;
+    target[`${key}Max`] = max;
+  } else {
+    const operand = rangeOperand(mode, min, max);
+    if (operand === "") {
+      return;
+    }
+    target[`${key}${UPPER_RANGE_MODES.includes(mode) ? "Max" : "Min"}`] =
+      operand;
+  }
+  target[`${key}Mode`] = mode;
 }
 
-function addPriceRange(
-  filter: OrderListFilters,
+/** Summarize a range for its filter chip by the operands the request sends. */
+function rangeChipValue(
+  operator: string,
   mode: RangeFilterMode,
   min: string,
   max: string,
-) {
-  if (mode === "greater_than" && min !== "") {
-    filter.priceMode = mode;
-    filter.priceMin = min;
-  } else if (
-    (mode === "lt" || mode === "lte" || mode === "less_than") &&
-    min !== ""
-  ) {
-    filter.priceMode = mode;
-    filter.priceMax = min;
-  } else if (mode === "between" && min !== "" && max !== "") {
-    filter.priceMode = mode;
-    filter.priceMin = min;
-    filter.priceMax = max;
-  }
-}
-
-function addAtRange(
-  filter: OrderListFilters,
-  mode: RangeFilterMode,
-  min: string | undefined,
-  max: string | undefined,
-) {
-  if (mode === "greater_than" && min !== undefined) {
-    filter.atMode = mode;
-    filter.atMin = min;
-  } else if (
-    (mode === "lt" ||
-      mode === "lte" ||
-      mode === "less_than" ||
-      mode === "before") &&
-    min !== undefined
-  ) {
-    filter.atMode = mode;
-    filter.atMax = min;
-  } else if (mode === "between" && min !== undefined && max !== undefined) {
-    filter.atMode = mode;
-    filter.atMin = min;
-    filter.atMax = max;
-  }
+): string {
+  const operands =
+    mode === "between" ? [min, max] : [rangeOperand(mode, min, max)];
+  return [operator, ...operands.map((operand) => operand.trim())]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function RangeFilterControls({
@@ -4952,7 +4929,7 @@ function RangeFilterControls({
     { value: "less_than", label: t("filter.range.less_than"), sign: "<" },
     { value: "between", label: t("filter.range.between") },
   ];
-  const firstValue = activeMode === "less_than" ? max : min;
+  const firstValue = rangeOperand(activeMode, min, max);
   const secondValue = activeMode === "between" ? max : "";
   const updateMode = (next: string) => {
     const nextMode = next as RangeFilterMode;
@@ -5057,7 +5034,7 @@ function rangeFilterControlsValid(
   max: string,
 ): boolean {
   const activeMode = mode === "all" ? "greater_than" : mode;
-  const firstValue = activeMode === "less_than" ? max : min;
+  const firstValue = rangeOperand(activeMode, min, max);
   const secondValue = activeMode === "between" ? max : "";
   return isDecimalRangeValid(activeMode, firstValue, secondValue);
 }
@@ -5677,23 +5654,26 @@ function OrdersPage() {
     if (orderQuoteAsset !== "") {
       filter.quoteAsset = orderQuoteAsset;
     }
-    addAmountRange(
+    addRange(
       filter,
+      "amount",
       orderAmountMode,
       orderAmountMin.trim(),
       orderAmountMax.trim(),
     );
-    addPriceRange(
+    addRange(
       filter,
+      "price",
       orderPriceMode,
       orderPriceMin.trim(),
       orderPriceMax.trim(),
     );
-    addAtRange(
+    addRange(
       filter,
+      "at",
       orderAtMode,
-      dateTimeFilter(orderAtMin),
-      dateTimeFilter(orderAtMax),
+      localDateTimeFilter(orderAtMin),
+      localDateTimeFilter(orderAtMax),
     );
     return filter;
   }, [
@@ -5744,53 +5724,34 @@ function OrdersPage() {
     if (tradeQuoteAsset !== "") {
       filter.quoteAsset = tradeQuoteAsset;
     }
-    const tradeAtFrom = dateTimeFilter(tradeAtMin);
-    const tradeAtTo = dateTimeFilter(tradeAtMax);
-    if (tradeAtMode === "after" && tradeAtFrom !== undefined) {
-      filter.atMode = tradeAtMode;
-      filter.atMin = tradeAtFrom;
-    } else if (tradeAtMode === "before" && tradeAtFrom !== undefined) {
-      filter.atMode = tradeAtMode;
-      filter.atMax = tradeAtFrom;
-    } else if (
-      tradeAtMode === "between" &&
-      tradeAtFrom !== undefined &&
-      tradeAtTo !== undefined
-    ) {
-      filter.atMode = tradeAtMode;
-      filter.atMin = tradeAtFrom;
-      filter.atMax = tradeAtTo;
-    }
-    if (tradeQuantityMode === "between") {
-      if (tradeQuantityMin.trim() !== "" && tradeQuantityMax.trim() !== "") {
-        filter.quantityMode = tradeQuantityMode;
-        filter.quantityMin = tradeQuantityMin.trim();
-        filter.quantityMax = tradeQuantityMax.trim();
-      }
-    } else if (tradeQuantityMin.trim() !== "") {
-      filter.quantityMode = tradeQuantityMode as RangeFilterMode;
-      filter.quantityMin = tradeQuantityMin.trim();
-    }
-    if (tradePriceMode === "between") {
-      if (tradePriceMin.trim() !== "" && tradePriceMax.trim() !== "") {
-        filter.priceMode = tradePriceMode;
-        filter.priceMin = tradePriceMin.trim();
-        filter.priceMax = tradePriceMax.trim();
-      }
-    } else if (tradePriceMin.trim() !== "") {
-      filter.priceMode = tradePriceMode as RangeFilterMode;
-      filter.priceMin = tradePriceMin.trim();
-    }
-    if (tradeLockPriceMode === "between") {
-      if (tradeLockPriceMin.trim() !== "" && tradeLockPriceMax.trim() !== "") {
-        filter.lockPriceMode = tradeLockPriceMode;
-        filter.lockPriceMin = tradeLockPriceMin.trim();
-        filter.lockPriceMax = tradeLockPriceMax.trim();
-      }
-    } else if (tradeLockPriceMin.trim() !== "") {
-      filter.lockPriceMode = tradeLockPriceMode as RangeFilterMode;
-      filter.lockPriceMin = tradeLockPriceMin.trim();
-    }
+    addRange(
+      filter,
+      "at",
+      tradeAtMode,
+      localDateTimeFilter(tradeAtMin),
+      localDateTimeFilter(tradeAtMax),
+    );
+    addRange(
+      filter,
+      "quantity",
+      tradeQuantityMode,
+      tradeQuantityMin.trim(),
+      tradeQuantityMax.trim(),
+    );
+    addRange(
+      filter,
+      "price",
+      tradePriceMode,
+      tradePriceMin.trim(),
+      tradePriceMax.trim(),
+    );
+    addRange(
+      filter,
+      "lockPrice",
+      tradeLockPriceMode,
+      tradeLockPriceMin.trim(),
+      tradeLockPriceMax.trim(),
+    );
     return filter;
   }, [
     appliedTradeExternalId,
@@ -6147,60 +6108,29 @@ function OrdersPage() {
     tradeSide,
   ]);
 
-  const orderRangeValue = useCallback(
-    (mode: RangeFilterMode, min: string, max: string) => {
-      const operator = t(`filter.range.${mode}`);
-      const from = min.trim();
-      const to = max.trim();
-      if (mode === "between") {
-        return [operator, from, to].filter(Boolean).join(" ");
-      }
-      if (mode === "less_than") {
-        return [operator, to || from].filter(Boolean).join(" ");
-      }
-      return [operator, from || to].filter(Boolean).join(" ");
-    },
-    [t],
-  );
-  const numberRangeValue = useCallback(
-    (mode: RangeFilterMode, min: string, max: string) => {
-      const operator = tc(`operators.number.${mode}`);
-      const from = min.trim();
-      const to = max.trim();
-      if (mode === "between") {
-        return [operator, from, to].filter(Boolean).join(" ");
-      }
-      if (mode === "lt" || mode === "lte") {
-        return [operator, to || from].filter(Boolean).join(" ");
-      }
-      return [operator, from || to].filter(Boolean).join(" ");
-    },
-    [tc],
-  );
-  const timeRangeValue = useCallback(
-    (mode: RangeFilterMode, min: string, max: string) => {
-      const operator = tc(`operators.time.${mode}`);
-      const from = min.trim();
-      const to = max.trim();
-      if (mode === "between") {
-        return [operator, from, to].filter(Boolean).join(" ");
-      }
-      if (mode === "before") {
-        return [operator, to || from].filter(Boolean).join(" ");
-      }
-      return [operator, from || to].filter(Boolean).join(" ");
-    },
-    [tc],
-  );
-
   function filterChipsFor(tab: TabId) {
+    // The status and every range always have an entry. One that is not sent has
+    // no chip, but clearing still resets what it keeps from the link or a draft.
     const entries: Array<{
       key: string;
       label: string;
       onRemove: () => void;
+      sent: boolean;
     }> = [];
-    const add = (key: string, label: string, onRemove: () => void) => {
-      entries.push({ key, label, onRemove });
+    const add = (
+      key: string,
+      label: string,
+      clear: () => void,
+      sent = true,
+    ) => {
+      const onRemove = () => {
+        clear();
+        // Without a change in the request the list stays on its page.
+        if (!sent) return;
+        if (tab === "orders") setOrderPage(0);
+        else resetTradePage();
+      };
+      entries.push({ key, label, onRemove, sent });
     };
     const venue = tab === "orders" ? orderVenue : tradeVenue;
     if (venue !== "") {
@@ -6210,13 +6140,8 @@ function OrdersPage() {
         noneLabel: tc("filters.venueNone"),
       });
       add("venue", `${tc("filters.venueLabel")}: ${optionLabel}`, () => {
-        if (tab === "orders") {
-          setOrderVenue("");
-          setOrderPage(0);
-        } else {
-          setTradeVenue("");
-          resetTradePage();
-        }
+        if (tab === "orders") setOrderVenue("");
+        else setTradeVenue("");
       });
     }
     if (tab === "orders") {
@@ -6227,7 +6152,6 @@ function OrdersPage() {
           }
           setOrderAccountDraft("");
           setOrderAccount("");
-          setOrderPage(0);
         });
       }
       if (normalizedOrderSource !== undefined) {
@@ -6236,7 +6160,6 @@ function OrdersPage() {
           `${t("table.source")}: ${sourceLabel(normalizedOrderSource)}`,
           () => {
             setOrderSource("");
-            setOrderPage(0);
           },
         );
       }
@@ -6246,22 +6169,23 @@ function OrdersPage() {
           `${t("filter.sideLabel")}: ${t(`filter.side.${orderSide}`)}`,
           () => {
             setOrderSide("all");
-            setOrderPage(0);
           },
         );
       }
-      if (orderStatuses.length > 0) {
-        const value = statusIsActive
-          ? t("filter.quickStatus.active")
-          : orderStatuses
-              .map((status) => t(`filter.status.${status}`))
-              .join(", ");
-        add("status", `${t("filter.statusLabel")}: ${value}`, () => {
+      const statusValue = statusIsActive
+        ? t("filter.quickStatus.active")
+        : orderStatuses
+            .map((status) => t(`filter.status.${status}`))
+            .join(", ");
+      add(
+        "status",
+        `${t("filter.statusLabel")}: ${statusValue}`,
+        () => {
           setOrderStatuses([]);
           setOrderStatusesDraft([]);
-          setOrderPage(0);
-        });
-      }
+        },
+        orderStatuses.length > 0,
+      );
       if (orderBaseAsset !== "") {
         add(
           "baseAsset",
@@ -6269,7 +6193,6 @@ function OrdersPage() {
           () => {
             setOrderBaseAssetDraft("");
             setOrderBaseAsset("");
-            setOrderPage(0);
           },
         );
       }
@@ -6280,46 +6203,39 @@ function OrdersPage() {
           () => {
             setOrderQuoteAssetDraft("");
             setOrderQuoteAsset("");
-            setOrderPage(0);
           },
         );
       }
-      if (orderAmountMode !== "all") {
-        add(
-          "amount",
-          `${t("filter.amountLabel")}: ${orderRangeValue(orderAmountMode, orderAmountMin, orderAmountMax)}`,
-          () => {
-            setOrderAmountMode("all");
-            setOrderAmountMin("");
-            setOrderAmountMax("");
-            setOrderPage(0);
-          },
-        );
-      }
-      if (orderPriceMode !== "all") {
-        add(
-          "price",
-          `${t("filter.priceLabel")}: ${orderRangeValue(orderPriceMode, orderPriceMin, orderPriceMax)}`,
-          () => {
-            setOrderPriceMode("all");
-            setOrderPriceMin("");
-            setOrderPriceMax("");
-            setOrderPage(0);
-          },
-        );
-      }
-      if (orderAtMode !== "all") {
-        add(
-          "at",
-          `${t("filter.timeLabel")}: ${orderRangeValue(orderAtMode, orderAtMin, orderAtMax)}`,
-          () => {
-            setOrderAtMode("all");
-            setOrderAtMin("");
-            setOrderAtMax("");
-            setOrderPage(0);
-          },
-        );
-      }
+      add(
+        "amount",
+        `${t("filter.amountLabel")}: ${rangeChipValue(t(`filter.range.${orderAmountMode}`), orderAmountMode, orderAmountMin, orderAmountMax)}`,
+        () => {
+          setOrderAmountMode("all");
+          setOrderAmountMin("");
+          setOrderAmountMax("");
+        },
+        orderListFilters.amountMode !== undefined,
+      );
+      add(
+        "price",
+        `${t("filter.priceLabel")}: ${rangeChipValue(t(`filter.range.${orderPriceMode}`), orderPriceMode, orderPriceMin, orderPriceMax)}`,
+        () => {
+          setOrderPriceMode("all");
+          setOrderPriceMin("");
+          setOrderPriceMax("");
+        },
+        orderListFilters.priceMode !== undefined,
+      );
+      add(
+        "at",
+        `${t("filter.timeLabel")}: ${rangeChipValue(t(`filter.range.${orderAtMode}`), orderAtMode, orderAtMin, orderAtMax)}`,
+        () => {
+          setOrderAtMode("all");
+          setOrderAtMin("");
+          setOrderAtMax("");
+        },
+        orderListFilters.atMode !== undefined,
+      );
       return entries;
     }
     if (appliedTradeExternalId !== "") {
@@ -6329,7 +6245,6 @@ function OrdersPage() {
         () => {
           setTradeExternalId("");
           setAppliedTradeExternalId("");
-          resetTradePage();
         },
       );
     }
@@ -6340,7 +6255,6 @@ function OrdersPage() {
         }
         setTradeAccountDraft("");
         setTradeAccount("");
-        resetTradePage();
       });
     }
     if (normalizedTradeSource !== undefined) {
@@ -6349,7 +6263,6 @@ function OrdersPage() {
         `${t("table.source")}: ${sourceLabel(normalizedTradeSource)}`,
         () => {
           setTradeSource("");
-          resetTradePage();
         },
       );
     }
@@ -6359,7 +6272,6 @@ function OrdersPage() {
         `${t("filter.sideLabel")}: ${t(`filter.side.${tradeSide}`)}`,
         () => {
           setTradeSide("all");
-          resetTradePage();
         },
       );
     }
@@ -6370,7 +6282,6 @@ function OrdersPage() {
         () => {
           setTradeBaseAssetDraft("");
           setTradeBaseAsset("");
-          resetTradePage();
         },
       );
     }
@@ -6381,88 +6292,61 @@ function OrdersPage() {
         () => {
           setTradeQuoteAssetDraft("");
           setTradeQuoteAsset("");
-          resetTradePage();
         },
       );
     }
-    if (
-      tradeAtMode !== "after" ||
-      tradeAtMin.trim() !== "" ||
-      tradeAtMax.trim() !== ""
-    ) {
-      add(
-        "at",
-        `${t("filter.timeLabel")}: ${timeRangeValue(tradeAtMode, tradeAtMin, tradeAtMax)}`,
-        () => {
-          setTradeAtMode("after");
-          setTradeAtMin("");
-          setTradeAtMax("");
-          resetTradePage();
-        },
-      );
-    }
-    if (
-      tradeQuantityMode !== "eq" ||
-      tradeQuantityMin.trim() !== "" ||
-      tradeQuantityMax.trim() !== ""
-    ) {
-      add(
-        "quantity",
-        `${t("table.qty")}: ${numberRangeValue(tradeQuantityMode, tradeQuantityMin, tradeQuantityMax)}`,
-        () => {
-          setTradeQuantityMode("eq");
-          setTradeQuantityMin("");
-          setTradeQuantityMax("");
-          resetTradePage();
-        },
-      );
-    }
-    if (
-      tradePriceMode !== "eq" ||
-      tradePriceMin.trim() !== "" ||
-      tradePriceMax.trim() !== ""
-    ) {
-      add(
-        "price",
-        `${t("table.price")}: ${numberRangeValue(tradePriceMode, tradePriceMin, tradePriceMax)}`,
-        () => {
-          setTradePriceMode("eq");
-          setTradePriceMin("");
-          setTradePriceMax("");
-          resetTradePage();
-        },
-      );
-    }
-    if (
-      tradeLockPriceMode !== "eq" ||
-      tradeLockPriceMin.trim() !== "" ||
-      tradeLockPriceMax.trim() !== ""
-    ) {
-      add(
-        "lockPrice",
-        `${t("table.lockPrice")}: ${numberRangeValue(tradeLockPriceMode, tradeLockPriceMin, tradeLockPriceMax)}`,
-        () => {
-          setTradeLockPriceMode("eq");
-          setTradeLockPriceMin("");
-          setTradeLockPriceMax("");
-          resetTradePage();
-        },
-      );
-    }
+    add(
+      "at",
+      `${t("filter.timeLabel")}: ${rangeChipValue(tc(`operators.time.${tradeAtMode}`), tradeAtMode, tradeAtMin, tradeAtMax)}`,
+      () => {
+        setTradeAtMode("after");
+        setTradeAtMin("");
+        setTradeAtMax("");
+      },
+      tradeListFilters.atMode !== undefined,
+    );
+    add(
+      "quantity",
+      `${t("table.qty")}: ${rangeChipValue(tc(`operators.number.${tradeQuantityMode}`), tradeQuantityMode, tradeQuantityMin, tradeQuantityMax)}`,
+      () => {
+        setTradeQuantityMode("eq");
+        setTradeQuantityMin("");
+        setTradeQuantityMax("");
+      },
+      tradeListFilters.quantityMode !== undefined,
+    );
+    add(
+      "price",
+      `${t("table.price")}: ${rangeChipValue(tc(`operators.number.${tradePriceMode}`), tradePriceMode, tradePriceMin, tradePriceMax)}`,
+      () => {
+        setTradePriceMode("eq");
+        setTradePriceMin("");
+        setTradePriceMax("");
+      },
+      tradeListFilters.priceMode !== undefined,
+    );
+    add(
+      "lockPrice",
+      `${t("table.lockPrice")}: ${rangeChipValue(tc(`operators.number.${tradeLockPriceMode}`), tradeLockPriceMode, tradeLockPriceMin, tradeLockPriceMax)}`,
+      () => {
+        setTradeLockPriceMode("eq");
+        setTradeLockPriceMin("");
+        setTradeLockPriceMax("");
+      },
+      tradeListFilters.lockPriceMode !== undefined,
+    );
     return entries;
   }
 
-  const activeFilterChips = filterChipsFor(tab);
-  const visibleFilterChips =
+  const filterEntries = filterChipsFor(tab);
+  const advancedFilterEntries = filterEntries.filter((entry) =>
     tab === "orders"
-      ? activeFilterChips.filter(
-          (entry) =>
-            ["venue", "amount", "price", "at"].includes(entry.key) ||
-            (entry.key === "status" && !statusIsActive),
-        )
-      : activeFilterChips.filter((entry) =>
-          ["venue", "at", "quantity", "price", "lockPrice"].includes(entry.key),
-        );
+      ? ["venue", "amount", "price", "at"].includes(entry.key) ||
+        (entry.key === "status" && !statusIsActive)
+      : ["venue", "at", "quantity", "price", "lockPrice"].includes(entry.key),
+  );
+  const activeFilterChips = filterEntries.filter(({ sent }) => sent);
+  const visibleFilterChips = advancedFilterEntries.filter(({ sent }) => sent);
   function removeAdvanced(entry: (typeof visibleFilterChips)[number]) {
     activeLink.fix(entry.key === "status" ? "status" : entry.key + "Mode");
     entry.onRemove();
@@ -6470,13 +6354,6 @@ function OrdersPage() {
   const advancedFilterCount = visibleFilterChips.length;
   const clearActiveFilters = () => {
     link.reset();
-    // Inactive order operators can still have operands from the link.
-    setOrderAmountMin("");
-    setOrderAmountMax("");
-    setOrderPriceMin("");
-    setOrderPriceMax("");
-    setOrderAtMin("");
-    setOrderAtMax("");
     for (const list of ["orders", "trades"] as const) {
       const account = list === "orders" ? orderAccount : tradeAccount;
       for (const entry of filterChipsFor(list)) {
@@ -6710,7 +6587,7 @@ function OrdersPage() {
                       size="sm"
                       className="h-6 text-[0.6875rem]"
                       onClick={() => {
-                        for (const entry of visibleFilterChips) {
+                        for (const entry of advancedFilterEntries) {
                           removeAdvanced(entry);
                         }
                       }}

@@ -38,6 +38,7 @@ import {
   confirmRefusedSegment,
   filterSetShare,
   shareLinkParams,
+  shareLinkUrl,
   skeletonColumns,
   reopenFilterLink,
 } from "@/test/pageHelpers";
@@ -3836,6 +3837,215 @@ it("gives the positions table the whole width", () => {
   expect(screen.getByRole("main").firstElementChild).not.toHaveClass(
     "max-w-[var(--content-max)]",
   );
+});
+
+it("sends and shows the same Positions time bound after between", async () => {
+  const user = userEvent.setup();
+  const min = "2026-01-01T12:00";
+  const max = "2026-01-02T12:00";
+  renderPositions(
+    `/positions?updatedAtMode=between&updatedAfter=${min}&updatedBefore=${max}`,
+  );
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  const dialog = within(screen.getByRole("dialog"));
+  await chooseDialogOption(
+    user,
+    dialog.getByRole("combobox", { name: "Updated" }),
+    /before/i,
+  );
+  await user.click(
+    dialog.getByRole("button", { name: /apply advanced filter/i }),
+  );
+  await waitFor(() =>
+    expect(lastBalanceFilters()).toMatchObject({
+      updatedAtMode: "before",
+      updatedBefore: new Date(min).toISOString(),
+    }),
+  );
+  expect(lastBalanceFilters()).not.toHaveProperty("updatedAfter");
+  expect(screen.getByText(`Updated: before ${min}`)).toBeVisible();
+});
+
+it.each([
+  "updatedAtMode=between&updatedAfter=2026-01-01T12:00",
+  "availableMode=between&availableMin=1",
+  "realizedPnlMode=between&realizedPnlMin=1&realizedPnlCurrency=USD",
+])(
+  "neither sends nor shows a Positions range that misses a bound: %s",
+  (query) => {
+    renderPositions("/positions?" + query);
+    const names = [...new URLSearchParams(query).keys()];
+    const sent = Object.keys(lastBalanceFilters() ?? {});
+    expect(sent.filter((name) => names.includes(name))).toEqual([]);
+    expect(
+      screen.queryByRole("button", { name: "Remove advanced filter" }),
+    ).toBeNull();
+    expect(screen.queryByText(/active filters/i)).toBeNull();
+  },
+);
+
+it("removes ranges that have no chip with all advanced filters", async () => {
+  const user = userEvent.setup();
+  renderPositions(
+    "/positions?availableMode=gt&availableMin=1&incomingMode=between&incomingMax=20" +
+      "&heldMode=bad&heldMin=5&updatedAtMode=between&updatedAfter=2026-01-01T12:00",
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Remove all advanced filters" }),
+  );
+  expect(screen.queryByText(/Unknown filter in this link/)).toBeNull();
+  const shared = [...shareLinkParams(filterSetShare("button")).keys()];
+  expect(
+    shared.filter((name) => /^(available|incoming|held|updated)/.test(name)),
+  ).toEqual([]);
+  expect(useBalancesMock.mock.lastCall?.[1]).toBe(true);
+  expect(lastBalanceFilters()).not.toHaveProperty("availableMode");
+});
+
+it("returns to the first page with all advanced filters removed", async () => {
+  const user = userEvent.setup();
+  useBalancesMock.mockReturnValue(ready({ items: [balance], total: 100 }));
+  renderPositions("/positions?availableMode=gt&availableMin=1");
+  await user.click(screen.getAllByRole("button", { name: "Next" })[0]);
+  expect(lastBalanceFilters()?.offset).toBe(50);
+  await user.click(
+    screen.getByRole("button", { name: "Remove all advanced filters" }),
+  );
+  expect(lastBalanceFilters()?.offset).toBe(0);
+});
+
+it.each(["atMode=between&atMin", "atMode=after&atMax"])(
+  "does not call the history filtered by an unsent %s",
+  (bound) => {
+    renderPositions(`/positions?tab=history&${bound}=2026-01-01T12:00`);
+    expect(lastAdjustmentsFilter()?.atMode).toBeUndefined();
+    expect(screen.queryByText(/active filters/i)).toBeNull();
+  },
+);
+
+it("clears an unsent history bound with the other filters", async () => {
+  const user = userEvent.setup();
+  renderPositions(
+    "/positions?tab=history&source=system&atMode=between&atMin=2026-01-01T12:00",
+  );
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  expect(screen.queryByDisplayValue("2026-01-01T12:00")).toBeNull();
+  const shared = shareLinkParams(filterSetShare("button"));
+  expect(shared.has("atMode")).toBe(false);
+  expect(shared.has("atMin")).toBe(false);
+});
+
+it.each([
+  ["", 50],
+  ["&atMode=between&atMin=2026-01-01T12:00", 50],
+  ["&atMode=after&atMin=2026-01-01T12:00", 0],
+])(
+  "clears history filters%s from the positions and leaves offset %i",
+  async (time, offset) => {
+    const user = userEvent.setup();
+    useAdjustmentsMock.mockReturnValue(
+      ready({
+        items: [
+          acceptedAdjustment({
+            type: "deposit",
+            asset: "USD",
+            balance: { mode: "absolute", value: "10" },
+          }),
+        ],
+        total: 100,
+      }),
+    );
+    renderPositions(
+      "/positions?tab=history&availableMode=gt&availableMin=1" + time,
+    );
+    await user.click(screen.getAllByRole("button", { name: "Next" })[0]);
+    expect(lastAdjustmentsFilter()?.offset).toBe(50);
+    await user.click(screen.getByRole("button", { name: "Positions" }));
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    await waitFor(() =>
+      expect(lastBalanceFilters()).not.toHaveProperty("availableMode"),
+    );
+    expect(lastAdjustmentsFilter()?.offset).toBe(offset);
+    await user.click(screen.getByRole("button", { name: "History" }));
+    expect(lastAdjustmentsFilter()?.offset).toBe(offset);
+    expect(screen.queryByDisplayValue("2026-01-01T12:00")).toBeNull();
+  },
+);
+
+it.each([
+  ["", 50],
+  ["&availableMode=between&availableMin=1", 50],
+  ["&availableMode=gt&availableMin=1", 0],
+])(
+  "clears positions filters%s from the history and leaves offset %i",
+  async (range, offset) => {
+    const user = userEvent.setup();
+    useBalancesMock.mockReturnValue(ready({ items: [balance], total: 100 }));
+    renderPositions("/positions?source=system" + range);
+    await user.click(screen.getAllByRole("button", { name: "Next" })[0]);
+    expect(lastBalanceFilters()?.offset).toBe(50);
+    await user.click(screen.getByRole("button", { name: "History" }));
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(lastBalanceFilters()?.offset).toBe(offset);
+    await user.click(screen.getByRole("button", { name: "Positions" }));
+    expect(lastBalanceFilters()?.offset).toBe(offset);
+    const shared = shareLinkParams(filterSetShare("button"));
+    expect(shared.has("availableMode")).toBe(false);
+    expect(shared.has("availableMin")).toBe(false);
+  },
+);
+
+it("shows the bound a Positions less than link sends", () => {
+  const after = "2026-01-01T12:00";
+  const before = "2026-01-02T12:00";
+  renderPositions(
+    "/positions?availableMode=less_than&availableMin=1&availableMax=9" +
+      `&updatedAtMode=less_than&updatedAfter=${after}&updatedBefore=${before}`,
+  );
+  expect(lastBalanceFilters()).toMatchObject({
+    availableMode: "less_than",
+    availableMax: "1",
+    updatedAtMode: "less_than",
+    updatedBefore: new Date(before).toISOString(),
+  });
+  expect(screen.getByText("Available: Less than 1")).toBeVisible();
+  expect(screen.getByText(`Updated: Less than ${before}`)).toBeVisible();
+});
+
+it("edits and shares the bound a Positions less than link on time sends", async () => {
+  const user = userEvent.setup();
+  const before = "2026-01-02T12:00";
+  const edited = "2026-01-03T12:00";
+  const page = renderPositions(
+    "/positions?updatedAtMode=less_than&updatedAfter=2026-01-01T12:00" +
+      `&updatedBefore=${before}`,
+  );
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  const dialog = within(screen.getByRole("dialog"));
+  const field = dialog.getByDisplayValue(/^2026-/);
+  expect(field).toHaveValue(before);
+  fireEvent.change(field, { target: { value: edited } });
+  await user.click(
+    dialog.getByRole("button", { name: /apply advanced filter/i }),
+  );
+  const sent = {
+    updatedAtMode: "less_than",
+    updatedBefore: new Date(edited).toISOString(),
+  };
+  await waitFor(() => expect(lastBalanceFilters()).toMatchObject(sent));
+  expect(lastBalanceFilters()).not.toHaveProperty("updatedAfter");
+  expect(screen.getByText(`Updated: Less than ${edited}`)).toBeVisible();
+
+  const shared = shareLinkUrl(filterSetShare("button"));
+  page.unmount();
+  useBalancesMock.mockClear();
+  renderPositions(shared.pathname + shared.search);
+  expect(lastBalanceFilters()).toMatchObject(sent);
+  expect(screen.getByText(`Updated: Less than ${edited}`)).toBeVisible();
 });
 
 it.each([

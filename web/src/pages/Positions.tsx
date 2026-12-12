@@ -162,6 +162,7 @@ import {
   UPDATED_AT_MODES,
   operatorOptions,
 } from "@/lib/dataControlLabels";
+import { localDateTimeFilter } from "@/lib/dateTimeFilter";
 import { downloadBlob } from "@/lib/download";
 import { isDecimalRangeValid, isUnpaddedDecimalString } from "@/lib/numberStep";
 import { cn } from "@/lib/utils";
@@ -674,10 +675,14 @@ function balanceRangesFromParams(
   }
   const updatedMode = readMode("updatedAtMode", UPDATED_AT_MODES);
   if (updatedMode !== null) {
+    const after = params.get("updatedAfter") ?? "";
+    const before = params.get("updatedBefore") ?? "";
     ranges.updatedAt = {
       mode: updatedMode,
-      min: params.get("updatedAfter") ?? "",
-      max: params.get("updatedBefore") ?? "",
+      // A "less_than" link names its only operand updatedBefore.
+      ...(updatedMode === "less_than"
+        ? { min: before, max: "" }
+        : { min: after, max: before }),
       currency: "",
     };
   }
@@ -721,7 +726,10 @@ function appendBalanceRanges(
   if (updated.mode !== "all") {
     query.set("updatedAtMode", updated.mode);
     if (updated.min.trim() !== "") {
-      query.set("updatedAfter", updated.min.trim());
+      query.set(
+        updated.mode === "less_than" ? "updatedBefore" : "updatedAfter",
+        updated.min.trim(),
+      );
     }
     if (updated.max.trim() !== "") {
       query.set("updatedBefore", updated.max.trim());
@@ -733,16 +741,24 @@ function rangeValue(value: string): string {
   return value.trim();
 }
 
-function localDateTimeFilter(value: string): string {
-  const trimmed = value.trim();
-  if (trimmed === "") {
-    return "";
+/** The time condition of a history request, or nothing while an operand is
+ *  missing. */
+function historyAtFilter(
+  mode: RangeFilterMode,
+  min: string,
+  max: string,
+): Pick<GlobalAdjustmentsFilter, "atMode" | "atMin" | "atMax"> {
+  const from = localDateTimeFilter(min);
+  const to = localDateTimeFilter(max);
+  if (from === "" || (mode === "between" && to === "")) {
+    return {};
   }
-  const date = new Date(trimmed);
-  if (Number.isNaN(date.getTime())) {
-    return "";
+  if (mode === "between") {
+    return { atMode: mode, atMin: from, atMax: to };
   }
-  return date.toISOString();
+  return mode === "before"
+    ? { atMode: mode, atMax: from }
+    : { atMode: mode, atMin: from };
 }
 
 /** Translate one range draft into the API filter params. A denominated
@@ -764,26 +780,23 @@ function addBalanceRange(
   if (isDenominatedRangeKey(key) && currency === "") {
     return;
   }
-  if (draft.mode === "greater_than" && min !== "") {
-    target[`${key}Mode`] = draft.mode;
-    target[`${key}Min`] = min;
-  } else if (
-    (draft.mode === "lt" ||
-      draft.mode === "lte" ||
-      draft.mode === "less_than") &&
-    min !== ""
-  ) {
-    target[`${key}Mode`] = draft.mode;
-    target[`${key}Max`] = min;
-  } else if (draft.mode === "between" && min !== "" && max !== "") {
-    target[`${key}Mode`] = draft.mode;
-    target[`${key}Min`] = min;
-    target[`${key}Max`] = max;
-  } else if (min !== "") {
-    target[`${key}Mode`] = draft.mode;
-    target[`${key}Min`] = min;
+  if (min === "" || (draft.mode === "between" && max === "")) {
+    return;
   }
-  if (isDenominatedRangeKey(key) && target[`${key}Mode`] !== undefined) {
+  target[`${key}Mode`] = draft.mode;
+  if (
+    draft.mode === "lt" ||
+    draft.mode === "lte" ||
+    draft.mode === "less_than"
+  ) {
+    target[`${key}Max`] = min;
+  } else {
+    target[`${key}Min`] = min;
+    if (draft.mode === "between") {
+      target[`${key}Max`] = max;
+    }
+  }
+  if (isDenominatedRangeKey(key)) {
     target[`${key}Currency`] = currency;
   }
 }
@@ -800,10 +813,10 @@ function addUpdatedAtRange(
   if ((draft.mode === "greater_than" || draft.mode === "after") && min !== "") {
     filter.updatedAtMode = draft.mode;
     filter.updatedAfter = min;
-  } else if (draft.mode === "less_than" && max !== "") {
-    filter.updatedAtMode = draft.mode;
-    filter.updatedBefore = max;
-  } else if (draft.mode === "before" && min !== "") {
+  } else if (
+    (draft.mode === "less_than" || draft.mode === "before") &&
+    min !== ""
+  ) {
     filter.updatedAtMode = draft.mode;
     filter.updatedBefore = min;
   } else if (draft.mode === "between" && min !== "" && max !== "") {
@@ -813,26 +826,31 @@ function addUpdatedAtRange(
   }
 }
 
-/** Summarize a range for its filter chip. A denominated threshold shows the
- *  currency it was given in, so the chip states the same unit the comparison
- *  actually ran in. */
+/** Add every range that is complete to a list request. */
+function addBalanceRanges(
+  filter: BalanceListFilters,
+  ranges: BalanceRangeDrafts,
+) {
+  for (const key of NUMERIC_RANGE_KEYS) {
+    addBalanceRange(filter, key, ranges[key]);
+  }
+  addUpdatedAtRange(filter, ranges.updatedAt);
+}
+
+/** Summarize a range for its filter chip. A single-value mode shows `from`
+ *  alone, where every range keeps its only operand. A denominated threshold
+ *  shows the currency it was given in, so the chip states the same unit the
+ *  comparison actually ran in. */
 function rangeChipValue(
   operator: string,
   mode: RangeFilterMode,
-  min: string,
-  max: string,
+  from: string,
+  to: string,
   currency = "",
 ): string {
-  const from = min.trim();
-  const to = max.trim();
-  const unit = currency;
-  const parts =
-    mode === "between"
-      ? [operator, from, to]
-      : mode === "less_than" || mode === "before"
-        ? [operator, to || from]
-        : [operator, from || to];
-  return [...parts, unit].filter(Boolean).join(" ");
+  const operands =
+    mode === "between" ? [from.trim(), to.trim()] : [from.trim()];
+  return [operator, ...operands, currency].filter(Boolean).join(" ");
 }
 
 function hasActiveRange(draft: BalanceRangeDraft): boolean {
@@ -4128,16 +4146,7 @@ function PositionsPage() {
       sort: balanceSort.sort,
       order: balanceSort.order,
     };
-    addBalanceRange(filter, "available", requestBalanceRanges.available);
-    addBalanceRange(filter, "held", requestBalanceRanges.held);
-    addBalanceRange(filter, "incoming", requestBalanceRanges.incoming);
-    addBalanceRange(
-      filter,
-      "averageEntryPrice",
-      requestBalanceRanges.averageEntryPrice,
-    );
-    addBalanceRange(filter, "realizedPnl", requestBalanceRanges.realizedPnl);
-    addUpdatedAtRange(filter, requestBalanceRanges.updatedAt);
+    addBalanceRanges(filter, requestBalanceRanges);
     return filter;
   }, [
     balancePage,
@@ -4165,20 +4174,6 @@ function PositionsPage() {
     balanceListFilters.updatedAtMode === undefined;
 
   const deferredSource = sourceFilter === "__all__" ? undefined : sourceFilter;
-  const historyAtFrom = localDateTimeFilter(debouncedHistoryAtMin);
-  const historyAtTo = localDateTimeFilter(debouncedHistoryAtMax);
-  const requestHistoryAt =
-    historyAtMode === "between"
-      ? historyAtFrom !== "" && historyAtTo !== ""
-        ? { atMode: historyAtMode, atMin: historyAtFrom, atMax: historyAtTo }
-        : {}
-      : historyAtMode === "before"
-        ? historyAtFrom !== ""
-          ? { atMode: historyAtMode, atMax: historyAtFrom }
-          : {}
-        : historyAtFrom !== ""
-          ? { atMode: historyAtMode, atMin: historyAtFrom }
-          : {};
   const historyFilters: GlobalAdjustmentsFilter = {
     id: appliedHistoryExternalId || undefined,
     account: deferredAccount || undefined,
@@ -4186,7 +4181,11 @@ function PositionsPage() {
     source: deferredSource,
     type: typeFilter,
     status: historyStatusFilter === "__all__" ? undefined : historyStatusFilter,
-    ...requestHistoryAt,
+    ...historyAtFilter(
+      historyAtMode,
+      debouncedHistoryAtMin,
+      debouncedHistoryAtMax,
+    ),
     sort: historySort.sort,
     order: historySort.order,
     limit: historySize,
@@ -4628,8 +4627,28 @@ function PositionsPage() {
     }
     return tc(`operators.number.${mode}`);
   };
+  // A range that is not sent has no chip, so both of these reset it directly.
+  // The page is left to the caller: it holds while the request does.
+  const clearBalanceRanges = () => {
+    balanceLink.fix(...Object.keys(balanceRanges).map((key) => key + "Mode"));
+    setBalanceRanges(EMPTY_BALANCE_RANGES);
+  };
+  const clearHistoryAt = () => {
+    history.fix("atMode");
+    setHistoryAtMode("after");
+    setHistoryAtMin("");
+    setHistoryAtMax("");
+  };
   function filterChipsFor(view: PositionsTab | "all") {
     const includeHistory = view !== "positions";
+    // The requests follow the ranges with a delay, the chips at once.
+    const sentRanges: BalanceListFilters = {};
+    addBalanceRanges(sentRanges, balanceRanges);
+    const sentHistoryAt = historyAtFilter(
+      historyAtMode,
+      historyAtMin,
+      historyAtMax,
+    );
     return [
       includeHistory && appliedHistoryExternalId !== ""
         ? {
@@ -4717,8 +4736,7 @@ function PositionsPage() {
             },
           }
         : null,
-      includeHistory &&
-      (historyAtMin.trim() !== "" || historyAtMax.trim() !== "")
+      includeHistory && sentHistoryAt.atMode !== undefined
         ? {
             key: "historyAt",
             label: t("history.columns.time"),
@@ -4729,17 +4747,14 @@ function PositionsPage() {
               historyAtMax,
             ),
             clear: () => {
-              history.fix("atMode");
-              setHistoryAtMode("after");
-              setHistoryAtMin("");
-              setHistoryAtMax("");
+              clearHistoryAt();
               resetHistoryPage();
             },
           }
         : null,
-      ...(view === "positions"
+      ...(view !== "history"
         ? (Object.keys(balanceRanges) as BalanceRangeKey[])
-            .filter((key) => hasActiveRange(balanceRanges[key]))
+            .filter((key) => sentRanges[`${key}Mode`] !== undefined)
             .map((key) => {
               const draft = balanceRanges[key];
               return {
@@ -4790,8 +4805,8 @@ function PositionsPage() {
   const advancedFilterCount = visibleFilterChips.length;
   const clearActiveFilters = () => {
     link.reset();
-    setBalanceRanges(EMPTY_BALANCE_RANGES);
-    setBalancePage(0);
+    clearBalanceRanges();
+    clearHistoryAt();
     for (const entry of filterChipsFor("all")) {
       if (entry.key === "account" && accountGlobalLocked) {
         continue;
@@ -4926,9 +4941,8 @@ function PositionsPage() {
                 size="sm"
                 className="h-6 text-[0.6875rem]"
                 onClick={() => {
-                  for (const entry of visibleFilterChips) {
-                    entry.clear();
-                  }
+                  clearBalanceRanges();
+                  setBalancePage(0);
                 }}
               >
                 {tc("filters.removeAllAdvanced")}

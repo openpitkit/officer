@@ -9129,6 +9129,239 @@ it("gives the Orders table the whole width and splits its time", () => {
   expect(within(row).getByText(formatTime(sampleOrder.at))).toBeVisible();
 });
 
+/** Pick an operator and type its operands in one advanced range control. */
+async function setAdvancedRange(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  option: RegExp,
+  ...operands: string[]
+) {
+  const operator = within(screen.getByRole("dialog")).getByRole("combobox", {
+    name,
+  });
+  await chooseDialogOption(user, operator, option);
+  const inputs = operator.closest(".grid")!.querySelectorAll("input");
+  operands.forEach((value, index) =>
+    fireEvent.change(inputs[index], { target: { value } }),
+  );
+}
+
+async function applyAdvancedFilters(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(
+    screen.getByRole("button", { name: /apply advanced filter/i }),
+  );
+}
+
+/** The range conditions among the names of a request or a share link. */
+function rangeParams(names: string[]) {
+  return names.filter((name) => /(Mode|Min|Max)$/.test(name));
+}
+
+it.each([
+  ["amount", "Amount", "10"],
+  ["price", "Price", "10"],
+  ["at", "Submitted", "2026-01-01T12:00"],
+])("sends the Orders less than operand of %s", async (key, name, value) => {
+  const user = userEvent.setup();
+  renderOrders("/orders");
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  await setAdvancedRange(user, name, /Less than/, value);
+  await applyAdvancedFilters(user);
+  expect(lastOrderFilters()).toMatchObject({
+    [key + "Mode"]: "less_than",
+    [key + "Max"]: key === "at" ? new Date(value).toISOString() : value,
+  });
+  expect(lastOrderFilters()).not.toHaveProperty(key + "Min");
+  expect(screen.getByText(`${name}: Less than ${value}`)).toBeVisible();
+});
+
+it("combines less than with greater than on another Orders field", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders");
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  await setAdvancedRange(user, "Amount", /Less than/, "10");
+  await setAdvancedRange(user, "Price", /Greater than/, "5");
+  await applyAdvancedFilters(user);
+  expect(lastOrderFilters()).toMatchObject({
+    amountMode: "less_than",
+    amountMax: "10",
+    priceMode: "greater_than",
+    priceMin: "5",
+  });
+  expect(screen.getByText("Amount: Less than 10")).toBeVisible();
+  expect(screen.getByText("Price: Greater than 5")).toBeVisible();
+});
+
+it("shows no chip for an Orders link that names the other bound", () => {
+  renderOrders("/orders?amountMode=less_than&amountMin=5");
+  expect(lastOrderFilters()).not.toHaveProperty("amountMode");
+  expect(screen.queryByText(/Amount: Less than/)).toBeNull();
+});
+
+it.each([
+  ["orders", "Less than", ["Amount", "Price"], "Submitted", "Less than"],
+  ["orders", "Greater than", ["Amount", "Price"], "Submitted", "Greater than"],
+  [
+    "trades",
+    "Less than",
+    ["Qty", "Price", "Order lock price"],
+    "Time",
+    "before",
+  ],
+])(
+  "leaves no chip on %s for an empty %s",
+  async (tab, option, numbers, time, timeOption) => {
+    const user = userEvent.setup();
+    renderOrders("/orders?tab=" + tab);
+    await user.click(screen.getByRole("button", { name: /more filters/i }));
+    for (const name of numbers) {
+      await setAdvancedRange(user, name, new RegExp(option), "10");
+      await setAdvancedRange(user, name, new RegExp(option), "");
+    }
+    const at = "2026-01-01T12:00";
+    await setAdvancedRange(user, time, new RegExp(timeOption), at);
+    await setAdvancedRange(user, time, new RegExp(timeOption), "");
+    await applyAdvancedFilters(user);
+    const filters = tab === "orders" ? lastOrderFilters() : lastTradeFilters();
+    expect(rangeParams(Object.keys(filters ?? {}))).toEqual([]);
+    expect(
+      screen.queryByRole("button", { name: "Remove advanced filter" }),
+    ).toBeNull();
+    expect(screen.queryByText(/active filters/i)).toBeNull();
+  },
+);
+
+it("removes a Trades bound that has no chip with all advanced filters", async () => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=trades&priceMode=gt&priceMin=5");
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  await setAdvancedRange(user, "Qty", /Between/, "10", "20");
+  await setAdvancedRange(user, "Qty", /Less than/, "");
+  await applyAdvancedFilters(user);
+  await user.click(
+    screen.getByRole("button", { name: "Remove all advanced filters" }),
+  );
+  expect(rangeParams(Object.keys(lastTradeFilters() ?? {}))).toEqual([]);
+  const shared = shareLinkParams(filterSetShare("link"));
+  expect(rangeParams([...shared.keys()])).toEqual([]);
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  await setAdvancedRange(user, "Qty", /Between/);
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByPlaceholderText("Min")).toHaveValue("");
+  expect(dialog.getByPlaceholderText("Max")).toHaveValue("");
+});
+
+it.each(["amountMin=5", "amountMode=bad&amountMin=5", "status=bad"])(
+  "removes Orders conditions that have no chip with all advanced filters for %s",
+  async (query) => {
+    const user = userEvent.setup();
+    renderOrders(
+      "/orders?priceMode=greater_than&priceMin=5&atMode=less_than&" + query,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Remove all advanced filters" }),
+    );
+    expect(useOrdersMock.mock.lastCall?.[1]).toBe(true);
+    expect(rangeParams(Object.keys(lastOrderFilters() ?? {}))).toEqual([]);
+    const shared = shareLinkParams(filterSetShare("link"));
+    expect(rangeParams([...shared.keys()])).toEqual([]);
+  },
+);
+
+it.each([
+  ["trades", "orders", "amountMode=greater_than&amountMin=5"],
+  ["orders", "trades", "quantityMode=gt&quantityMin=5"],
+  // A bound of the kept list that its request does not carry.
+  ["trades", "orders", "amountMode=greater_than&amountMin=5&quantityMax=9"],
+  ["orders", "trades", "quantityMode=gt&quantityMin=5&amountMin=9"],
+])(
+  "keeps the %s page when the %s filters of %s are cleared",
+  async (kept, cleared, query) => {
+    const user = userEvent.setup();
+    useOrdersMock.mockReturnValue(readyPageWithTotal([sampleOrder], 100));
+    useTradesMock.mockReturnValue(readyPageWithTotal([sampleTrade], 100));
+    const [keptFilters, clearedFilters] =
+      kept === "trades"
+        ? [lastTradeFilters, lastOrderFilters]
+        : [lastOrderFilters, lastTradeFilters];
+    const openTab = (name: string) =>
+      user.click(
+        screen.getByRole("tab", { name: new RegExp(`^${name}$`, "i") }),
+      );
+    renderOrders(`/orders?tab=${kept}&${query}`);
+    await user.click(screen.getAllByRole("button", { name: "Next" })[0]);
+    expect(keptFilters()?.offset).toBe(50);
+    await openTab(cleared);
+    expect(rangeParams(Object.keys(clearedFilters() ?? {}))).not.toEqual([]);
+    await user.click(
+      screen.getByRole("button", { name: /clear all filters/i }),
+    );
+    expect(rangeParams(Object.keys(clearedFilters() ?? {}))).toEqual([]);
+    expect(keptFilters()?.offset).toBe(50);
+    await openTab(kept);
+    expect(keptFilters()?.offset).toBe(50);
+    const shared = shareLinkParams(filterSetShare("link"));
+    expect(rangeParams([...shared.keys()])).toEqual([]);
+  },
+);
+
+it("clears an Orders range that has no chip with the others", async () => {
+  const user = userEvent.setup();
+  renderOrders(
+    "/orders?amountMode=less_than&priceMode=greater_than&priceMin=5",
+  );
+  await user.click(screen.getByRole("button", { name: /clear all filters/i }));
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  expect(
+    within(screen.getByRole("dialog")).getByRole("combobox", {
+      name: "Amount",
+    }),
+  ).toHaveTextContent("Greater than");
+});
+
+it.each([
+  ["quantity", "Qty", "lt", "Less than"],
+  ["price", "Price", "lt", "Less than"],
+  ["lockPrice", "Order lock price", "lt", "Less than"],
+  ["quantity", "Qty", "lte", "At most"],
+])("sends the Trades %s operand of %s %s", async (key, name, mode, label) => {
+  const user = userEvent.setup();
+  renderOrders("/orders?tab=trades");
+  await user.click(screen.getByRole("button", { name: /more filters/i }));
+  await setAdvancedRange(user, name, new RegExp(label), "10");
+  await applyAdvancedFilters(user);
+  expect(lastTradeFilters()).toMatchObject({
+    [key + "Mode"]: mode,
+    [key + "Max"]: "10",
+  });
+  expect(lastTradeFilters()).not.toHaveProperty(key + "Min");
+  expect(screen.getByText(`${name}: ${label} 10`)).toBeVisible();
+});
+
+it.each([
+  ["quantity", "Qty", "lt", "Less than", "10", "20"],
+  ["price", "Price", "lt", "Less than", "10", "20"],
+  ["lockPrice", "Order lock price", "lt", "Less than", "10", "20"],
+  ["at", "Time", "before", "before", "2026-01-01T12:00", "2026-01-02T12:00"],
+])(
+  "sends and shows the same Trades %s bound after between",
+  async (key, name, mode, label, min, max) => {
+    const user = userEvent.setup();
+    renderOrders("/orders?tab=trades");
+    await user.click(screen.getByRole("button", { name: /more filters/i }));
+    await setAdvancedRange(user, name, /between/i, min, max);
+    await setAdvancedRange(user, name, new RegExp(label));
+    await applyAdvancedFilters(user);
+    expect(lastTradeFilters()).toMatchObject({
+      [key + "Mode"]: mode,
+      [key + "Max"]: key === "at" ? new Date(min).toISOString() : min,
+    });
+    expect(lastTradeFilters()).not.toHaveProperty(key + "Min");
+    const field = key === "at" ? "Submitted" : name;
+    expect(screen.getByText(`${field}: ${label} ${min}`)).toBeVisible();
+  },
+);
+
 it.each([
   "account=desk&status=submitted,accepted,committed,partially_filled&source=api&side=sell&amountMode=greater_than&amountMin=2",
   "tab=trades&baseAsset=BTC&side=buy&source=mcp&priceMode=gt&priceMin=1",
