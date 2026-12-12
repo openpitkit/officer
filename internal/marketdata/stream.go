@@ -39,12 +39,22 @@ func streamTokenFilter(token string) func(string) string {
 	return redactor.Replace
 }
 
-func closeStream(name string, conn interface {
+type streamCloser interface {
 	Close(websocket.StatusCode, string) error
-}, redact ...func(error) error) {
+}
+
+func closeStreamError(conn streamCloser) error {
 	err := conn.Close(websocket.StatusNormalClosure, "")
-	// coder/websocket returns net.ErrClosed on repeated Close, including after a peer close frame.
-	if err == nil || errors.Is(err, net.ErrClosed) {
+	// The peer or a cancelled reader may have closed it already.
+	if errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
+}
+
+func closeStream(name string, conn streamCloser, redact ...func(error) error) {
+	err := closeStreamError(conn)
+	if err == nil {
 		return
 	}
 	for _, replace := range redact {

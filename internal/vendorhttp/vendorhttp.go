@@ -44,14 +44,35 @@ type StreamWriter interface {
 	Write(ctx context.Context, typ websocket.MessageType, p []byte) error
 }
 
+// StreamRefusal preserves the HTTP status of a failed upgrade.
+type StreamRefusal struct {
+	Status int
+	Err    error
+}
+
+func (e *StreamRefusal) Error() string { return e.Err.Error() }
+func (e *StreamRefusal) Unwrap() error { return e.Err }
+
 // DialStream opens url. Callers with a query token must redact dial errors.
 // Redirects are refused as for REST so an authentication frame cannot reach
 // a host a redirect chose.
 func DialStream(ctx context.Context, vendor, url string) (*websocket.Conn, error) {
-	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
-		HTTPClient: &http.Client{CheckRedirect: RefuseRedirect},
-	})
+	return DialObservedStream(ctx, vendor, url, nil)
+}
+
+// DialObservedStream also signals received ping and pong frames. The
+// callback runs on the reader and must not block.
+func DialObservedStream(ctx context.Context, vendor, url string, activity func()) (*websocket.Conn, error) {
+	opts := &websocket.DialOptions{HTTPClient: &http.Client{CheckRedirect: RefuseRedirect}}
+	if activity != nil {
+		opts.OnPingReceived = func(context.Context, []byte) bool { activity(); return true }
+		opts.OnPongReceived = func(context.Context, []byte) { activity() }
+	}
+	conn, resp, err := websocket.Dial(ctx, url, opts)
 	if err != nil {
+		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
+			err = &StreamRefusal{Status: resp.StatusCode, Err: err}
+		}
 		return nil, fmt.Errorf("%s: dial stream: %w", vendor, err)
 	}
 	return conn, nil

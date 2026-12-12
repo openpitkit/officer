@@ -83,6 +83,7 @@ type krakenSubscription struct {
 }
 
 type krakenSubscribeRequest struct {
+	ReqID  int64                 `json:"req_id,omitempty"`
 	Method string                `json:"method"`
 	Params krakenSubscribeParams `json:"params"`
 }
@@ -91,10 +92,15 @@ type krakenSubscribeParams struct {
 	Channel      string   `json:"channel"`
 	Symbol       []string `json:"symbol"`
 	EventTrigger string   `json:"event_trigger"`
-	Snapshot     bool     `json:"snapshot"`
+	Snapshot     bool     `json:"snapshot,omitempty"`
 }
 
 type krakenFrameHeader struct {
+	Symbol string `json:"symbol"`
+	Result struct {
+		Symbol string `json:"symbol"`
+	} `json:"result"`
+	ReqID   int64           `json:"req_id"`
 	Success *bool           `json:"success"`
 	Data    json.RawMessage `json:"data"`
 	Method  string          `json:"method"`
@@ -400,11 +406,19 @@ func (c *krakenConnector) Close() {
 }
 
 type krakenAssetPairsResponse struct {
-	Result map[string]struct{} `json:"result"`
-	Error  []string            `json:"error"`
+	Result map[string]json.RawMessage `json:"result"`
+	Error  []string                   `json:"error"`
 }
 
 func fetchKrakenSymbols(ctx context.Context) (map[string]struct{}, error) {
+	pairs, err := fetchKrakenPairs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return krakenSymbolsFromAssetPairs(*pairs), nil
+}
+
+func fetchKrakenPairs(ctx context.Context) (*krakenAssetPairsResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, krakenAssetPairsURL, nil)
 	if err != nil {
 		return nil, err
@@ -415,20 +429,20 @@ func fetchKrakenSymbols(ctx context.Context) (map[string]struct{}, error) {
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
-			slog.Warn("kraken AssetPairs: close response body", "error", err)
+			slog.Warn("kraken AssetPairs: close response body")
 		}
 	}()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("kraken AssetPairs: unexpected status %d", resp.StatusCode)
+		return nil, krakenStatus(resp.StatusCode)
 	}
 	var pairs krakenAssetPairsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&pairs); err != nil {
 		return nil, fmt.Errorf("kraken AssetPairs: decode: %w", err)
 	}
 	if len(pairs.Error) > 0 {
-		return nil, fmt.Errorf("kraken AssetPairs: %s", strings.Join(pairs.Error, "; "))
+		return nil, krakenRefusal(strings.Join(pairs.Error, "; "))
 	}
-	return krakenSymbolsFromAssetPairs(pairs), nil
+	return &pairs, nil
 }
 
 func krakenSymbolsFromAssetPairs(pairs krakenAssetPairsResponse) map[string]struct{} {
@@ -469,19 +483,23 @@ func krakenSubscribePayload(subs []krakenSubscription) ([]byte, error) {
 		symbols = append(symbols, sub.symbol)
 	}
 	slices.Sort(symbols)
-	payload, err := json.Marshal(krakenSubscribeRequest{
-		Method: "subscribe",
+	return krakenControlPayload(symbols, 0, true)
+}
+
+func krakenControlPayload(symbols []string, id int64, subscribe bool) ([]byte, error) {
+	method := "subscribe"
+	if !subscribe {
+		method = "unsubscribe"
+	}
+	return json.Marshal(krakenSubscribeRequest{
+		Method: method, ReqID: id,
 		Params: krakenSubscribeParams{
 			Channel:      "ticker",
 			Symbol:       symbols,
 			EventTrigger: "bbo",
-			Snapshot:     true,
+			Snapshot:     subscribe,
 		},
 	})
-	if err != nil {
-		return nil, err
-	}
-	return payload, nil
 }
 
 func krakenFrameIsRoutine(payload []byte) bool {
@@ -526,49 +544,37 @@ func parseKrakenQuoteUpdates(
 	if err := json.Unmarshal(frame.Data, &rows); err != nil {
 		return nil, false
 	}
+	parsed := false
 	updates := make([]fwmarketdata.QuoteUpdate, 0, len(rows))
 	for _, fields := range rows {
-		update, ok := quoteUpdateFromKrakenFields(fields, subs)
-		if ok {
-			updates = append(updates, update)
-		}
-	}
-	if len(updates) == 0 {
-		return nil, false
-	}
-	return updates, true
-}
-
-func quoteUpdateFromKrakenFields(
-	fields map[string]json.RawMessage, subs []krakenSubscription,
-) (fwmarketdata.QuoteUpdate, bool) {
-	symbol := canonicalKrakenSymbol(rawString(fields["symbol"]))
-	if symbol == "" {
-		return fwmarketdata.QuoteUpdate{}, false
-	}
-	timestampText := rawString(fields["timestamp"])
-	if timestampText == "" {
-		return fwmarketdata.QuoteUpdate{}, false
-	}
-	asOf, err := time.Parse(time.RFC3339Nano, timestampText)
-	if err != nil {
-		return fwmarketdata.QuoteUpdate{}, false
-	}
-
-	for _, sub := range subs {
-		if sub.symbol != symbol {
+		symbol, q, ok := krakenTicker(fields)
+		if !ok {
 			continue
 		}
-		return fwmarketdata.QuoteUpdate{
-			AsOf:  asOf.UTC(),
-			Base:  sub.Base,
-			Quote: sub.Quote,
-			Mark:  rawDecimalString(fields["last"]),
-			Bid:   rawDecimalString(fields["bid"]),
-			Ask:   rawDecimalString(fields["ask"]),
-		}, true
+		for _, sub := range subs {
+			if sub.symbol == symbol {
+				parsed = true
+				if !hasSpotPrice(q) {
+					break
+				}
+				q.Base, q.Quote = sub.Base, sub.Quote
+				updates = append(updates, q)
+				break
+			}
+		}
 	}
-	return fwmarketdata.QuoteUpdate{}, false
+	return updates, parsed
+}
+
+func krakenTicker(fields map[string]json.RawMessage) (string, fwmarketdata.QuoteUpdate, bool) {
+	symbol := canonicalKrakenSymbol(rawString(fields["symbol"]))
+	asOf, err := time.Parse(time.RFC3339Nano, rawString(fields["timestamp"]))
+	// Kraken may count the most recent trade even outside the 24h window.
+	mark, mOK := spotPrice(fields["last"], fields["volume"])
+	bid, bOK := spotPrice(fields["bid"], fields["bid_qty"])
+	ask, aOK := spotPrice(fields["ask"], fields["ask_qty"])
+	q := fwmarketdata.QuoteUpdate{AsOf: asOf.UTC(), Mark: mark, Bid: bid, Ask: ask}
+	return symbol, q, mOK && bOK && aOK && symbol != "" && err == nil
 }
 
 func canonicalKrakenSymbol(symbol string) string {

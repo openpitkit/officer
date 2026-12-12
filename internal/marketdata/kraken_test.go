@@ -91,7 +91,7 @@ func TestKrakenSymbolsFromAssetPairsUsesDisplayPairKeys(t *testing.T) {
 	t.Parallel()
 
 	symbols := krakenSymbolsFromAssetPairs(krakenAssetPairsResponse{
-		Result: map[string]struct{}{
+		Result: map[string]json.RawMessage{
 			"BTC/USD": {},
 			"XDG/USD": {},
 		},

@@ -26,19 +26,29 @@ import (
 	venue "go.openpit.dev/officer/internal/marketdata"
 )
 
-// Feed pairs a provider with its full, unranked catalogue.
-// The caller supplies the request deadline.
+// Streams is a host-owned set of live, catalogue-validated subscriptions.
+type Streams = venue.SpotStreams
+
+// ErrorClass returns a bounded description suitable for telemetry.
+func ErrorClass(err error) string { return venue.SpotErrorClass(err) }
+
+// Feed pairs a provider with its tradable catalogue. The caller supplies
+// the request deadline. An empty venue response is an error. A non-nil
+// empty selection means the catalogue has no active spot listings.
 type Feed struct {
-	Provider  marketdata.Provider
+	Provider marketdata.Provider
+	// Open creates a shared stream set. The nonblocking reporter receives
+	// dial, connected, disconnected, stream_error and failure classes.
+	Open      func(context.Context, func(string)) *Streams
 	Catalogue func(context.Context) ([]marketdata.SymbolMatch, error)
 }
 
 // Binance returns the Binance Spot connector and its exchange catalogue.
 func Binance() Feed {
-	return Feed{Provider: venue.BinanceProvider(), Catalogue: venue.BinanceCatalogue}
+	return Feed{Provider: venue.BinanceProvider(), Catalogue: venue.BinanceCatalogue, Open: venue.NewBinanceStreams}
 }
 
 // Kraken returns the Kraken Spot connector and its exchange catalogue.
 func Kraken() Feed {
-	return Feed{Provider: venue.KrakenProvider(), Catalogue: venue.KrakenCatalogue}
+	return Feed{Provider: venue.KrakenProvider(), Catalogue: venue.KrakenCatalogue, Open: venue.NewKrakenStreams}
 }

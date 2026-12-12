@@ -62,27 +62,64 @@ type Symbol struct {
 func FetchExchangeInfo(
 	ctx context.Context, client *http.Client, baseURL string,
 ) (ExchangeInfo, error) {
+	var info ExchangeInfo
+	if err := fetchExchangeInfo(ctx, client, baseURL, &info); err != nil {
+		return ExchangeInfo{}, err
+	}
+	return info, nil
+}
+
+// SpotListing distinguishes an explicit trading prohibition from a missing
+// permission. Stream selection needs no order filters.
+type SpotListing struct {
+	Symbol               string `json:"symbol"`
+	Status               string `json:"status"`
+	BaseAsset            string `json:"baseAsset"`
+	QuoteAsset           string `json:"quoteAsset"`
+	IsSpotTradingAllowed *bool  `json:"isSpotTradingAllowed"`
+}
+
+// FetchSpotListings reads the fields needed to select active spot streams.
+func FetchSpotListings(ctx context.Context) ([]SpotListing, error) {
+	var info struct {
+		Symbols []SpotListing `json:"symbols"`
+	}
+	if err := fetchExchangeInfo(ctx, http.DefaultClient, DataURL, &info); err != nil {
+		return nil, err
+	}
+	return info.Symbols, nil
+}
+
+// ExchangeInfoStatus is an HTTP refusal of a catalogue request.
+type ExchangeInfoStatus int
+
+func (s ExchangeInfoStatus) Error() string {
+	return fmt.Sprintf("binance exchangeInfo: unexpected status %d", s)
+}
+
+func fetchExchangeInfo(ctx context.Context, client *http.Client, baseURL string, target any) error {
 	req, err := http.NewRequestWithContext(
 		ctx, http.MethodGet, baseURL+ExchangeInfoPath, nil,
 	)
 	if err != nil {
-		return ExchangeInfo{}, err
+		return err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return ExchangeInfo{}, err
+		return err
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
-			slog.Warn("binance exchangeInfo: close response body", "error", err)
+			slog.Warn("binance exchangeInfo: close response body")
 		}
 	}()
 	if resp.StatusCode != http.StatusOK {
-		return ExchangeInfo{}, fmt.Errorf(
-			"binance exchangeInfo: unexpected status %d", resp.StatusCode,
-		)
+		return ExchangeInfoStatus(resp.StatusCode)
 	}
-	return decodeExchangeInfo(resp.Body)
+	if err := json.NewDecoder(resp.Body).Decode(target); err != nil {
+		return fmt.Errorf("binance exchangeInfo: decode: %w", err)
+	}
+	return nil
 }
 
 // FetchSymbol retrieves one symbol from the supplied REST host. Only Binance's

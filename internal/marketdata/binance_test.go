@@ -511,3 +511,54 @@ func (c *fakeBinanceConn) Close(websocket.StatusCode, string) error {
 	})
 	return nil
 }
+
+func TestSpotTickerMissingPrices(t *testing.T) {
+	b := mustNormalizeBinanceSubscriptions(t, []fwmarketdata.Subscription{{External: "ABCUSD", Base: 1, Quote: 2}})
+	k := mustNormalizeKrakenSubscriptions(t, []fwmarketdata.Subscription{{External: "ABC/USD", Base: 1, Quote: 2}})
+	for _, tc := range []struct{ binance, kraken, mark, bid, ask string }{
+		{`"c":"0.00000000","n":0,"b":"1.20","a":"1.30"`, `"last":0,"bid":1.20,"ask":1.30`, "", "1.20", "1.30"},
+		{`"c":"1.25","n":1,"b":"0.00","a":"1.30"`, `"last":1.25,"bid":"0.000","ask":1.30`, "1.25", "", "1.30"},
+		{`"c":"1.25","b":"1.20","a":"0"`, `"last":1.25,"bid":1.20,"ask":0`, "1.25", "1.20", ""},
+		{`"c":"0","b":"0","a":"0"`, `"last":0,"bid":0.0,"ask":0`, "", "", ""},
+		{`"c":"1.0","b":"0.9","B":"0","a":"1.1","A":"0.00"`, `"last":1.0,"bid":0.9,"bid_qty":0,"ask":1.1,"ask_qty":0`, "1.0", "", ""},
+		{`"c":"12","n":0,"b":"0.01","a":"0"`, `"last":12,"volume":0,"bid":0.01,"ask":0`, "", "0.01", ""},
+	} {
+		want := tc.mark != "" || tc.bid != "" || tc.ask != ""
+		check := func(venue string, q fwmarketdata.QuoteUpdate, ok bool) {
+			t.Helper()
+			if !ok || hasSpotPrice(q) != want || q.Mark != tc.mark || q.Bid != tc.bid || q.Ask != tc.ask {
+				t.Errorf("%s %v = %+v, published %t", venue, tc, q, ok)
+			}
+		}
+		q, ok := parseBinanceQuoteUpdate([]byte(`{"data":{"s":"ABCUSD","E":1710000000123,`+tc.binance+`}}`), b)
+		check("binance", q, ok)
+		quotes, ok := parseKrakenQuoteUpdates([]byte(`{"channel":"ticker","data":[{"symbol":"ABC/USD","timestamp":"2026-06-20T09:04:31Z",`+tc.kraken+`}]}`), k)
+		var first fwmarketdata.QuoteUpdate
+		if len(quotes) > 0 {
+			first = quotes[0]
+		}
+		check("kraken", first, ok)
+	}
+}
+
+func TestPricelessTickersAreRoutine(t *testing.T) {
+	b := []byte(`{"data":{"s":"ABCUSD","E":1710000000123,"c":"0","b":"0","a":"0"}}`)
+	k := []byte(`{"channel":"ticker","data":[{"symbol":"ABC/USD","timestamp":"2026-06-20T09:00:00Z","last":0,"bid":0,"ask":0}]}`)
+	diag := func(d health.Diagnostic) { t.Errorf("unexpected diagnostic %v", d.Code) }
+	out := make(chan fwmarketdata.QuoteUpdate, 6)
+	bc := &binanceConnector{diagReport: diag, readTimeout: time.Second, dial: func(context.Context, string) (binanceConn, error) {
+		return &fakeBinanceConn{messages: [][]byte{b, b, b}}, nil
+	}}
+	kc := &krakenConnector{diagReport: diag, readTimeout: time.Second, dial: func(context.Context, string) (krakenConn, error) {
+		return &fakeKrakenConn{messages: [][]byte{k, k, k}}, nil
+	}}
+	if _, err := bc.stream(t.Context(), mustNormalizeBinanceSubscriptions(t, []fwmarketdata.Subscription{{External: "ABCUSD", Base: 1, Quote: 2}}), out); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	if _, err := kc.stream(t.Context(), mustNormalizeKrakenSubscriptions(t, []fwmarketdata.Subscription{{External: "ABC/USD", Base: 1, Quote: 2}}), out); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	if len(out) != 0 {
+		t.Fatal("published empty ticker")
+	}
+}

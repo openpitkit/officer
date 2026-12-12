@@ -86,33 +86,20 @@ type binanceSubscription struct {
 	stream string
 }
 
-type binanceCombinedMessage struct {
-	Data json.RawMessage `json:"data"`
-}
-
 // binanceControlFrame matches the error/ack frames Binance sends on the
 // combined-stream endpoint instead of ticker data; a normal ticker frame has
 // no top-level "error", so Error stays nil.
 type binanceControlFrame struct {
-	Error *binanceErrorDetail `json:"error"`
+	ID     int64               `json:"id"`
+	Code   *int                `json:"code"`
+	Result json.RawMessage     `json:"result"`
+	Data   json.RawMessage     `json:"data"`
+	Error  *binanceErrorDetail `json:"error"`
 }
 
 type binanceErrorDetail struct {
 	Code int    `json:"code"`
 	Msg  string `json:"msg"`
-}
-
-// binanceTickerEvent holds the fields extracted from a 24hrTicker data object.
-// It is populated by exact-key lookup from a map[string]json.RawMessage, never
-// via struct-tag unmarshal, so Go's case-insensitive key matching cannot route
-// "C" (statistics close time, a number) into the "c" (last price, a string)
-// field or cause any other case-twin collision.
-type binanceTickerEvent struct {
-	EventTime int64
-	Symbol    string
-	Last      string
-	Bid       string
-	Ask       string
 }
 
 func NewBinanceConnector() *binanceConnector {
@@ -432,6 +419,9 @@ func (c *binanceConnector) stream(
 			continue
 		}
 
+		if !hasSpotPrice(update) {
+			continue
+		}
 		framesParsed++
 		select {
 		case <-ctx.Done():
@@ -566,52 +556,34 @@ func parseBinanceQuoteUpdate(
 ) (fwmarketdata.QuoteUpdate, bool) {
 	// Decode the envelope; Data stays as raw JSON so we can re-decode it by
 	// exact key below, bypassing Go's case-insensitive struct matching.
-	var message binanceCombinedMessage
+	var message binanceControlFrame
 	if err := json.Unmarshal(payload, &message); err != nil {
 		return fwmarketdata.QuoteUpdate{}, false
 	}
 
-	// Decode the ticker data object into a map so each key is matched exactly.
-	// This prevents "C" (statistics close time, a number) from being routed
-	// into the "c" (last price, a string) field and other case-twin collisions.
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(message.Data, &fields); err != nil {
-		return fwmarketdata.QuoteUpdate{}, false
-	}
-
-	event := binanceTickerEvent{
-		EventTime: rawInt64(fields["E"]),
-		Symbol:    rawString(fields["s"]),
-		Last:      rawString(fields["c"]),
-		Bid:       rawString(fields["b"]),
-		Ask:       rawString(fields["a"]),
-	}
-	return quoteUpdateFromBinanceEvent(event, subs)
-}
-
-func quoteUpdateFromBinanceEvent(
-	event binanceTickerEvent, subs []binanceSubscription,
-) (fwmarketdata.QuoteUpdate, bool) {
-	if event.EventTime <= 0 {
-		return fwmarketdata.QuoteUpdate{}, false
-	}
-	symbol := strings.ToUpper(strings.TrimSpace(event.Symbol))
-	if symbol == "" {
-		return fwmarketdata.QuoteUpdate{}, false
-	}
-
-	for _, sub := range subs {
-		if sub.symbol != symbol {
-			continue
+	symbol, q, ok := binanceTicker(message.Data)
+	if ok {
+		for _, sub := range subs {
+			if sub.symbol == symbol {
+				q.Base, q.Quote = sub.Base, sub.Quote
+				return q, true
+			}
 		}
-		return fwmarketdata.QuoteUpdate{
-			AsOf:  time.UnixMilli(event.EventTime).UTC(),
-			Base:  sub.Base,
-			Quote: sub.Quote,
-			Mark:  event.Last,
-			Bid:   event.Bid,
-			Ask:   event.Ask,
-		}, true
 	}
 	return fwmarketdata.QuoteUpdate{}, false
+}
+
+func binanceTicker(data json.RawMessage) (string, fwmarketdata.QuoteUpdate, bool) {
+	// Exact keys keep close time C separate from last price c.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil {
+		return "", fwmarketdata.QuoteUpdate{}, false
+	}
+	symbol := strings.ToUpper(strings.TrimSpace(rawString(fields["s"])))
+	stamp := rawInt64(fields["E"])
+	mark, mOK := spotPrice(fields["c"], fields["n"])
+	bid, bOK := spotPrice(fields["b"], fields["B"])
+	ask, aOK := spotPrice(fields["a"], fields["A"])
+	q := fwmarketdata.QuoteUpdate{AsOf: time.UnixMilli(stamp).UTC(), Mark: mark, Bid: bid, Ask: ask}
+	return symbol, q, mOK && bOK && aOK && symbol != "" && stamp > 0
 }

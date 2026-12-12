@@ -32,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"go.openpit.dev/officer/framework/domain"
 	"go.openpit.dev/officer/framework/health"
 	fwmarketdata "go.openpit.dev/officer/framework/marketdata"
 	"go.openpit.dev/officer/internal/symbolsearch"
@@ -320,4 +321,34 @@ func (t *unparsableTracker) recordUnparsed(report func(health.Diagnostic)) {
 		Remediation: "This is an internal issue, not your configuration - please report it.",
 		Actions:     []health.DiagnosticAction{{Type: health.ActionRestart}},
 	})
+}
+
+// These spot tickers use zero for an absent trade or book side.
+// Preserve the exact wire decimal for every available price.
+func spotPrice(raw, size json.RawMessage) (string, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", true
+	}
+	var text string
+	for i, field := range [2]json.RawMessage{raw, size} {
+		if len(field) == 0 {
+			continue
+		}
+		value := rawDecimalString(field)
+		n, err := domain.ParseEngineDecimal(value)
+		if err != nil || n.IsNegative() {
+			return "", false
+		}
+		if n.IsZero() {
+			return "", true
+		}
+		if i == 0 {
+			text = value
+		}
+	}
+	return text, true
+}
+
+func hasSpotPrice(q fwmarketdata.QuoteUpdate) bool {
+	return q.Mark != "" || q.Bid != "" || q.Ask != ""
 }
