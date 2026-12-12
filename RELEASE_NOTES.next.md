@@ -195,6 +195,12 @@ The switches now follow the server. After the first change on the page they
 used to stand still until Refresh: another operator's change did not show, nor
 did a change that Officer saved but answered with an error.
 
+The MCP access card on the dashboard now says how many commands are enabled, how
+many of them change data and whether real trading is allowed, and opens into
+what the agent can see and change. The page shows the same groups, which fold,
+and has a search and filters. Commands that an agent is always refused are
+marked "operator only".
+
 ## Links and video guides
 
 The About dialog and the welcome screen no longer link to the issue tracker and
@@ -261,6 +267,14 @@ limit mode, in the first setup and in the limit dialog.
   Override `command.<name>.title` and `command.<name>.description` of the `mcp`
   namespace in each language, after i18next is initialized:
   `registerLocaleResources("en", "mcp", { command: { health: { title, description } } })`.
+- An MCP command the panel does not know goes to the last group, "Other
+  commands", on the dashboard card and on the MCP access page, with the title
+  and description the host gave it. Give it a title: the card shows only that.
+  "Real trading" on the card reads whether
+  `send_live_order` is enabled. When it is not, but an unknown command that
+  changes data is, the card says nothing about real trading, since that command
+  may send live orders. Give a command that sends live orders a name of its own
+  and `Mutating: true`, or the card can say "off" while an agent trades.
 - The panel library now rejects incomplete execution receipts, inconsistent
   account blocks and adjustment outcomes, and unknown record sources. Supply
   required flags as JSON booleans: a missing flag no longer reads as false for

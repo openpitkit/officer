@@ -3,8 +3,22 @@
     "title": "Acesso MCP",
     "descriptionPre": "Controla quais comandos MCP o agente de IA pode invocar. Comandos desativados retornam ao agente o aviso “desativado no painel” e não têm efeito no motor. Os comandos marcados como",
     "descriptionProtected": "protegidos",
-    "descriptionPost": "concedem ao agente acesso de gravação e exigem confirmação explícita para serem ativados. O endpoint MCP é servido em",
+    "descriptionPost": "exigem confirmação explícita para serem ativados. O endpoint MCP é servido em",
     "descriptionEnd": "."
+  },
+  "filters": {
+    "search": "Pesquisar comandos",
+    "searchPlaceholder": "Nome ou descrição",
+    "state": "Estado",
+    "enabled": "Ativados",
+    "disabled": "Desativados",
+    "protection": "Proteção",
+    "protected": "Protegidos",
+    "notProtected": "Não protegidos",
+    "expandAll": "Expandir tudo",
+    "collapseAll": "Recolher tudo",
+    "noMatching": "Nenhum comando correspondente",
+    "noMatchingHint": "Nenhum comando corresponde à pesquisa e aos filtros."
   },
   "table": {
     "on": "Ativado",
@@ -15,7 +29,7 @@
       "on": "Controla se os agentes podem chamar o comando via MCP.",
       "command": "Título exibido e nome exato usado pelos agentes para chamar o comando.",
       "description": "O que o comando permite que o agente faça.",
-      "flags": "Identifica comandos que alteram o estado, têm proteções adicionais ou estão indisponíveis."
+      "flags": "Identifica comandos que são somente para o operador, alteram o estado, têm proteções adicionais ou estão indisponíveis."
     },
     "enableAriaLabel": "Ativar {{name}}",
     "disabledNotice": "Desativado - retorna ao agente o aviso “desativado no painel”.",
@@ -34,6 +48,7 @@
     "body1Flag": "protegido",
     "body1Post": ". Ativá-lo concede ao agente de IA a capacidade de alterar o banco de dados de maneiras que o operador não pode supervisionar nem controlar em tempo real.",
     "body2": "Esta é uma barreira de proteção contra ações autônomas de IA. Ative-o somente se você pretende conceder esse poder ao agente e aceita o risco associado.",
+    "operatorOnlyPost": "é somente para o operador: o Officer recusa o pedido de um agente mesmo com o comando ativado.",
     "body3Pre": "Se não tiver certeza, clique em",
     "body3Post": "- o comando continuará desativado.",
     "confirm": "Ativar mesmo assim"

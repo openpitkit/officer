@@ -3,8 +3,22 @@
     "title": "MCP 访问",
     "descriptionPre": "控制 AI 智能体可调用的 MCP 命令。已禁用的命令将向智能体返回「面板已禁用」提示，对引擎无影响。标记为",
     "descriptionProtected": "受保护",
-    "descriptionPost": "的命令授予智能体写入权限，启用前需明确确认。MCP 端点服务地址为",
+    "descriptionPost": "的命令启用前需明确确认。MCP 端点服务地址为",
     "descriptionEnd": "。"
+  },
+  "filters": {
+    "search": "搜索命令",
+    "searchPlaceholder": "名称或描述",
+    "state": "状态",
+    "enabled": "已启用",
+    "disabled": "已禁用",
+    "protection": "保护",
+    "protected": "受保护",
+    "notProtected": "不受保护",
+    "expandAll": "全部展开",
+    "collapseAll": "全部收起",
+    "noMatching": "无匹配命令",
+    "noMatchingHint": "当前搜索和筛选条件下无匹配命令。"
   },
   "table": {
     "on": "开启",
@@ -15,7 +29,7 @@
       "on": "控制智能体能否通过 MCP 调用此命令。",
       "command": "命令的显示名称及智能体调用时使用的确切名称。",
       "description": "该命令允许智能体执行的操作。",
-      "flags": "标记会改变状态、受额外保护或尚不可用的命令。"
+      "flags": "标记仅限操作员、会改变状态、受额外保护或尚不可用的命令。"
     },
     "enableAriaLabel": "启用 {{name}}",
     "disabledNotice": "已禁用 - 将向智能体返回「面板已禁用」提示。",
@@ -34,6 +48,7 @@
     "body1Flag": "受保护",
     "body1Post": "。启用后将授予 AI 智能体修改数据库的能力，操作员无法实时监督或控制。",
     "body2": "这是防止 AI 自主操作的保护屏障。仅在您明确授权智能体该权限且接受相应风险时方可启用。",
+    "operatorOnlyPost": "仅限操作员使用：即使已启用，Officer 也会拒绝智能体的请求。",
     "body3Pre": "如有疑虑，请按",
     "body3Post": "- 命令将保持禁用。",
     "confirm": "仍然启用"

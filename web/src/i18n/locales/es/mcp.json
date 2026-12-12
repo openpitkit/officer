@@ -3,8 +3,22 @@
     "title": "Acceso MCP",
     "descriptionPre": "Controla qué comandos MCP puede invocar el agente de IA. Los comandos desactivados devuelven al agente el aviso «desactivado en el panel» y no tienen ningún efecto en el motor. Los comandos marcados como",
     "descriptionProtected": "protegidos",
-    "descriptionPost": "conceden al agente acceso de escritura y requieren una confirmación explícita para habilitarse. El punto de conexión MCP está disponible en",
+    "descriptionPost": "requieren una confirmación explícita para habilitarse. El punto de conexión MCP está disponible en",
     "descriptionEnd": "."
+  },
+  "filters": {
+    "search": "Buscar comandos",
+    "searchPlaceholder": "Nombre o descripción",
+    "state": "Estado",
+    "enabled": "Habilitados",
+    "disabled": "Desactivados",
+    "protection": "Protección",
+    "protected": "Protegidos",
+    "notProtected": "No protegidos",
+    "expandAll": "Expandir todo",
+    "collapseAll": "Contraer todo",
+    "noMatching": "No hay comandos coincidentes",
+    "noMatchingHint": "Ningún comando coincide con la búsqueda y los filtros."
   },
   "table": {
     "on": "Activo",
@@ -15,7 +29,7 @@
       "on": "Permite o impide que los agentes invoquen el comando por MCP.",
       "command": "Título visible y nombre exacto con el que los agentes invocan el comando.",
       "description": "Lo que el comando permite hacer al agente.",
-      "flags": "Identifica los comandos que modifican el estado, tienen protecciones adicionales o no están disponibles."
+      "flags": "Identifica los comandos que son solo para el operador, modifican el estado, tienen protecciones adicionales o no están disponibles."
     },
     "enableAriaLabel": "Habilitar {{name}}",
     "disabledNotice": "Desactivado - devuelve al agente el aviso «desactivado en el panel».",
@@ -34,6 +48,7 @@
     "body1Flag": "protegido",
     "body1Post": ". Habilitarlo concede al agente de IA la capacidad de modificar la base de datos de formas que el operador no puede supervisar ni controlar en tiempo real.",
     "body2": "Esta es una barrera de protección contra acciones autónomas de la IA. Habilítelo solo si tiene la intención de conceder ese poder al agente y acepta el riesgo asociado.",
+    "operatorOnlyPost": "es solo para el operador: Officer rechaza la solicitud de un agente incluso con el comando habilitado.",
     "body3Pre": "Si no está seguro, pulse",
     "body3Post": "- el comando seguirá desactivado.",
     "confirm": "Habilitar de todos modos"

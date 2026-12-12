@@ -3,8 +3,22 @@
     "title": "MCP access",
     "descriptionPre": "Controls which MCP commands the AI agent may invoke. Disabled commands return a “disabled in panel” notice to the agent and have no effect on the engine. Commands marked",
     "descriptionProtected": "protected",
-    "descriptionPost": "grant the agent write access and require explicit confirmation to enable. The MCP endpoint is served at",
+    "descriptionPost": "require explicit confirmation to enable. The MCP endpoint is served at",
     "descriptionEnd": "."
+  },
+  "filters": {
+    "search": "Search commands",
+    "searchPlaceholder": "Name or description",
+    "state": "State",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "protection": "Protection",
+    "protected": "Protected",
+    "notProtected": "Not protected",
+    "expandAll": "Expand all",
+    "collapseAll": "Collapse all",
+    "noMatching": "No matching commands",
+    "noMatchingHint": "No command matches the search and filters."
   },
   "table": {
     "on": "On",
@@ -15,7 +29,7 @@
       "on": "Controls whether agents can call the command through MCP.",
       "command": "The display title and the exact name agents use to call the command.",
       "description": "What the command lets the agent do.",
-      "flags": "Marks commands that change state, have extra safeguards, or are unavailable."
+      "flags": "Marks commands that are operator only, change state, have extra safeguards, or are unavailable."
     },
     "enableAriaLabel": "Enable {{name}}",
     "disabledNotice": "Disabled - returns a “disabled in panel” notice to the agent.",
@@ -34,6 +48,7 @@
     "body1Flag": "protective",
     "body1Post": ". Enabling it grants the AI agent the ability to change the database in ways the operator cannot supervise or control in real time.",
     "body2": "This is a protective barrier against autonomous AI actions. Only enable it if you intend to grant the agent that power and accept the associated risk.",
+    "operatorOnlyPost": "is operator only: Officer refuses it to an agent even when it is enabled.",
     "body3Pre": "If you are unsure, press",
     "body3Post": "- the command will remain disabled.",
     "confirm": "Enable anyway"
