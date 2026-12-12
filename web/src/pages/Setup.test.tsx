@@ -471,7 +471,7 @@ describe("Setup", () => {
       );
     });
 
-    it("links the intro video and the product pages", async () => {
+    it("links the intro video, the product pages and the articles", async () => {
       renderSetup();
 
       await heading(TITLES.welcome);
@@ -491,6 +491,22 @@ describe("Setup", () => {
         ],
         ["Video guides", "https://officer.openpit.dev/video-guides/?officer"],
         ["OpenPit website", "https://openpit.dev?officer"],
+        [
+          "Details",
+          "https://officer.openpit.dev/how-it-works/drop-copy/?officer",
+        ],
+        [
+          "Details",
+          "https://officer.openpit.dev/how-it-works/pre-trade-checks/?officer",
+        ],
+        [
+          "Details",
+          "https://officer.openpit.dev/how-it-works/rest-and-mcp/?officer",
+        ],
+        [
+          "Details",
+          "https://officer.openpit.dev/how-it-works/operator-journal/?officer",
+        ],
       ]);
     });
 
@@ -1438,6 +1454,26 @@ describe("Setup", () => {
     expect(
       screen.getByRole("link", { name: "Видео: что такое Pit Officer" }),
     ).toHaveAttribute("href", "https://www.youtube.com/watch?v=JxCHImpsmc4");
+    for (const [name, href] of [
+      [
+        "Подробнее Регистратор drop-copy",
+        "https://officer.openpit.dev/ru/how-it-works/drop-copy/?officer",
+      ],
+      [
+        "Подробнее Предторговый шлюз",
+        "https://officer.openpit.dev/ru/how-it-works/pre-trade-checks/?officer",
+      ],
+      [
+        "Подробнее REST и MCP",
+        "https://officer.openpit.dev/ru/how-it-works/rest-and-mcp/?officer",
+      ],
+      [
+        "Подробнее Операторский журнал",
+        "https://officer.openpit.dev/ru/how-it-works/operator-journal/?officer",
+      ],
+    ]) {
+      expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+    }
   });
 });
 

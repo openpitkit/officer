@@ -27,6 +27,7 @@ import type { SpotFundsLimitMode } from "@/api/types";
 import { ChoiceCards } from "@/components/ChoiceCards";
 import { useCan } from "@/framework";
 import { SPOT_FUNDS_LIMIT_MODES } from "@/framework/registries/vocabulary";
+import { articleLink } from "@/lib/siteLinks";
 
 const MODE_ICONS = {
   enforce: ShieldCheck,
@@ -34,6 +35,14 @@ const MODE_ICONS = {
   review_without_hold: ClipboardCheck,
   track_only: NotebookPen,
 };
+
+/** Where the article on the modes explains each one. */
+const MODE_SECTIONS = {
+  enforce: "check-funds",
+  review_with_hold: "review-with-hold",
+  review_without_hold: "review-without-hold",
+  track_only: "accounting-without-blocking",
+} as const;
 
 /** The Spot Funds mode choice shared by the policy dialog and first-run setup;
  *  not rendered while the host denies `limits.spot-funds-limit-mode.put`. */
@@ -50,7 +59,7 @@ export function SpotFundsModeCards({
   onChange: (mode: SpotFundsLimitMode) => void;
   disabled?: boolean;
 }) {
-  const { t } = useTranslation("policies");
+  const { t, i18n } = useTranslation("policies");
   const can = useCan();
   if (!can("limits.spot-funds-limit-mode.put")) {
     return null;
@@ -62,6 +71,11 @@ export function SpotFundsModeCards({
         value: mode,
         title: t(`spotFundsMode.modes.${mode}.title`),
         description: t(`spotFundsMode.modes.${mode}.description`),
+        detailsHref: articleLink(
+          i18n.language,
+          "fund-check-modes",
+          MODE_SECTIONS[mode],
+        ),
         icon: MODE_ICONS[mode],
       }))}
       value={value}

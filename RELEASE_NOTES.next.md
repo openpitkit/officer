@@ -218,7 +218,9 @@ marked "operator only".
 
 The About dialog and the welcome screen no longer link to the issue tracker and
 discussions. The "Order review" video now stands beside the choice of the funds
-limit mode, in the first setup and in the limit dialog.
+limit mode, in the first setup and in the limit dialog. The welcome screen and
+the choice of the funds limit mode now link to the site's "How it works"
+articles, in the panel's language.
 
 ## Custom hosts and web clients
 

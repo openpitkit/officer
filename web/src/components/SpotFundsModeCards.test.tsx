@@ -49,6 +49,65 @@ describe("SpotFundsModeCards", () => {
     ).toBeVisible();
   });
 
+  it.each([
+    {
+      language: "en",
+      links: [
+        [
+          "Details Check funds",
+          "https://officer.openpit.dev/how-it-works/fund-check-modes/?officer#check-funds",
+        ],
+        [
+          "Details Review with hold",
+          "https://officer.openpit.dev/how-it-works/fund-check-modes/?officer#review-with-hold",
+        ],
+        [
+          "Details Review without hold",
+          "https://officer.openpit.dev/how-it-works/fund-check-modes/?officer#review-without-hold",
+        ],
+        [
+          "Details Accounting without blocking",
+          "https://officer.openpit.dev/how-it-works/fund-check-modes/?officer#accounting-without-blocking",
+        ],
+      ],
+    },
+    {
+      language: "ru",
+      links: [
+        [
+          "Подробнее Проверять средства",
+          "https://officer.openpit.dev/ru/how-it-works/fund-check-modes/?officer#check-funds",
+        ],
+        [
+          "Подробнее Ревью с удержанием",
+          "https://officer.openpit.dev/ru/how-it-works/fund-check-modes/?officer#review-with-hold",
+        ],
+        [
+          "Подробнее Ревью без удержания",
+          "https://officer.openpit.dev/ru/how-it-works/fund-check-modes/?officer#review-without-hold",
+        ],
+        [
+          "Подробнее Учёт без блокировок",
+          "https://officer.openpit.dev/ru/how-it-works/fund-check-modes/?officer#accounting-without-blocking",
+        ],
+      ],
+    },
+  ])(
+    "links each mode to its own section of the article in $language",
+    async ({ language, links }) => {
+      await i18n.changeLanguage(language);
+      renderCards();
+
+      expect(screen.getAllByRole("link")).toHaveLength(links.length);
+      for (const [name, href] of links) {
+        expect(screen.getByRole("link", { name })).toHaveAttribute(
+          "href",
+          href,
+        );
+      }
+    },
+  );
+
   it("renders no change control when limits.spot-funds-limit-mode.put is denied", () => {
     renderCards({
       can: (routeId) => routeId !== "limits.spot-funds-limit-mode.put",

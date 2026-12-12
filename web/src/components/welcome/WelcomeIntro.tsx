@@ -16,17 +16,28 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import { ShieldCheck, TerminalSquare } from "lucide-react";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 
+import { DetailsLink } from "@/components/DetailsLink";
 import { ProductLinks } from "@/components/ProductLinks";
 import { Section } from "@/components/welcome/Section";
+import { articleLink } from "@/lib/siteLinks";
+
+const USE_CASES = [
+  { key: "dropCopy", article: "drop-copy" },
+  { key: "preTrade", article: "pre-trade-checks" },
+  { key: "surfaces", article: "rest-and-mcp" },
+  { key: "operations", article: "operator-journal" },
+] as const;
 
 /**
  * What Officer is, with links to its website, guides and the OpenPit engine,
- * then the ways it can be used.
+ * then the ways it can be used, each with the article that explains it.
  */
 export function WelcomeIntro() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const id = useId();
 
   return (
     <>
@@ -37,17 +48,22 @@ export function WelcomeIntro() {
 
       <Section icon={TerminalSquare} label={t("welcome.sections.uses")}>
         <div className="grid gap-2 sm:grid-cols-2">
-          {["dropCopy", "preTrade", "surfaces", "operations"].map((item) => (
+          {USE_CASES.map(({ key, article }) => (
             <div
-              key={item}
-              className="rounded-card border border-border bg-surface-2 p-3"
+              key={key}
+              className="flex flex-col gap-1 rounded-card border border-border bg-surface-2 p-3"
             >
-              <div className="text-xs font-bold text-text">
-                {t(`welcome.useCases.${item}.title`)}
+              <div
+                id={`${id}-${key}-title`}
+                className="text-xs font-bold text-text"
+              >
+                {t(`welcome.useCases.${key}.title`)}
               </div>
-              <p className="mt-1 text-xs">
-                {t(`welcome.useCases.${item}.copy`)}
-              </p>
+              <p className="text-xs">{t(`welcome.useCases.${key}.copy`)}</p>
+              <DetailsLink
+                href={articleLink(i18n.language, article)}
+                titleId={`${id}-${key}-title`}
+              />
             </div>
           ))}
         </div>

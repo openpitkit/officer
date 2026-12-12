@@ -16,19 +16,29 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import { ExternalLink } from "lucide-react";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { PolicyCatalogEntry } from "@/framework/registries/vocabulary";
-
-/** Opens the selected policy's own wiki section without selecting the tile. */
-export function PolicyWikiLink({ entry }: { entry: PolicyCatalogEntry }) {
+/** Opens the page that explains one thing, such as a policy or a mode. */
+export function DetailsLink({
+  href,
+  titleId,
+}: {
+  href: string;
+  /** The id of the thing's title, which then follows the link's own text in
+   *  its accessible name and tells it from the links beside it. */
+  titleId?: string;
+}) {
   const { t } = useTranslation("policies");
+  const id = useId();
   return (
     <a
-      href={entry.wikiUrl}
+      id={id}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
+      aria-labelledby={titleId === undefined ? undefined : `${id} ${titleId}`}
+      className="inline-flex w-fit items-center gap-1 text-xs text-accent hover:underline"
     >
       {t("wikiDetails")}
       <ExternalLink className="h-3 w-3" />

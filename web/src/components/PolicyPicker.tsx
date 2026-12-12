@@ -21,7 +21,7 @@ import { useTranslation } from "react-i18next";
 
 import { SelectionTile } from "@/components/SelectionTile";
 import { Button } from "@/components/ui/button";
-import { PolicyWikiLink } from "@/components/PolicyWikiLink";
+import { DetailsLink } from "@/components/DetailsLink";
 import { PolicyVideoButton } from "@/components/PolicyVideoButton";
 import {
   getPolicies,
@@ -104,7 +104,7 @@ export function PolicyPicker({
               onSelect={() => onSelect(policy)}
             >
               <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2">
-                <PolicyWikiLink entry={entry} />
+                <DetailsLink href={entry.wikiUrl} />
                 <PolicyVideoButton policy={policy} size="link" />
               </div>
             </SelectionTile>

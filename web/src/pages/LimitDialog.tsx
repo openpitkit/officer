@@ -71,7 +71,7 @@ import { HeldQuoteWarning } from "@/components/HeldQuoteWarning";
 import { ErrorBanner } from "@/components/PageStates";
 import { SpotFundsModeCards } from "@/components/SpotFundsModeCards";
 import { PolicyPicker } from "@/components/PolicyPicker";
-import { PolicyWikiLink } from "@/components/PolicyWikiLink";
+import { DetailsLink } from "@/components/DetailsLink";
 import { PolicyVideoButton } from "@/components/PolicyVideoButton";
 import { VideoGuideButton } from "@/components/video/VideoGuideButton";
 import { accountScope } from "@/lib/accountScope";
@@ -635,7 +635,7 @@ export function LimitDialog({
                           {policyCatalogLabel(t, form.policy)}
                         </p>
                         {catalogEntry && (
-                          <PolicyWikiLink entry={catalogEntry} />
+                          <DetailsLink href={catalogEntry.wikiUrl} />
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-1">

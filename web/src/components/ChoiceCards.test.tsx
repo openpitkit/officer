@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Cloud, HardDrive, Server } from "lucide-react";
 import { useState } from "react";
@@ -198,5 +198,49 @@ describe("ChoiceCards", () => {
 
     expect(onChange).not.toHaveBeenCalled();
     expect(radio("This computer")).toBeChecked();
+  });
+
+  describe("with pages that explain the options", () => {
+    const [local, server, cloud] = OPTIONS;
+    const LINKED: readonly ChoiceCard<Place>[] = [
+      local,
+      { ...server, detailsHref: "https://example.com/server" },
+      { ...cloud, detailsHref: "https://example.com/cloud" },
+    ];
+
+    it("links only the cards that have one, each named after its card", () => {
+      renderChoice({ options: LINKED });
+
+      expect(screen.getAllByRole("link")).toHaveLength(2);
+      expect(
+        screen.getByRole("link", { name: "Details A server" }),
+      ).toHaveAttribute("href", "https://example.com/server");
+      expect(
+        screen.getByRole("link", { name: "Details The cloud" }),
+      ).toHaveAttribute("href", "https://example.com/cloud");
+    });
+
+    it("selects nothing when a link is clicked", () => {
+      const { onChange } = renderChoice({ options: LINKED });
+
+      // Not user-event: it forwards any click inside a label to the label's
+      // control, while a browser leaves out a click on a link.
+      fireEvent.click(screen.getByRole("link", { name: "Details The cloud" }));
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(radio("This computer")).toBeChecked();
+    });
+
+    it("keeps the links of a disabled choice undimmed", () => {
+      renderChoice({ options: LINKED, disabled: true });
+
+      const link = screen.getByRole("link", { name: "Details The cloud" });
+      expect(link).toHaveAttribute("href", "https://example.com/cloud");
+      expect(link.closest(".opacity-50")).toBeNull();
+      for (const text of ["The cloud", "Keeps the files with a provider."]) {
+        expect(screen.getByText(text).closest(".opacity-50")).not.toBeNull();
+      }
+      expect(radio("This computer").parentElement).toHaveClass("opacity-50");
+    });
   });
 });

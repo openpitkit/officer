@@ -15,6 +15,8 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { DEFAULT_LOCALE } from "@/i18n/locales";
+
 const SITES = {
   officer: "https://officer.openpit.dev",
   openpit: "https://openpit.dev",
@@ -40,4 +42,32 @@ export function siteLink(
   const marker = suffix.includes("?") ? "&officer" : "?officer";
   const hash = fragment === undefined ? "" : `#${fragment}`;
   return `${SITES[site]}${suffix}${marker}${hash}`;
+}
+
+type ArticleSlug =
+  | "drop-copy"
+  | "fund-check-modes"
+  | "operator-journal"
+  | "pre-trade-checks"
+  | "rest-and-mcp";
+
+/** The sections of `fund-check-modes`, one per funds mode. */
+type ArticleSection =
+  | "accounting-without-blocking"
+  | "check-funds"
+  | "review-with-hold"
+  | "review-without-hold";
+
+/**
+ * Builds the address of a "How it works" article of the Officer site in
+ * `language`, a panel locale code: the site spells them the same way and
+ * serves the default locale without a prefix.
+ */
+export function articleLink(
+  language: string,
+  slug: ArticleSlug,
+  section?: ArticleSection,
+): string {
+  const prefix = language === DEFAULT_LOCALE ? "" : `/${language}`;
+  return siteLink("officer", `${prefix}/how-it-works/${slug}/`, section);
 }

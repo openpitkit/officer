@@ -17,7 +17,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { siteLink } from "@/lib/siteLinks";
+import { articleLink, siteLink } from "@/lib/siteLinks";
 
 describe("siteLink", () => {
   it("marks site roots without adding a slash", () => {
@@ -67,6 +67,51 @@ describe("siteLink", () => {
     (path) => {
       expect(() => siteLink("officer", path)).toThrow(
         new TypeError('Site link path must start with "/" and contain no "#"'),
+      );
+    },
+  );
+});
+
+describe("articleLink", () => {
+  it.each([
+    {
+      language: "en",
+      article: "https://officer.openpit.dev/how-it-works/drop-copy/?officer",
+      section:
+        "https://officer.openpit.dev/how-it-works/fund-check-modes/?officer#check-funds",
+    },
+    {
+      language: "ru",
+      article: "https://officer.openpit.dev/ru/how-it-works/drop-copy/?officer",
+      section:
+        "https://officer.openpit.dev/ru/how-it-works/fund-check-modes/?officer#check-funds",
+    },
+    {
+      language: "zh-CN",
+      article:
+        "https://officer.openpit.dev/zh-CN/how-it-works/drop-copy/?officer",
+      section:
+        "https://officer.openpit.dev/zh-CN/how-it-works/fund-check-modes/?officer#check-funds",
+    },
+    {
+      language: "es",
+      article: "https://officer.openpit.dev/es/how-it-works/drop-copy/?officer",
+      section:
+        "https://officer.openpit.dev/es/how-it-works/fund-check-modes/?officer#check-funds",
+    },
+    {
+      language: "pt-BR",
+      article:
+        "https://officer.openpit.dev/pt-BR/how-it-works/drop-copy/?officer",
+      section:
+        "https://officer.openpit.dev/pt-BR/how-it-works/fund-check-modes/?officer#check-funds",
+    },
+  ])(
+    "addresses an article and its section in $language",
+    ({ language, article, section }) => {
+      expect(articleLink(language, "drop-copy")).toBe(article);
+      expect(articleLink(language, "fund-check-modes", "check-funds")).toBe(
+        section,
       );
     },
   );
