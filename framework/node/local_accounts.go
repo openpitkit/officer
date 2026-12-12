@@ -380,6 +380,10 @@ func (n *localNode) SetAccountBlocked(
 		return fmt.Errorf("account %q is already blocked by typed cause %q; unblock it before applying an operator reason: %w", account, previous.BlockCode, domain.ErrConflict)
 	}
 	if previous.Archived {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ctx = context.WithoutCancel(ctx)
 		if err := n.realm.SetAccountBlocked(ctx, account, blocked, reason); err != nil {
 			return fmt.Errorf("set account blocked: %w", err)
 		}
@@ -1048,6 +1052,10 @@ func (n *localNode) SetAccountNotes(
 		return domain.ErrNotFound
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx)
 	if err := n.realm.SetAccountNotes(ctx, account, notes); err != nil {
 		return fmt.Errorf("set account notes: %w", err)
 	}
@@ -1100,6 +1108,10 @@ func (n *localNode) UpdateAccount(
 				fmt.Errorf("rename account %q: %w", prev.Code, err)
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return domain.Account{}, err
+	}
+	ctx = context.WithoutCancel(ctx)
 	updated, err := n.realm.UpdateAccount(ctx, oldCode, account)
 	if err != nil {
 		return domain.Account{}, fmt.Errorf("update account: %w", err)

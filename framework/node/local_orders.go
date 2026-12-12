@@ -1870,6 +1870,10 @@ func (n *localNode) publishMissingAsset(
 	}); err != nil && !errors.Is(err, domain.ErrAlreadyExists) {
 		return fmt.Errorf("create auto-created asset class: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx)
 	asset, err := n.realm.CreateAsset(ctx, domain.Asset{
 		Code:       code,
 		AssetClass: autoCreatedAssetClassCode,

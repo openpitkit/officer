@@ -57,6 +57,10 @@ func (n *localNode) CreateGroup(
 	eng := n.currentEngine()
 	resolver := eng
 
+	if err := ctx.Err(); err != nil {
+		return domain.AccountGroup{}, err
+	}
+	ctx = context.WithoutCancel(ctx)
 	created, err := n.realm.CreateGroup(ctx, group)
 	if err != nil {
 		return domain.AccountGroup{}, fmt.Errorf("create group: %w", err)
@@ -217,9 +221,12 @@ func (n *localNode) SetGroupNotes(
 	if err != nil {
 		return fmt.Errorf("ensure group for set notes: %w", err)
 	}
-	if created {
-		ctx = context.WithoutCancel(ctx)
+	if !created {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
+	ctx = context.WithoutCancel(ctx)
 
 	if err := n.realm.SetGroupNotes(ctx, code, notes); err != nil {
 		return fmt.Errorf("set group notes: %w", err)
@@ -264,6 +271,10 @@ func (n *localNode) UpdateGroup(
 		return domain.AccountGroup{},
 			fmt.Errorf("group %q: %w", oldCode, domain.ErrNotFound)
 	}
+	if err := ctx.Err(); err != nil {
+		return domain.AccountGroup{}, err
+	}
+	ctx = context.WithoutCancel(ctx)
 	updated, err := n.realm.UpdateGroup(ctx, oldCode, group)
 	if err != nil {
 		return domain.AccountGroup{}, fmt.Errorf("update group: %w", err)
@@ -518,6 +529,10 @@ func (n *localNode) ensureGroupRegisteredLocked(
 	if ok {
 		return group, false, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return domain.AccountGroup{}, false, err
+	}
+	ctx = context.WithoutCancel(ctx)
 	group, err = n.realm.CreateGroup(ctx, domain.AccountGroup{Code: code})
 	if err != nil {
 		return domain.AccountGroup{}, false, err

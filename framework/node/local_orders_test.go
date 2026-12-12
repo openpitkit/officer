@@ -3801,11 +3801,14 @@ func TestLocalNode_AutoCreatedAssetAuditSurvivesRequestCancellation(t *testing.T
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	eng := newFakeEngine()
-	eng.afterAssetResolverAdd = cancel
 	n, _ := newTestNode(t, eng)
+	eng.afterAssetResolverAdd = cancel
 	var fatalErr error
 	n.fatal = func(err error) { fatalErr = err }
 
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("request cancelled before mutation: %v", err)
+	}
 	if _, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{
 		Code:     "asset-audit-cancel",
 		Currency: "GOLD",

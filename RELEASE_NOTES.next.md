@@ -23,12 +23,13 @@ The balance list no longer fails when an archived account still holds a position
 in an asset with a quote feed: the position keeps its unrealized P&L.
 
 A client that disconnects right after its change was saved no longer leaves it
-half done. The change keeps its audit record. A position limit or a P&L bound
-takes effect, where it used to be undone and the counters of the rate limits
-started again from zero. A new account gets its initial settings, a trading
-connection keeps the account's access in single-account mode, a manual price
-reaches the running market data, and an alert reaches the panel with its
-delivery recorded.
+half done. The change keeps its audit record. The engine knows a renamed
+account or group by its new code at once, where it used to keep the old one
+until a restart. A position limit or a P&L bound takes effect, where it used to
+be undone and the counters of the rate limits started again from zero. A new
+account gets its initial settings, a trading connection keeps the account's
+access in single-account mode, a manual price reaches the running market data,
+and an alert reaches the panel with its delivery recorded.
 
 ## Short sales
 

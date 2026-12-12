@@ -59,6 +59,10 @@ func (n *localNode) CreateAsset(
 	defer n.endLiveIdentityPublication()
 
 	resolver := n.currentEngine()
+	if err := ctx.Err(); err != nil {
+		return domain.Asset{}, err
+	}
+	ctx = context.WithoutCancel(ctx)
 	created, err := n.realm.CreateAsset(ctx, asset)
 	if err != nil {
 		return domain.Asset{}, fmt.Errorf("create asset: %w", err)
@@ -117,6 +121,10 @@ func (n *localNode) UpdateAsset(
 	}
 	defer n.endMutation()
 
+	if err := ctx.Err(); err != nil {
+		return domain.Asset{}, err
+	}
+	ctx = context.WithoutCancel(ctx)
 	updated, err := n.realm.UpdateAsset(ctx, oldCode, asset)
 	if err != nil {
 		return domain.Asset{}, fmt.Errorf("update asset: %w", err)

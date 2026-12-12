@@ -20,6 +20,7 @@ package node
 import (
 	"context"
 	"errors"
+	"maps"
 	"reflect"
 	"testing"
 
@@ -32,6 +33,7 @@ import (
 type cancelMutationRealm struct {
 	store.RealmStore
 	operation   string
+	readsLeft   int
 	cancel      context.CancelFunc
 	committed   bool
 	auditCaller domain.Caller
@@ -43,6 +45,72 @@ func (r *cancelMutationRealm) afterCommit(operation string, err error) {
 		r.committed = true
 		r.cancel()
 	}
+}
+
+func (r *cancelMutationRealm) afterRead(operation string) {
+	if r.operation == operation {
+		r.readsLeft--
+		if r.readsLeft <= 0 {
+			r.cancel()
+		}
+	}
+}
+
+func (r *cancelMutationRealm) GetAccount(ctx context.Context, code domain.AccountID) (domain.Account, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Account{}, false, err
+	}
+	value, found, err := r.RealmStore.GetAccount(ctx, code)
+	if err == nil {
+		r.afterRead("GetAccount")
+	}
+	return value, found, err
+}
+
+func (r *cancelMutationRealm) GetGroup(ctx context.Context, code string) (domain.AccountGroup, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.AccountGroup{}, false, err
+	}
+	value, found, err := r.RealmStore.GetGroup(ctx, code)
+	if err == nil {
+		r.afterRead("GetGroup")
+	}
+	return value, found, err
+}
+
+func (r *cancelMutationRealm) GetAsset(ctx context.Context, code string) (domain.Asset, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Asset{}, false, err
+	}
+	value, found, err := r.RealmStore.GetAsset(ctx, code)
+	if err == nil {
+		r.afterRead("GetAsset")
+	}
+	return value, found, err
+}
+
+func (r *cancelMutationRealm) CreateAsset(ctx context.Context, asset domain.Asset) (domain.Asset, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Asset{}, err
+	}
+	value, err := r.RealmStore.CreateAsset(ctx, asset)
+	r.afterCommit("CreateAsset", err)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return value, err
+}
+
+func (r *cancelMutationRealm) SetAccountBlocked(ctx context.Context, code domain.AccountID, blocked bool, reason string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := r.RealmStore.SetAccountBlocked(ctx, code, blocked, reason)
+	r.afterCommit("SetAccountBlocked", err)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return err
 }
 
 func (r *cancelMutationRealm) CreateAccount(ctx context.Context, account domain.Account) (domain.Account, error) {
@@ -57,6 +125,9 @@ func (r *cancelMutationRealm) CreateGroup(ctx context.Context, group domain.Acco
 	}
 	value, err := r.RealmStore.CreateGroup(ctx, group)
 	r.afterCommit("CreateGroup", err)
+	if err == nil {
+		err = ctx.Err()
+	}
 	return value, err
 }
 
@@ -66,6 +137,9 @@ func (r *cancelMutationRealm) UpdateGroup(ctx context.Context, oldCode string, g
 	}
 	value, err := r.RealmStore.UpdateGroup(ctx, oldCode, group)
 	r.afterCommit("UpdateGroup", err)
+	if err == nil {
+		err = ctx.Err()
+	}
 	return value, err
 }
 
@@ -75,6 +149,9 @@ func (r *cancelMutationRealm) UpdateAccount(ctx context.Context, oldCode domain.
 	}
 	value, err := r.RealmStore.UpdateAccount(ctx, oldCode, account)
 	r.afterCommit("UpdateAccount", err)
+	if err == nil {
+		err = ctx.Err()
+	}
 	return value, err
 }
 
@@ -84,6 +161,9 @@ func (r *cancelMutationRealm) SetGroupNotes(ctx context.Context, code, notes str
 	}
 	err := r.RealmStore.SetGroupNotes(ctx, code, notes)
 	r.afterCommit("SetGroupNotes", err)
+	if err == nil {
+		err = ctx.Err()
+	}
 	return err
 }
 
@@ -286,6 +366,9 @@ func (r *cancelMutationRealm) UpdateAsset(ctx context.Context, oldCode string, a
 	}
 	value, err := r.RealmStore.UpdateAsset(ctx, oldCode, asset)
 	r.afterCommit("UpdateAsset", err)
+	if err == nil {
+		err = ctx.Err()
+	}
 	return value, err
 }
 
@@ -322,6 +405,9 @@ func (r *cancelMutationRealm) SetAccountNotes(ctx context.Context, account domai
 	}
 	err := r.RealmStore.SetAccountNotes(ctx, account, notes)
 	r.afterCommit("SetAccountNotes", err)
+	if err == nil {
+		err = ctx.Err()
+	}
 	return err
 }
 
@@ -377,6 +463,9 @@ func TestLocalNode_MutationAuditSurvivesRequestCancellation(t *testing.T) {
 		{"SetTradingConnectionFeeAccount", domain.AuditActionSetTrading},
 		{"RemoveTradingAccess", domain.AuditActionSetTrading},
 		{"UpdateAsset", domain.AuditActionUpdateAsset},
+		{"CreateAsset", domain.AuditActionCreateAsset},
+		{"SetAccountBlocked", domain.AuditActionBlock},
+		{"SetGroupNotes", domain.AuditActionSetGroupNotes},
 		{"CreateAssetClass", domain.AuditActionCreateAssetClass},
 		{"UpdateAssetClass", domain.AuditActionUpdateAssetClass},
 		{"DeleteAssetClass", domain.AuditActionDeleteAssetClass},
@@ -402,6 +491,15 @@ func TestLocalNode_MutationAuditSurvivesRequestCancellation(t *testing.T) {
 			bindMemoryTradingProviders(t, realm.RealmStore.(*memoryRealm).store, map[string]bool{domain.TradingProviderAlpaca: false})
 			background := context.Background()
 			if _, err := n.CreateAccount(background, NewMutationKey(), domain.Account{Code: "account"}, testCaller, domain.MissingAssetReject); err != nil {
+				t.Fatal(err)
+			}
+			if operation == "SetAccountBlocked" {
+				n.build = fakeBuild(newFakeEngine(), &engine.Snapshot{})
+				if _, err := n.SetAccountArchived(background, NewMutationKey(), "account", AccountStatusChange{Archived: true}, testCaller); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := n.CreateGroup(background, NewMutationKey(), domain.AccountGroup{Code: "desk"}, testCaller, domain.MissingAssetReject); err != nil {
 				t.Fatal(err)
 			}
 			instance, err := realm.CreateMarketDataInstance(background, domain.MarketDataInstance{Provider: domain.MarketDataProviderBYO, Label: "quotes", Enabled: true})
@@ -476,6 +574,12 @@ func TestLocalNode_MutationAuditSurvivesRequestCancellation(t *testing.T) {
 				mutationErr = n.RemoveTradingAccess(ctx, NewMutationKey(), connection.ExternalID, "account", "", false, testCaller)
 			case "UpdateAsset":
 				_, mutationErr = n.UpdateAsset(ctx, NewMutationKey(), "AAPL", domain.Asset{Code: "AAPL", Title: "Apple"}, testCaller)
+			case "CreateAsset":
+				_, mutationErr = n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
+			case "SetAccountBlocked":
+				mutationErr = n.SetAccountBlocked(ctx, NewMutationKey(), "account", true, "reason", domain.MissingAccountReject, testCaller)
+			case "SetGroupNotes":
+				mutationErr = n.SetGroupNotes(ctx, NewMutationKey(), "desk", "changed", testCaller)
 			case "CreateAssetClass":
 				_, mutationErr = n.CreateAssetClass(ctx, NewMutationKey(), class, testCaller)
 			case "UpdateAssetClass":
@@ -498,6 +602,33 @@ func TestLocalNode_MutationAuditSurvivesRequestCancellation(t *testing.T) {
 			if mutationErr != nil {
 				t.Errorf("committed mutation: %v", mutationErr)
 			}
+			switch operation {
+			case "UpdateAsset", "CreateAsset":
+				code, title := "AAPL", "Apple"
+				if operation == "CreateAsset" {
+					code, title = "GOLD", ""
+				}
+				asset, found, err := realm.RealmStore.GetAsset(background, code)
+				eng := n.currentEngine().(*fakeEngine)
+				if err != nil || !found || asset.Title != title || eng.assetResolverIDs[code] != asset.EngineAssetID {
+					t.Fatalf("stored asset=%+v found=%v err=%v resolver=%v", asset, found, err, eng.assetResolverIDs)
+				}
+			case "SetAccountNotes", "SetAccountBlocked":
+				account, found, err := realm.RealmStore.GetAccount(background, "account")
+				if err != nil || !found || (operation == "SetAccountNotes" && account.Notes != "changed") || (operation == "SetAccountBlocked" && (!account.Archived || !account.Blocked || account.BlockReason != "reason")) {
+					t.Fatalf("stored account=%+v found=%v err=%v", account, found, err)
+				}
+				if operation == "SetAccountBlocked" {
+					if _, exists := n.currentEngine().(*fakeEngine).accountResolverIDs["account"]; exists {
+						t.Fatal("archived account entered the engine")
+					}
+				}
+			case "SetGroupNotes":
+				group, found, err := realm.RealmStore.GetGroup(background, "desk")
+				if err != nil || !found || group.Notes != "changed" {
+					t.Fatalf("stored group=%+v found=%v err=%v", group, found, err)
+				}
+			}
 			rows, err := n.ListAudit(background, 100)
 			if err != nil {
 				t.Fatal(err)
@@ -507,6 +638,12 @@ func TestLocalNode_MutationAuditSurvivesRequestCancellation(t *testing.T) {
 			}
 			if rows[0].Action != tc.action {
 				t.Fatalf("audit action = %s, want %s", rows[0].Action, tc.action)
+			}
+			if (operation == "UpdateAsset" && rows[0].Asset != "AAPL") ||
+				(operation == "CreateAsset" && rows[0].Asset != "GOLD") ||
+				((operation == "SetAccountBlocked" || operation == "SetAccountNotes") && rows[0].Account != "account") ||
+				(operation == "SetGroupNotes" && rows[0].Group != "desk") {
+				t.Fatalf("audit identity = %+v", rows[0])
 			}
 			if realm.auditCaller != testCaller {
 				t.Fatalf("context caller = %+v, want %+v", realm.auditCaller, testCaller)
@@ -538,6 +675,110 @@ func TestLocalNode_CancelledMutationWritesNothing(t *testing.T) {
 	rows, err := n.ListAudit(context.Background(), 100)
 	if err != nil || len(rows) != len(before) {
 		t.Fatalf("cancelled mutation wrote audit: rows %d, err %v", len(rows), err)
+	}
+	for _, tc := range []struct {
+		name      string
+		lastRead  string
+		readsLeft int
+	}{
+		{"UpdateAccount", "GetAccount", 1},
+		{"UpdateGroup", "GetGroup", 1},
+		{"CreateGroup", "", 0},
+		{"CreateGroupCurrency", "GetAsset", 1},
+		{"EnsureGroup", "GetGroup", 1},
+		{"CreateAsset", "", 0},
+		{"PublishMissingAsset", "CreateAssetClass", 0},
+		{"UpdateAsset", "", 0},
+		{"ArchivedAccountBlock", "GetAccount", 3},
+		{"SetAccountNotes", "GetAccount", 1},
+		{"SetGroupNotes", "GetGroup", 1},
+	} {
+		for _, afterRead := range []bool{false, true} {
+			if afterRead && tc.lastRead == "" {
+				continue
+			}
+			phase := "before"
+			if afterRead {
+				phase = "after last read"
+			}
+			t.Run(tc.name+"/"+phase, func(t *testing.T) {
+				background := context.Background()
+				n, inner := newTestNode(t, newFakeEngine())
+				if _, err := n.CreateAccount(background, NewMutationKey(), domain.Account{Code: "existing"}, testCaller, domain.MissingAssetReject); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := n.CreateGroup(background, NewMutationKey(), domain.AccountGroup{Code: "existing"}, testCaller, domain.MissingAssetReject); err != nil {
+					t.Fatal(err)
+				}
+				if tc.name == "ArchivedAccountBlock" {
+					n.build = fakeBuild(newFakeEngine(), &engine.Snapshot{})
+					if _, err := n.SetAccountArchived(background, NewMutationKey(), "existing", AccountStatusChange{Archived: true}, testCaller); err != nil {
+						t.Fatal(err)
+					}
+				}
+				eng := n.currentEngine().(*fakeEngine)
+				snapshot := func() []any {
+					accounts, accountErr := inner.ListAccounts(background)
+					groups, groupErr := inner.ListGroups(background)
+					assets, assetErr := inner.ListAssets(background)
+					audit, auditErr := n.ListAudit(background, 100)
+					if err := errors.Join(accountErr, groupErr, assetErr, auditErr); err != nil {
+						t.Fatal(err)
+					}
+					return []any{accounts, groups, assets, audit,
+						maps.Clone(eng.accountResolverIDs), maps.Clone(eng.groupResolverIDs), maps.Clone(eng.assetResolverIDs),
+						maps.Clone(eng.knownAccounts), maps.Clone(eng.knownGroups), maps.Clone(eng.knownAssets)}
+				}
+				before := snapshot()
+				ctx, cancel := context.WithCancel(background)
+				defer cancel()
+				realm := &cancelMutationRealm{RealmStore: inner, cancel: cancel, readsLeft: tc.readsLeft}
+				n.realm = realm
+				if afterRead {
+					realm.operation = tc.lastRead
+				} else {
+					cancel()
+				}
+				var err error
+				switch tc.name {
+				case "UpdateAccount":
+					_, err = n.UpdateAccount(ctx, NewMutationKey(), "existing", domain.Account{Code: "renamed"}, testCaller)
+				case "UpdateGroup":
+					_, err = n.UpdateGroup(ctx, NewMutationKey(), "existing", domain.AccountGroup{Code: "renamed"}, testCaller)
+				case "CreateGroup", "CreateGroupCurrency":
+					group := domain.AccountGroup{Code: "new"}
+					if tc.name == "CreateGroupCurrency" {
+						group.Currency = "USD"
+					}
+					_, err = n.CreateGroup(ctx, NewMutationKey(), group, testCaller, domain.MissingAssetReject)
+				case "EnsureGroup":
+					err = n.SetGroupNotes(ctx, NewMutationKey(), "new", "note", testCaller)
+				case "CreateAsset":
+					_, err = n.CreateAsset(ctx, NewMutationKey(), domain.Asset{Code: "GOLD"}, testCaller)
+				case "PublishMissingAsset":
+					err = n.SetAccountCurrency(ctx, NewMutationKey(), "existing", "GOLD", testCaller, domain.MissingAssetCreate)
+				case "UpdateAsset":
+					_, err = n.UpdateAsset(ctx, NewMutationKey(), "AAPL", domain.Asset{Code: "AAPL", Title: "changed"}, testCaller)
+				case "ArchivedAccountBlock":
+					err = n.SetAccountBlocked(ctx, NewMutationKey(), "existing", true, "reason", domain.MissingAccountReject, testCaller)
+				case "SetAccountNotes":
+					err = n.SetAccountNotes(ctx, NewMutationKey(), "existing", "changed", testCaller)
+				case "SetGroupNotes":
+					err = n.SetGroupNotes(ctx, NewMutationKey(), "existing", "changed", testCaller)
+				}
+				if !errors.Is(err, context.Canceled) || ctx.Err() == nil {
+					t.Errorf("cancelled mutation = %v, request = %v", err, ctx.Err())
+				}
+				if after := snapshot(); !reflect.DeepEqual(before, after) {
+					t.Errorf("cancelled mutation changed store, engine or audit: before=%+v after=%+v", before, after)
+				}
+				if afterRead && tc.name == "PublishMissingAsset" {
+					if _, found, err := inner.GetAssetClass(background, autoCreatedAssetClassCode); err != nil || !found {
+						t.Fatalf("asset class found=%v err=%v", found, err)
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -641,6 +882,10 @@ func TestLocalNode_EnsuredGroupSurvivesRequestCancellation(t *testing.T) {
 			if operation == "block" && !group.Blocked {
 				t.Fatal("group not blocked")
 			}
+			eng := n.currentEngine().(*fakeEngine)
+			if eng.groupResolverIDs[group.Code] != group.EngineGroupID {
+				t.Fatalf("group resolver=%v, stored=%+v", eng.groupResolverIDs, group)
+			}
 			if operation == "membership" {
 				assertFakeAccountGroup(t, n.currentEngine().(*fakeEngine), "member", "created-group")
 			}
@@ -652,8 +897,99 @@ func TestLocalNode_EnsuredGroupSurvivesRequestCancellation(t *testing.T) {
 	}
 }
 
+func TestLocalNode_CreateGroupRuntimeSurvivesRequestCancellation(t *testing.T) {
+	eng := newFakeEngine()
+	n, inner := newTestNode(t, eng)
+	ctx, cancel := context.WithCancel(auth.ContextWithCaller(context.Background(), testCaller))
+	defer cancel()
+	realm := &cancelMutationRealm{RealmStore: inner, operation: "CreateGroup", cancel: cancel}
+	n.realm = realm
+	created, err := n.CreateGroup(ctx, NewMutationKey(), domain.AccountGroup{
+		Code: "desk", Currency: "USD", Blocked: true, BlockReason: "operator",
+	}, testCaller, domain.MissingAssetReject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !realm.committed || ctx.Err() == nil {
+		t.Fatal("group store did not cancel request after commit")
+	}
+	stored, found, err := inner.GetGroup(context.Background(), created.Code)
+	if err != nil || !found || stored != created || eng.groupResolverIDs[created.Code] != created.EngineGroupID {
+		t.Fatalf("stored group=%+v created=%+v found=%v err=%v resolver=%v", stored, created, found, err, eng.groupResolverIDs)
+	}
+	rows, err := n.ListAudit(context.Background(), 1)
+	if err != nil || len(rows) != 1 || rows[0].Action != domain.AuditActionCreateGroup || rows[0].Group != created.Code || realm.auditCaller != testCaller {
+		t.Fatalf("create group audit=%+v err=%v caller=%+v", rows, err, realm.auditCaller)
+	}
+	if _, err := n.CreateAccount(context.WithoutCancel(ctx), NewMutationKey(), domain.Account{Code: "member", GroupCode: created.Code}, testCaller, domain.MissingAssetReject); err != nil {
+		t.Fatal(err)
+	}
+	assertFakeAccountGroup(t, eng, "member", created.Code)
+	assertFakeOrderBlock(t, eng, "member", true, "operator")
+	if err := n.SetGroupBlocked(context.WithoutCancel(ctx), NewMutationKey(), created.Code, false, "", testCaller); err != nil {
+		t.Fatal(err)
+	}
+	assertFakeEffectiveCurrency(t, eng, "member", "USD")
+}
+
+func TestLocalNode_AutoCreatedAccountSurvivesRequestCancellation(t *testing.T) {
+	eng := newFakeEngine()
+	n, inner := newTestNode(t, eng)
+	ctx, cancel := context.WithCancel(auth.ContextWithCaller(context.Background(), testCaller))
+	defer cancel()
+	realm := &cancelMutationRealm{RealmStore: inner, operation: "CreateAccount", cancel: cancel}
+	n.realm = realm
+	err := n.SetAccountBlocked(ctx, NewMutationKey(), "missing", true, "reason", domain.MissingAccountCreate, testCaller)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("block after automatic account creation = %v", err)
+	}
+	account, found, readErr := inner.GetAccount(context.Background(), "missing")
+	if readErr != nil || !found || eng.accountResolverIDs["missing"] != account.EngineAccountID {
+		t.Fatalf("auto-created account=%+v found=%v err=%v resolver=%v", account, found, readErr, eng.accountResolverIDs)
+	}
+	if !realm.committed || ctx.Err() == nil {
+		t.Fatal("automatic creation did not cancel request")
+	}
+	rows, err := n.ListAudit(context.Background(), 1)
+	if err != nil || len(rows) != 1 || rows[0].Action != domain.AuditActionCreateAccount || realm.auditCaller != testCaller {
+		t.Fatalf("automatic creation audit=%+v err=%v caller=%+v", rows, err, realm.auditCaller)
+	}
+	row := rows[0]
+	if row.Account != "missing" || row.Actor != testCaller.Principal || row.Source != testCaller.Source {
+		t.Fatalf("automatic creation audit identity = %+v", row)
+	}
+}
+
+func TestLocalNode_AutoCreatedAssetSurvivesRequestCancellation(t *testing.T) {
+	eng := newFakeEngine()
+	n, inner := newTestNode(t, eng)
+	ctx, cancel := context.WithCancel(auth.ContextWithCaller(context.Background(), testCaller))
+	defer cancel()
+	realm := &cancelMutationRealm{RealmStore: inner, operation: "CreateAsset", cancel: cancel}
+	n.realm = realm
+	_, err := n.CreateAccount(ctx, NewMutationKey(), domain.Account{Code: "missing", Currency: "GOLD"}, testCaller, domain.MissingAssetCreate)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("account after automatic asset creation = %v", err)
+	}
+	asset, found, readErr := inner.GetAsset(context.Background(), "GOLD")
+	if readErr != nil || !found || eng.assetResolverIDs["GOLD"] != asset.EngineAssetID {
+		t.Fatalf("auto-created asset=%+v found=%v err=%v resolver=%v", asset, found, readErr, eng.assetResolverIDs)
+	}
+	if !realm.committed || ctx.Err() == nil {
+		t.Fatal("automatic creation did not cancel request")
+	}
+	rows, err := n.ListAudit(context.Background(), 1)
+	if err != nil || len(rows) != 1 || rows[0].Action != domain.AuditActionCreateAsset || realm.auditCaller != testCaller {
+		t.Fatalf("automatic creation audit=%+v err=%v caller=%+v", rows, err, realm.auditCaller)
+	}
+	row := rows[0]
+	if row.Asset != "GOLD" || row.Actor != testCaller.Principal || row.Source != testCaller.Source {
+		t.Fatalf("automatic creation audit identity = %+v", row)
+	}
+}
+
 func TestLocalNode_RenameAuditBatchSurvivesRequestCancellation(t *testing.T) {
-	for _, operation := range []string{"UpdateAccount", "UpdateGroup"} {
+	for _, operation := range []string{"UpdateAccount", "UpdateGroup", "UpdateAsset"} {
 		t.Run(operation, func(t *testing.T) {
 			n, inner := newTestNode(t, newFakeEngine())
 			if _, err := n.CreateAccount(context.Background(), NewMutationKey(), domain.Account{Code: "old"}, testCaller, domain.MissingAssetReject); err != nil {
@@ -662,21 +998,51 @@ func TestLocalNode_RenameAuditBatchSurvivesRequestCancellation(t *testing.T) {
 			if _, err := n.CreateGroup(context.Background(), NewMutationKey(), domain.AccountGroup{Code: "old"}, testCaller, domain.MissingAssetReject); err != nil {
 				t.Fatal(err)
 			}
+			if _, err := n.CreateAsset(context.Background(), NewMutationKey(), domain.Asset{Code: "old"}, testCaller); err != nil {
+				t.Fatal(err)
+			}
 			ctx, cancel := context.WithCancel(auth.ContextWithCaller(context.Background(), testCaller))
 			defer cancel()
 			realm := &cancelMutationRealm{RealmStore: inner, operation: operation, cancel: cancel}
 			n.realm = realm
 			var err error
-			if operation == "UpdateAccount" {
+			switch operation {
+			case "UpdateAccount":
 				_, err = n.UpdateAccount(ctx, NewMutationKey(), "old", domain.Account{Code: "new"}, testCaller)
-			} else {
+			case "UpdateGroup":
 				_, err = n.UpdateGroup(ctx, NewMutationKey(), "old", domain.AccountGroup{Code: "new"}, testCaller)
+			case "UpdateAsset":
+				_, err = n.UpdateAsset(ctx, NewMutationKey(), "old", domain.Asset{Code: "new"}, testCaller)
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !realm.committed || ctx.Err() == nil {
 				t.Fatal("rename did not cancel request")
+			}
+			eng := n.currentEngine().(*fakeEngine)
+			switch operation {
+			case "UpdateAccount":
+				value, found, err := inner.GetAccount(context.Background(), "new")
+				_, oldFound, oldErr := inner.GetAccount(context.Background(), "old")
+				_, oldEngine := eng.accountResolverIDs["old"]
+				if err != nil || oldErr != nil || !found || oldFound || oldEngine || eng.accountResolverIDs["new"] != value.EngineAccountID {
+					t.Fatalf("account rename: stored=%+v found=%v oldFound=%v err=%v oldErr=%v resolver=%v", value, found, oldFound, err, oldErr, eng.accountResolverIDs)
+				}
+			case "UpdateGroup":
+				value, found, err := inner.GetGroup(context.Background(), "new")
+				_, oldFound, oldErr := inner.GetGroup(context.Background(), "old")
+				_, oldEngine := eng.groupResolverIDs["old"]
+				if err != nil || oldErr != nil || !found || oldFound || oldEngine || eng.groupResolverIDs["new"] != value.EngineGroupID {
+					t.Fatalf("group rename: stored=%+v found=%v oldFound=%v err=%v oldErr=%v resolver=%v", value, found, oldFound, err, oldErr, eng.groupResolverIDs)
+				}
+			case "UpdateAsset":
+				value, found, err := inner.GetAsset(context.Background(), "new")
+				_, oldFound, oldErr := inner.GetAsset(context.Background(), "old")
+				_, oldEngine := eng.assetResolverIDs["old"]
+				if err != nil || oldErr != nil || !found || oldFound || oldEngine || eng.assetResolverIDs["new"] != value.EngineAssetID {
+					t.Fatalf("asset rename: stored=%+v found=%v oldFound=%v err=%v oldErr=%v resolver=%v", value, found, oldFound, err, oldErr, eng.assetResolverIDs)
+				}
 			}
 			rows, err := n.ListAudit(context.Background(), 2)
 			if err != nil || len(rows) != 2 {
@@ -686,9 +1052,13 @@ func TestLocalNode_RenameAuditBatchSurvivesRequestCancellation(t *testing.T) {
 			for _, row := range rows {
 				code := row.Account.String()
 				action := domain.AuditActionUpdateAccount
-				if operation == "UpdateGroup" {
+				switch operation {
+				case "UpdateGroup":
 					code = row.Group
 					action = domain.AuditActionUpdateGroup
+				case "UpdateAsset":
+					code = row.Asset
+					action = domain.AuditActionUpdateAsset
 				}
 				seen[code] = true
 				if row.Action != action || row.Actor != testCaller.Principal || row.Source != testCaller.Source {
