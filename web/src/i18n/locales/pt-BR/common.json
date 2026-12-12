@@ -293,6 +293,16 @@
     "no": "não"
   },
   "table": {
+    "decimals": {
+      "trigger": "Casas decimais: {{places}}",
+      "triggerNoZeros": "Casas decimais: {{places}}, sem zeros",
+      "triggerAll": "Casas decimais: todas",
+      "triggerAllNoZeros": "Casas decimais: todas, sem zeros",
+      "heading": "Casas decimais em todas as tabelas",
+      "hint": "As casas excedentes são cortadas, não arredondadas.",
+      "all": "Todas",
+      "hideZeros": "Ocultar os zeros finais"
+    },
     "summary": {
       "range": "Exibindo {{from}}-{{to}} de {{total}}",
       "rangeUnknown": "Exibindo {{from}}-{{to}}",

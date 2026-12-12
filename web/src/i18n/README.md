@@ -67,6 +67,11 @@ Render API decimals (prices, quantities, P&L) through `formatDecimal`. It uses
 narrow no-break spaces for digit groups and `.` for the decimal point and
 preserves every digit in every locale. Never pass API decimals through `Number`.
 
+A table passes the operator's choice of shown digits as `decimals`, read from
+`useDisplayPreferences()`: extra digits are cut, never rounded. Where a table
+shows a decimal without digit groups, `shownDigits` applies the same choice.
+Dialogs, edit fields, and exports show the full value.
+
 ## The cross-layer vocabulary rule (must follow)
 
 `api/vocabulary.ts` defines **domain identifiers** - `POLICIES`, `SCOPES`, and

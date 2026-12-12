@@ -61,6 +61,7 @@ import {
 import { ConnectionSettingFields } from "@/components/ConnectionSettingFields";
 import { ibConnectionFields } from "@/components/connectionSettings";
 import { SecretInput } from "@/components/SecretInput";
+import { DecimalsMenu } from "@/components/TableControls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -104,7 +105,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { codeLabel } from "@/i18n/codeLabel";
-import { formatCompactDuration, formatDateTime } from "@/i18n/format";
+import {
+  formatCompactDuration,
+  formatDateTime,
+  shownDigits,
+  type ShownDecimals,
+} from "@/i18n/format";
 import {
   useCan,
   useOfficerApi,
@@ -114,6 +120,7 @@ import {
   isDecimalString,
   isOptionalPositiveDecimalString,
 } from "@/lib/numberStep";
+import { useDisplayPreferences } from "@/theme/display-context";
 
 interface InstanceForm {
   provider: string;
@@ -629,6 +636,7 @@ function bestPriceLabel(
 function syntheticPriceLabel(
   quote: MarketDataInstance["instruments"][number]["quote"],
   inverseQuote: MarketDataInstance["instruments"][number]["inverseQuote"],
+  decimals: ShownDecimals,
 ): string {
   if (!quote || !inverseQuote) return "";
   const pairs = [
@@ -637,18 +645,22 @@ function syntheticPriceLabel(
     [quote.ask, inverseQuote.bid],
   ];
   for (const [received, inverse] of pairs) {
-    if (received && inverse) return `${received} -> ${inverse}`;
+    if (received && inverse) {
+      return `${shownDigits(received, decimals)} -> ${shownDigits(inverse, decimals)}`;
+    }
   }
   return "";
 }
 
 function displayedPriceLabel(
   instrument: MarketDataInstance["instruments"][number],
+  decimals: ShownDecimals,
 ): string {
-  const received = bestPriceLabel(instrument.quote);
+  const received = shownDigits(bestPriceLabel(instrument.quote), decimals);
   if (!received || !instrument.syntheticInverse) return received;
   return (
-    syntheticPriceLabel(instrument.quote, instrument.inverseQuote) || received
+    syntheticPriceLabel(instrument.quote, instrument.inverseQuote, decimals) ||
+    received
   );
 }
 
@@ -1824,6 +1836,7 @@ export function InstanceCard({
     onSearch: runResolve,
   } = useSymbolSearch((query) => onSearchSymbols(instance, { query }));
   const [instrumentDialogOpen, setInstrumentDialogOpen] = useState(false);
+  const { decimals } = useDisplayPreferences();
 
   const can = useCan();
   // Some providers cannot verify symbols, so their verify controls are hidden.
@@ -2372,7 +2385,7 @@ export function InstanceCard({
                         </div>
                       ) : (
                         <span className="nums text-text">
-                          {instrument.manualPrice || "-"}
+                          {shownDigits(instrument.manualPrice, decimals) || "-"}
                         </span>
                       ),
                   },
@@ -2383,7 +2396,7 @@ export function InstanceCard({
               header: t("table.price"),
               cellClassName: "nums text-text",
               renderCell: (instrument) =>
-                displayedPriceLabel(instrument) || "-",
+                displayedPriceLabel(instrument, decimals) || "-",
             },
             {
               id: "asOf",
@@ -2742,17 +2755,24 @@ export function MarketData() {
       }
     >
       {registration.dialog}
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          {canCreate && (
-            <AddProviderButton
-              label={t("providers.addSource")}
-              providerTypes={providerOptions.map((provider) => provider.type)}
-              onClick={() => setGuideOpen(true)}
-            />
-          )}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 grow basis-136 items-center gap-2">
+          <div className="min-w-0 flex-1">
+            {canCreate && (
+              <AddProviderButton
+                label={t("providers.addSource")}
+                providerTypes={providerOptions.map((provider) => provider.type)}
+                onClick={() => setGuideOpen(true)}
+              />
+            )}
+          </div>
+          {!guidePlaque && <VideoGuideButton video="prices" />}
         </div>
-        {!guidePlaque && <VideoGuideButton video="prices" />}
+        {load.state === "ready" && load.data.instances.length > 0 && (
+          <div className="ml-auto">
+            <DecimalsMenu />
+          </div>
+        )}
       </div>
       <ProviderGuideDialog
         open={guideOpen}

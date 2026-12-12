@@ -42,6 +42,7 @@ import {
   filterSetShare,
   shareLinkParams,
   reopenFilterLink,
+  storeDecimals,
 } from "@/test/pageHelpers";
 import { holdPolling } from "@/test/polling";
 import { I18nextProvider } from "react-i18next";
@@ -2385,6 +2386,106 @@ describe("Orders ledger display", () => {
     ]) {
       expect(tradeCells.map((cell) => cell.textContent)).toContain(value);
     }
+  });
+
+  it("cuts the decimals of the orders table and keeps the details full", async () => {
+    storeDecimals(2);
+    const order: Order = {
+      ...sampleOrder,
+      amountValue: "1.5",
+      price: "2345.6789",
+      displayPrice: "3456.7899",
+      commissionSubtotals: [{ amount: "-0.0099", currency: "USD" }],
+    };
+    const trade: Trade = {
+      ...sampleTrade,
+      quantity: "2345.6789",
+      price: "3456",
+      lockPrice: "4567.8999",
+      commission: { amount: "0.12345", currency: "USD" },
+    };
+    useOrdersMock.mockReturnValue(readyPage([order]));
+    fetchOrderDetailMock.mockResolvedValue({
+      order,
+      events: [],
+      trades: [trade],
+    });
+    renderOrders("/orders");
+    const row = screen.getByText(order.id).closest("tr")!;
+    expect(
+      within(row)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual(
+      expect.arrayContaining([
+        "1.50 qty",
+        "2\u202f345.67",
+        "3\u202f456.78",
+        "-0.00 USD",
+      ]),
+    );
+
+    await userEvent.setup().click(within(row).getByText(order.id));
+    const detail = await screen.findByRole("dialog");
+    expect(detail).toHaveAccessibleDescription(/1\.5 qty · 2\u202f345\.6789$/);
+    const tradeRow = within(detail).getByText(trade.id).closest("tr")!;
+    expect(
+      within(tradeRow)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual(
+      expect.arrayContaining([
+        "2\u202f345.6789",
+        "3\u202f456",
+        "4\u202f567.8999",
+        "0.12345 USD",
+      ]),
+    );
+  });
+
+  it("applies the menu above the trades table to it at once", async () => {
+    const user = userEvent.setup();
+    useTradesMock.mockReturnValue(
+      readyPage<Trade>([
+        {
+          ...sampleTrade,
+          quantity: "1.50000000",
+          price: "2345.67899",
+          lockPrice: "3456.78999",
+          commission: { amount: "0.12345", currency: "USD" },
+        },
+      ]),
+    );
+    renderOrders("/orders?tab=trades");
+    const cells = () =>
+      within(screen.getByText(sampleTrade.id).closest("tr")!)
+        .getAllByRole("cell", { hidden: true })
+        .map((cell) => cell.textContent);
+    expect(cells()).toEqual(
+      expect.arrayContaining([
+        "1.50000000",
+        "2\u202f345.67899",
+        "3\u202f456.78999",
+        "0.12345 USD",
+      ]),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Decimals: all" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "4" }));
+    expect(cells()).toEqual(
+      expect.arrayContaining([
+        "1.5000",
+        "2\u202f345.6789",
+        "3\u202f456.7899",
+        "0.1234 USD",
+      ]),
+    );
+    await user.click(
+      screen.getByRole("menuitemcheckbox", { name: "Hide trailing zeros" }),
+    );
+    expect(cells()).toEqual(
+      expect.arrayContaining(["1.5", "2\u202f345.6789", "0.1234 USD"]),
+    );
   });
 
   it("wraps a cell between its amounts, never between a number and its unit", () => {

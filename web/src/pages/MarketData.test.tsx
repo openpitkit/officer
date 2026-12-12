@@ -15,11 +15,11 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithApi as render } from "@/test/apiClient";
 import { deferred } from "@/test/deferred";
-import { chooseDialogOption } from "@/test/pageHelpers";
+import { chooseDialogOption, storeDecimals } from "@/test/pageHelpers";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -185,9 +185,11 @@ function renderCard(
   };
   render(
     <I18nextProvider i18n={i18n}>
-      <MemoryRouter>
-        <InstanceCard {...props} />
-      </MemoryRouter>
+      <DisplayPreferencesProvider>
+        <MemoryRouter>
+          <InstanceCard {...props} />
+        </MemoryRouter>
+      </DisplayPreferencesProvider>
     </I18nextProvider>,
     { auth: { can: (routeId) => !denied.includes(routeId) } },
   );
@@ -288,6 +290,7 @@ describe("MarketData video guides", () => {
     expect(guide.previousElementSibling).toContainElement(
       screen.getByRole("button", { name: /^Add a market-data source/ }),
     );
+    expect(screen.getByRole("button", { name: "Decimals: all" })).toBeVisible();
   });
 
   it("leaves the guides to the plaque while no source exists", async () => {
@@ -945,6 +948,40 @@ describe("manual market-data numeric guards", () => {
     expect(screen.getByText("150.25")).toBeInTheDocument();
     expect(screen.queryByLabelText("Manual price for AAPL")).toBeNull();
     expect(screen.queryByRole("button", { name: "Send price" })).toBeNull();
+  });
+
+  it("cuts the shown price and never the one in the input", () => {
+    storeDecimals(1);
+    const instruments = [
+      {
+        instanceId: "manual-1",
+        externalSymbol: "AAPL",
+        baseAsset: "AAPL",
+        quoteAsset: "USD",
+        manualPrice: "150.29",
+        enabled: true,
+        syntheticInverse: false,
+        stale: false,
+        quote: {
+          asOf: new Date().toISOString(),
+          receivedAt: new Date().toISOString(),
+          mark: "151.99",
+          bid: "",
+          ask: "",
+        },
+      },
+    ];
+    renderCard(manualInstance({ instruments }));
+    expect(screen.getByLabelText("Manual price for AAPL")).toHaveValue(
+      "150.29",
+    );
+    expect(screen.getByText("151.9")).toBeInTheDocument();
+
+    cleanup();
+    renderCard(manualInstance({ instruments }), {}, [
+      "market-data.instruments.upsert.put",
+    ]);
+    expect(screen.getByText("150.2")).toBeInTheDocument();
   });
 });
 
@@ -1835,6 +1872,35 @@ describe("synthetic inverse price rendering", () => {
       expect(within(row).queryByText(`${mark} ->`)).not.toBeInTheDocument();
     },
   );
+
+  it("cuts both sides of a synthetic pair's price", () => {
+    storeDecimals(2);
+    const quote = {
+      asOf: new Date().toISOString(),
+      receivedAt: new Date().toISOString(),
+      bid: "",
+      ask: "",
+    };
+    renderCard(
+      ibInstance({
+        instruments: [
+          {
+            instanceId: "ib-1",
+            externalSymbol: "EURUSD",
+            baseAsset: "EUR",
+            quoteAsset: "USD",
+            manualPrice: "",
+            enabled: true,
+            syntheticInverse: true,
+            stale: false,
+            quote: { ...quote, mark: "1.23999" },
+            inverseQuote: { ...quote, mark: "0.8" },
+          },
+        ],
+      }),
+    );
+    expect(screen.getByText("1.23 -> 0.80")).toBeInTheDocument();
+  });
 
   it("keeps the single received price when the inverse is suppressed", () => {
     renderCard(

@@ -343,6 +343,43 @@ describe("Audit empty state", () => {
   });
 });
 
+it("applies the menu above the table to the decimals of a detail", async () => {
+  const user = userEvent.setup();
+  useAuditPageMock.mockReturnValue(
+    auditPage([
+      {
+        ...sampleEntry,
+        action: "execution_report",
+        detail: {
+          text: "",
+          code: "execution_report",
+          params: {
+            order: "ord-1.2345",
+            account: "desk-alpha",
+            base: "BTC",
+            quote: "USD",
+            qty: "1.98765",
+            leavesQty: "0.5",
+            status: "partially_filled",
+            blocks: "0",
+          },
+          fields: [{ name: "preReportReserveQty", value: "2.98765" }],
+        },
+      },
+    ]),
+  );
+  renderAudit();
+  await user.click(
+    await screen.findByRole("button", { name: "Decimals: all" }),
+  );
+  await user.click(screen.getByRole("menuitemradio", { name: "2" }));
+  expect(
+    screen.getByText(
+      "Execution report for order ord-1.2345, account desk-alpha, BTC/USD: qty 1.98, remaining 0.50, Partially filled, blocks: 0 pre-report reserve=2.98",
+    ),
+  ).toBeVisible();
+});
+
 describe("Audit action tones", () => {
   it("marks drop-copy submissions as dangerous", async () => {
     useAuditPageMock.mockReturnValue(

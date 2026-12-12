@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
 
 import i18n from "@/i18n";
 import { setAccountScope } from "@/lib/accountScope";
-import { pnlDigits, withPnlDigits } from "@/lib/pnl";
+import { pnlDecimals, pnlDigits, withPnlDigits } from "@/lib/pnl";
 import { jsonResponse } from "@/test/apiClient";
 import { createApiClient, createOfficerApi } from "@/framework";
 
@@ -53,6 +53,15 @@ describe("pnlDigits", () => {
 
   it.each(CASES)("keeps %j while accounts are shown", (value) => {
     expect(pnlDigits(value)).toBe(value);
+  });
+});
+
+describe("pnlDecimals", () => {
+  it("always hides closing zeros in single-account mode", () => {
+    const chosen = { places: 4, hideZeros: false };
+    expect(pnlDecimals(chosen)).toEqual(chosen);
+    hideAccounts();
+    expect(pnlDecimals(chosen)).toEqual({ places: 4, hideZeros: true });
   });
 });
 

@@ -32,6 +32,7 @@ import {
   chooseDialogOption,
   confirmRefusedSegment,
   reopenFilterLink,
+  storeDecimals,
 } from "@/test/pageHelpers";
 import {
   answeringAccountMode,
@@ -2703,6 +2704,36 @@ describe("Accounts business CSV", () => {
         name: /stopped by the engine/i,
       }),
     ).toBeInTheDocument();
+  });
+
+  it("shows the account P&L with the chosen decimals", async () => {
+    storeDecimals(2);
+    useAccountsMock.mockReturnValue(
+      readyPage(
+        [
+          {
+            code: "pnl-long",
+            title: "Long PnL",
+            blocked: false,
+            blockReason: "",
+            group: "",
+            effectiveCurrency: "USD",
+            notes: "",
+            pnl: "1123.4599",
+            pnlHaltReason: "",
+          },
+        ].map(accountFixture),
+      ),
+    );
+    renderAccounts();
+    expect(
+      screen.getByText("+1\u202f123.45", { normalizer: String }),
+    ).toBeVisible();
+
+    const user = userEvent.setup();
+    expect(screen.getByRole("button", { name: "Decimals: 2" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Groups" }));
+    expect(screen.queryByRole("button", { name: /^Decimals/ })).toBeNull();
   });
 
   it("loads blocked-account audit with the account block action", async () => {

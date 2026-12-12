@@ -173,7 +173,10 @@ import { DisplayPreferencesProvider } from "@openpit/officer-web";
 Its defaults are `compact` density and `tape` trade style, persisted under
 `pit-officer-density` and `pit-officer-trade-style`. Hosts can pass
 `defaultDensity`, `defaultTradeStyle`, `densityStorageKey`, and
-`tradeStyleStorageKey`. Keep the host's API, auth, and startup providers too.
+`tradeStyleStorageKey`. The provider also holds the decimals the operator
+chooses to see in tables, persisted under `pit-officer-decimal-places` and
+`pit-officer-trailing-zeros`; at first tables show every digit. Keep the host's
+API, auth, and startup providers too.
 
 `react`, `react-dom`, `react-router-dom`, `i18next`,
 `i18next-browser-languagedetector` and `react-i18next` are peer dependencies:

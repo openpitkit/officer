@@ -15,7 +15,20 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import {
+  ALL_DECIMALS,
+  shownDigits,
+  type ShownDecimals,
+} from "@/i18n/format";
 import { accountScope } from "@/lib/accountScope";
+
+/** The digits a table shows of a P&L value: the operator's choice, and never
+ *  the zeros that end its fraction in single-account mode. */
+export function pnlDecimals(decimals: ShownDecimals): ShownDecimals {
+  return accountScope().showsAccounts
+    ? decimals
+    : { ...decimals, hideZeros: true };
+}
 
 /**
  * The digits a P&L value is shown with: as received while accounts are shown,
@@ -23,10 +36,7 @@ import { accountScope } from "@/lib/accountScope";
  * is not a plain decimal comes back as it is.
  */
 export function pnlDigits(value: string): string {
-  if (accountScope().showsAccounts) {
-    return value;
-  }
-  return value.replace(/^([+-]?\d+)(?:\.0+|(\.\d*[1-9])0+)$/, "$1$2");
+  return shownDigits(value, pnlDecimals(ALL_DECIMALS));
 }
 
 /** The reasons of a refused currency change whose `value` is a P&L amount. */

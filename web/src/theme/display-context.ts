@@ -17,6 +17,8 @@
 
 import { createContext, useContext } from "react";
 
+import type { ShownDecimals } from "@/i18n/format";
+
 export type DensityMode = "comfortable" | "compact" | "terminal";
 
 export type TradeStyle = "tape" | "ladder";
@@ -26,6 +28,9 @@ export interface DisplayPreferencesContextValue {
   tradeStyle: TradeStyle;
   setDensity: (density: DensityMode) => void;
   setTradeStyle: (style: TradeStyle) => void;
+  /** The digits every table shows after the point of a decimal. */
+  decimals: ShownDecimals;
+  setDecimals: (decimals: ShownDecimals) => void;
 }
 
 export const DisplayPreferencesContext =

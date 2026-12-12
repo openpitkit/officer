@@ -292,6 +292,16 @@
     "no": "no"
   },
   "table": {
+    "decimals": {
+      "trigger": "Decimals: {{places}}",
+      "triggerNoZeros": "Decimals: {{places}}, no zeros",
+      "triggerAll": "Decimals: all",
+      "triggerAllNoZeros": "Decimals: all, no zeros",
+      "heading": "Decimals in all tables",
+      "hint": "Extra digits are cut, not rounded.",
+      "all": "All",
+      "hideZeros": "Hide trailing zeros"
+    },
     "summary": {
       "range": "Showing {{from}}-{{to}} of {{total}}",
       "rangeUnknown": "Showing {{from}}-{{to}}",

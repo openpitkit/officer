@@ -292,6 +292,16 @@
     "no": "否"
   },
   "table": {
+    "decimals": {
+      "trigger": "小数位数：{{places}}",
+      "triggerNoZeros": "小数位数：{{places}}，隐藏零",
+      "triggerAll": "小数位数：全部",
+      "triggerAllNoZeros": "小数位数：全部，隐藏零",
+      "heading": "所有表格的小数位数",
+      "hint": "多余的小数位直接截去，不四舍五入。",
+      "all": "全部",
+      "hideZeros": "隐藏末尾的零"
+    },
     "summary": {
       "range": "显示 {{from}}-{{to}} / {{total}}",
       "rangeUnknown": "显示 {{from}}-{{to}}",

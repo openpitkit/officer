@@ -41,6 +41,7 @@ import {
   shareLinkUrl,
   skeletonColumns,
   reopenFilterLink,
+  storeDecimals,
 } from "@/test/pageHelpers";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -609,6 +610,122 @@ describe("Positions video guides", () => {
     expect(
       screen.queryByRole("link", { name: /^Video:/ }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("Positions shown decimals", () => {
+  const long: Balance = {
+    ...balance,
+    available: "1.5",
+    held: "2.98765",
+    incoming: "1234.98765",
+    averageEntryPrice: "185.98765",
+    realizedPnl: "12.98765",
+    unrealizedPnl: "-0.00001",
+    shortProceeds: [
+      { currency: "EUR", amount: "7.98765", costBasis: "8.98765" },
+    ],
+  };
+  const historyRow: Adjustment = {
+    ...acceptedAdjustment({
+      type: "deposit",
+      asset: "AAPL",
+      balance: { mode: "delta", value: "1.98765" },
+      held: { mode: "absolute", value: "2.5" },
+      incoming: { mode: "delta", value: "3.98765" },
+      averageEntryPrice: "185.98765",
+      realizedPnl: "12.5",
+      shortProceeds: {
+        currency: "EUR",
+        amount: { mode: "delta", value: "4.98765" },
+        costBasis: "5.98765",
+      },
+    }),
+    accepted: {
+      shortProceeds: [
+        {
+          currency: "EUR",
+          delta: "4.98765",
+          result: "6.98765",
+          costBasis: "7.98765",
+        },
+      ],
+      balanceDelta: "1.98765",
+      balanceResult: "8.98765",
+      heldDelta: "0.5",
+      heldResult: "2.5",
+      incomingDelta: "3.98765",
+      incomingResult: "9.98765",
+      realizedPnlResult: { delta: "", result: "12.5" },
+    },
+  };
+
+  it("cuts and pads every amount of a position, and the panel stays full", async () => {
+    storeDecimals(2);
+    useBalancesMock.mockReturnValue(readyPage<Balance>([long]));
+    renderPositions();
+    expect(screen.getByRole("button", { name: "Decimals: 2" })).toBeVisible();
+    const open = screen.getByRole("button", {
+      name: /open adjustment panel for bucks mcmoneyface aapl/i,
+    });
+    const row = within(open.closest("tr")!);
+    const exactText = { normalizer: (value: string) => value };
+    for (const value of [
+      "1.50",
+      "2.98",
+      "1\u202f234.98",
+      "185.98",
+      "+12.98",
+      "-0.00",
+      "7.98",
+      "8.98",
+    ]) {
+      expect(row.getByText(value, exactText)).toBeVisible();
+    }
+
+    await userEvent.setup().click(open);
+    const panel = within(screen.getByRole("region", { name: "Adjustment" }));
+    for (const value of ["1.5", "2.98765", "1\u202f234.98765", "+12.98765"]) {
+      expect(panel.getByText(value, exactText)).toBeVisible();
+    }
+  });
+
+  it("cuts and pads the request and the outcome of a history row", () => {
+    storeDecimals(2);
+    useAdjustmentsMock.mockReturnValue(readyPage([historyRow]));
+    renderPositions("/positions?tab=history");
+    expect(screen.getByRole("button", { name: "Decimals: 2" })).toBeVisible();
+    expect(
+      screen.getByRole("cell", {
+        name: "balance Δ1.98 · held =2.50 · incoming Δ3.98 · avg 185.98 · Short proceeds EUR delta 4.98 · Short proceeds cost 5.98 · realized P&L =12.50",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("cell", {
+        name: "EUR Δ4.98 → 6.98 · Short proceeds cost 7.98 · balance Δ1.98 → 8.98 · held 2.50 · incoming Δ3.98 → 9.98 · realized P&L 12.50",
+      }),
+    ).toBeVisible();
+  });
+
+  it("drops the closing zeros of P&L in single-account mode whatever is chosen", () => {
+    storeDecimals(4);
+    setAccountScope({
+      accounts: false,
+      account: long.account,
+      accountPnlReset: false,
+    });
+    useBalancesMock.mockReturnValue(
+      readyPage<Balance>([{ ...long, realizedPnl: "12.5" }]),
+    );
+    renderPositions();
+    const row = within(
+      screen
+        .getByRole("button", { name: /open adjustment panel for aapl/i })
+        .closest("tr")!,
+    );
+    expect(row.getByText("+12.5")).toBeVisible();
+    expect(row.getByText("-0")).toBeVisible();
+    expect(row.getByText("1.5000")).toBeVisible();
   });
 });
 

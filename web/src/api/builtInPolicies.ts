@@ -30,6 +30,17 @@ export const BUILT_IN_POLICY_FIELDS = {
   spot_funds_limit_mode: ["mode"],
 };
 
+/** The value fields that hold a decimal. The other ones are a count, a
+ *  duration, a currency and a mode. */
+export const DECIMAL_POLICY_FIELDS: ReadonlySet<string> = new Set([
+  "max_quantity",
+  "max_notional",
+  "max_position",
+  "max_short",
+  "lower_bound",
+  "upper_bound",
+]);
+
 export type BuiltInPolicy = keyof typeof BUILT_IN_POLICY_FIELDS;
 
 /** Whether field is a value field of the built-in policy. */

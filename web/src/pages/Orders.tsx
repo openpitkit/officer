@@ -125,7 +125,11 @@ import {
   sourceLabel,
   statusLabel,
 } from "@/i18n/codeLabel";
-import { formatDateTime, formatDecimal } from "@/i18n/format";
+import {
+  formatDateTime,
+  formatDecimal,
+  type ShownDecimals,
+} from "@/i18n/format";
 import {
   DEFAULT_SEARCH_DEBOUNCE_MS,
   useDebouncedValue,
@@ -168,6 +172,7 @@ import { VideoGuideButton } from "@/components/video/VideoGuideButton";
 import { VideoGuideNotice } from "@/components/video/VideoGuideNotice";
 import {
   CsvTransferMenu,
+  DecimalsMenu,
   PageSizeSelect,
   TablePagination,
 } from "@/components/TableControls";
@@ -197,6 +202,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { NumberStepper } from "@/components/ui/number-stepper";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useDisplayPreferences } from "@/theme/display-context";
 import {
   Select,
   SelectContent,
@@ -487,14 +493,17 @@ function instrument(baseAsset: string, quoteAsset: string): string {
   return `${baseAsset} / ${quoteAsset}`;
 }
 
-function commissionAmounts(commissions: Commission[]): string[] {
+function commissionAmounts(
+  commissions: Commission[],
+  decimals?: ShownDecimals,
+): string[] {
   return commissions
     .filter(
       (commission) => commission.amount !== "" && commission.currency !== "",
     )
     .map(
       (commission) =>
-        `${formatDecimal(commission.amount)} ${commission.currency}`,
+        `${formatDecimal(commission.amount, { decimals })} ${commission.currency}`,
     );
 }
 
@@ -503,9 +512,15 @@ function commissionLabel(commissions: Commission[]): string {
 }
 
 /** The commission cell of a table: a line may end only between amounts. */
-function CommissionAmounts({ commissions }: { commissions: Commission[] }) {
+function CommissionAmounts({
+  commissions,
+  decimals,
+}: {
+  commissions: Commission[];
+  decimals?: ShownDecimals;
+}) {
   const { t: tc } = useTranslation();
-  const amounts = commissionAmounts(commissions);
+  const amounts = commissionAmounts(commissions, decimals);
   if (amounts.length === 0) return tc("value.none");
   return amounts.map((amount, index) => (
     <Fragment key={amount}>
@@ -4102,6 +4117,7 @@ function OrdersTable({
   onClone,
 }: OrdersTableProps) {
   const { t } = useTranslation("orders");
+  const { decimals } = useDisplayPreferences();
   const { t: tc } = useTranslation();
   const { showsAccounts } = accountScope();
   const can = useCan();
@@ -4144,7 +4160,7 @@ function OrdersTable({
   // Amount label: "100 qty" or "500 vol".
   function amountLabel(kind: string, value: string): string {
     return t(kind === "quantity" ? "amount.qty" : "amount.vol", {
-      value: formatDecimal(value),
+      value: formatDecimal(value, { decimals }),
     });
   }
 
@@ -4153,7 +4169,7 @@ function OrdersTable({
     if (!price || price === "0") {
       return t("price.market");
     }
-    return formatDecimal(price);
+    return formatDecimal(price, { decimals });
   }
 
   return (
@@ -4366,11 +4382,14 @@ function OrdersTable({
             </TableCell>
             <TableCell className="nums text-xs text-muted-lt">
               {order.displayPrice !== ""
-                ? formatDecimal(order.displayPrice)
+                ? formatDecimal(order.displayPrice, { decimals })
                 : tc("value.none")}
             </TableCell>
             <TableCell className="nums text-xs text-muted-lt">
-              <CommissionAmounts commissions={order.commissionSubtotals} />
+              <CommissionAmounts
+                commissions={order.commissionSubtotals}
+                decimals={decimals}
+              />
             </TableCell>
             <TableCell className="w-[var(--orders-status-column-width)]">
               <Badge variant={statusVariant(order.status)}>
@@ -4454,6 +4473,7 @@ function TradesTable({
   onCloneExecReport,
 }: TradesTableProps) {
   const { t } = useTranslation("orders");
+  const { decimals } = useDisplayPreferences();
   const { t: tc } = useTranslation();
   const { showsAccounts } = accountScope();
   const openInNewTabHint = useOpenInNewTabHint();
@@ -4707,19 +4727,20 @@ function TradesTable({
               <SideText side={trade.side} />
             </TableCell>
             <TableCell className="nums text-xs">
-              {formatDecimal(trade.quantity)}
+              {formatDecimal(trade.quantity, { decimals })}
             </TableCell>
             <TableCell className="nums text-xs">
-              {formatDecimal(trade.price)}
+              {formatDecimal(trade.price, { decimals })}
             </TableCell>
             <TableCell className="nums text-xs text-muted-lt">
               {trade.lockPrice
-                ? formatDecimal(trade.lockPrice)
+                ? formatDecimal(trade.lockPrice, { decimals })
                 : tc("value.none")}
             </TableCell>
             <TableCell className="nums text-xs text-muted-lt">
               <CommissionAmounts
                 commissions={trade.commission ? [trade.commission] : []}
+                decimals={decimals}
               />
             </TableCell>
             <TableCell>
@@ -6574,6 +6595,7 @@ function OrdersPage() {
                       setMoreFiltersOpen(true);
                     }}
                   />
+                  <DecimalsMenu />
                   <div className="flex items-end">
                     {!linkProblem && (
                       <ShareLinkButton

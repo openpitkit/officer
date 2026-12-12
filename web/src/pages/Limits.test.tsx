@@ -55,6 +55,7 @@ import {
   shareLinkUrl,
   skeletonColumns,
   reopenFilterLink,
+  storeDecimals,
 } from "@/test/pageHelpers";
 import {
   ApiError,
@@ -910,6 +911,54 @@ describe("Limits funds limit mode policy", () => {
     expect(row.getByText("100")).toBeInTheDocument();
     expect(row.getByText("1s")).toBeInTheDocument();
     expect(row.getByText("Reject")).toBeInTheDocument();
+  });
+
+  it("cuts the decimals of a limit's chips and nothing else", () => {
+    storeDecimals(2);
+    const target = {
+      scope: "broker",
+      mode: "reject",
+      account: "",
+      accountGroup: "",
+      asset: "",
+    } as const;
+    useLimitsMock.mockReturnValue(
+      readyPage([
+        accountRateLimit("acc-1"),
+        {
+          ...target,
+          policy: "order_size_limit",
+          values: { max_quantity: "1.98765", max_notional: "1000" },
+        },
+        {
+          ...target,
+          policy: "position_limit",
+          values: { max_position: "2.5", max_short: "5.98765" },
+        },
+        {
+          ...target,
+          policy: "spot_funds_pnl_bounds_kill_switch",
+          values: {
+            currency: "USD",
+            lower_bound: "-3.98765",
+            upper_bound: "4.98765",
+          },
+        },
+      ]),
+    );
+    renderLimits();
+    const rows = within(screen.getByRole("table")).getAllByRole("row");
+    for (const [index, shown] of [
+      ["100", "1s"],
+      ["1.98", "1000.00"],
+      ["2.50", "5.98"],
+      ["USD", "-3.98", "4.98"],
+    ].entries()) {
+      for (const value of shown) {
+        expect(within(rows[index + 1]).getByText(value)).toBeVisible();
+      }
+    }
+    expect(screen.getByRole("button", { name: "Decimals: 2" })).toBeVisible();
   });
 
   it("filters by the funds limit mode without polling its count", async () => {

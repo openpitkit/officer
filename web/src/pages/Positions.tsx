@@ -76,7 +76,13 @@ import {
   type MissingAssetPolicy,
 } from "@/framework";
 import { codeLabel, sourceLabel } from "@/i18n/codeLabel";
-import { formatDate, formatDecimal, formatTime } from "@/i18n/format";
+import {
+  formatDate,
+  formatDecimal,
+  formatTime,
+  shownDigits,
+  type ShownDecimals,
+} from "@/i18n/format";
 import type {
   Adjustment,
   AdjustmentAccepted,
@@ -112,6 +118,7 @@ import { RefreshButton } from "@/components/RefreshButton";
 import { SplitTime } from "@/components/SplitTime";
 import {
   CsvTransferMenu,
+  DecimalsMenu,
   PageSizeSelect,
   TablePagination,
 } from "@/components/TableControls";
@@ -155,7 +162,8 @@ import {
 import { useAccountCodeSuggestions } from "@/lib/useAccountCodeSuggestions";
 import { useAssetCodeSuggestions } from "@/lib/useAssetCodeSuggestions";
 import { accountScope } from "@/lib/accountScope";
-import { pnlDigits } from "@/lib/pnl";
+import { pnlDecimals, pnlDigits } from "@/lib/pnl";
+import { useDisplayPreferences } from "@/theme/display-context";
 import {
   useGlobalAccountFilter,
   useGlobalAccountToggle,
@@ -229,10 +237,13 @@ function DenominatedAmount({
   value,
   currency,
   signed,
+  decimals,
 }: {
   value: string | undefined;
   currency: string;
   signed?: boolean;
+  /** Given in a table: the digits it shows. */
+  decimals?: ShownDecimals;
 }) {
   const { t } = useTranslation("positions");
   if (!value || value.trim() === "") {
@@ -241,7 +252,7 @@ function DenominatedAmount({
   const unit = currency;
   return (
     <span className="inline-flex items-baseline justify-end gap-1">
-      <span>{formatDecimal(value, { signed })}</span>
+      <span>{formatDecimal(value, { signed, decimals })}</span>
       {unit === "" ? (
         <span
           className="text-muted-lt"
@@ -2334,6 +2345,7 @@ function BalanceEditRow({
   const b = balance;
   const haltText = currentPnlHaltText(t, b);
   const unrealizedHaltText = unrealizedPnlHaltText(t, b);
+  const { decimals } = useDisplayPreferences();
   const openOrders = () =>
     navigate(`/orders?account=${encodeURIComponent(b.account)}`);
   const activeOrders = activeOrdersPath(b.account);
@@ -2406,9 +2418,10 @@ function BalanceEditRow({
             <PnlHaltMarker text={haltText} />
           ) : (
             <DenominatedAmount
-              value={pnlDigits(b.realizedPnl)}
+              value={b.realizedPnl}
               currency={b.accountCurrency}
               signed
+              decimals={pnlDecimals(decimals)}
             />
           )}
         </TableCell>
@@ -2419,9 +2432,10 @@ function BalanceEditRow({
             <PnlHaltMarker text={unrealizedHaltText} />
           ) : (
             <DenominatedAmount
-              value={pnlDigits(b.unrealizedPnl)}
+              value={b.unrealizedPnl}
               currency={b.accountCurrency}
               signed
+              decimals={pnlDecimals(decimals)}
             />
           )}
         </TableCell>
@@ -2430,7 +2444,11 @@ function BalanceEditRow({
             ? "-"
             : b.shortProceeds.map((p) => (
                 <div key={p.currency}>
-                  <DenominatedAmount currency={p.currency} value={p.amount} />
+                  <DenominatedAmount
+                    currency={p.currency}
+                    value={p.amount}
+                    decimals={decimals}
+                  />
                   {/* Proceeds in the account currency cost themselves. */}
                   {p.currency !== b.accountCurrency && (
                     <div className="text-muted-lt">
@@ -2441,6 +2459,7 @@ function BalanceEditRow({
                         <DenominatedAmount
                           currency={b.accountCurrency}
                           value={p.costBasis}
+                          decimals={decimals}
                         />
                       )}
                     </div>
@@ -2449,11 +2468,13 @@ function BalanceEditRow({
               ))}
         </TableCell>
         <TableCell className="nums text-right text-xs">
-          {formatDecimal(b.available)}
+          {formatDecimal(b.available, { decimals })}
         </TableCell>
         <TableCell className="nums text-right text-xs">
           <div className="flex items-center justify-end gap-1">
-            <span className="min-w-0 truncate">{formatDecimal(b.held)}</span>
+            <span className="min-w-0 truncate">
+              {formatDecimal(b.held, { decimals })}
+            </span>
             {isNonZeroAmount(b.held) && (
               <span className="shrink-0">
                 <OrdersButton
@@ -2469,7 +2490,7 @@ function BalanceEditRow({
         <TableCell className="nums text-right text-xs">
           <div className="flex items-center justify-end gap-1">
             <span className="min-w-0 truncate">
-              {formatDecimal(b.incoming)}
+              {formatDecimal(b.incoming, { decimals })}
             </span>
             {isNonZeroAmount(b.incoming) && (
               <span className="shrink-0">
@@ -2487,6 +2508,7 @@ function BalanceEditRow({
           <DenominatedAmount
             value={b.averageEntryPrice}
             currency={b.accountCurrency}
+            decimals={decimals}
           />
         </TableCell>
         <TableCell className="text-xs text-muted-lt">
@@ -3673,6 +3695,8 @@ function HistoryParts({ parts }: { parts: ReactNode[] }) {
 
 function HistoryRowOutcome({ adj }: { adj: Adjustment }) {
   const { t } = useTranslation("positions");
+  const { decimals } = useDisplayPreferences();
+  const shown = (value: string) => shownDigits(value, decimals);
   const { accepted, rejected } = adj;
   if (rejected) {
     return (
@@ -3688,17 +3712,18 @@ function HistoryRowOutcome({ adj }: { adj: Adjustment }) {
       const cost = proceedsCostText(t, p, adj.request);
       return [
         <Amount key={p.currency}>
-          {p.currency} {outcomeAmountText(undefined, p.delta, p.result)}
+          {p.currency}{" "}
+          {outcomeAmountText(undefined, shown(p.delta), shown(p.result))}
         </Amount>,
-        ...(cost === null ? [] : [t("panel.proceedsCost") + " " + cost]),
+        ...(cost === null ? [] : [t("panel.proceedsCost") + " " + shown(cost)]),
       ];
     });
     if (accepted.balanceDelta || accepted.balanceResult) {
       parts.push(
         `${t("dialog.outcome.fieldBalance")} ${outcomeAmountText(
           adj.request.balance,
-          accepted.balanceDelta,
-          accepted.balanceResult,
+          shown(accepted.balanceDelta),
+          shown(accepted.balanceResult),
         )}`,
       );
     }
@@ -3706,8 +3731,8 @@ function HistoryRowOutcome({ adj }: { adj: Adjustment }) {
       parts.push(
         `${t("dialog.outcome.fieldHeld")} ${outcomeAmountText(
           adj.request.held,
-          accepted.heldDelta,
-          accepted.heldResult,
+          shown(accepted.heldDelta),
+          shown(accepted.heldResult),
         )}`,
       );
     }
@@ -3715,8 +3740,8 @@ function HistoryRowOutcome({ adj }: { adj: Adjustment }) {
       parts.push(
         `${t("dialog.outcome.fieldIncoming")} ${outcomeAmountText(
           adj.request.incoming,
-          accepted.incomingDelta,
-          accepted.incomingResult,
+          shown(accepted.incomingDelta),
+          shown(accepted.incomingResult),
         )}`,
       );
     }
@@ -3726,7 +3751,7 @@ function HistoryRowOutcome({ adj }: { adj: Adjustment }) {
         `${t("dialog.outcome.fieldRealizedPnl")} ${outcomeAmountText(
           { mode: "absolute", value: adj.request.realizedPnl ?? "" },
           realizedPnl.delta,
-          pnlDigits(realizedPnl.result),
+          shownDigits(realizedPnl.result, pnlDecimals(decimals)),
         )}`,
       );
     }
@@ -3760,33 +3785,41 @@ function HistoryRow({
   const isRejected = !!adj.rejected;
   const isAccepted = !!adj.accepted && !isRejected;
   const hasPnlHalt = !!adj.accepted?.realizedPnlHaltReason;
+  const { decimals } = useDisplayPreferences();
+  const shown = (value: string) => shownDigits(value, decimals);
 
   const req = adj.request;
   const reqParts: ReactNode[] = [];
   if (req.balance) {
     reqParts.push(
       req.balance.mode === "delta"
-        ? t("history.request.balanceDelta", { value: req.balance.value })
-        : t("history.request.balanceAbsolute", { value: req.balance.value }),
+        ? t("history.request.balanceDelta", { value: shown(req.balance.value) })
+        : t("history.request.balanceAbsolute", {
+            value: shown(req.balance.value),
+          }),
     );
   }
   if (req.held) {
     reqParts.push(
       req.held.mode === "delta"
-        ? t("history.request.heldDelta", { value: req.held.value })
-        : t("history.request.heldAbsolute", { value: req.held.value }),
+        ? t("history.request.heldDelta", { value: shown(req.held.value) })
+        : t("history.request.heldAbsolute", { value: shown(req.held.value) }),
     );
   }
   if (req.incoming) {
     reqParts.push(
       req.incoming.mode === "delta"
-        ? t("history.request.incomingDelta", { value: req.incoming.value })
-        : t("history.request.incomingAbsolute", { value: req.incoming.value }),
+        ? t("history.request.incomingDelta", {
+            value: shown(req.incoming.value),
+          })
+        : t("history.request.incomingAbsolute", {
+            value: shown(req.incoming.value),
+          }),
     );
   }
   if (req.averageEntryPrice) {
     reqParts.push(
-      t("history.request.avgPrice", { value: req.averageEntryPrice }),
+      t("history.request.avgPrice", { value: shown(req.averageEntryPrice) }),
     );
   }
   if (req.shortProceeds) {
@@ -3795,17 +3828,19 @@ function HistoryRow({
       <>
         {t("balances.columns.shortProceeds")}{" "}
         <Amount>
-          {currency} {t(`dialog.mode.${amount.mode}`)} {amount.value}
+          {currency} {t(`dialog.mode.${amount.mode}`)} {shown(amount.value)}
         </Amount>
       </>,
     );
     if (costBasis !== undefined) {
-      reqParts.push(t("panel.proceedsCost") + " " + costBasis);
+      reqParts.push(t("panel.proceedsCost") + " " + shown(costBasis));
     }
   }
   if (req.realizedPnl) {
     reqParts.push(
-      t("history.request.realizedPnl", { value: pnlDigits(req.realizedPnl) }),
+      t("history.request.realizedPnl", {
+        value: shownDigits(req.realizedPnl, pnlDecimals(decimals)),
+      }),
     );
   }
 
@@ -4961,6 +4996,7 @@ function PositionsPage() {
                 onClick={openAdvancedFilters}
               />
             )}
+            <DecimalsMenu />
             <div className="flex items-end">
               {!link.problem && !unknownTypeParam && (
                 <ShareLinkButton

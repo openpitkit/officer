@@ -16,6 +16,7 @@
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
 import i18n from "@/i18n";
+import { decimalParts } from "@/lib/numberStep";
 
 // Locale-aware rendering helpers bound to the active UI language. Use these
 // instead of raw `toLocale*` / `new Date()` so dates and counts follow the
@@ -23,7 +24,8 @@ import i18n from "@/i18n";
 // with the switcher.
 //
 // Render API decimals through `formatDecimal`: narrow no-break space digit
-// groups, a `.` decimal point, and unchanged digits in every locale. Never
+// groups, a `.` decimal point, and unchanged digits in every locale. Only a
+// table passes `decimals`, the operator's choice of the digits it shows. Never
 // pass these precision-preserving strings through `Number`.
 
 /** The active UI locale code, e.g. "en". */
@@ -79,12 +81,51 @@ export function formatNumber(
   return new Intl.NumberFormat(activeLocale(), opts).format(value);
 }
 
-/** Format a decimal for display without changing its fractional digits. */
+/** The most digits an API decimal carries after the point. */
+export const MAX_DECIMAL_PLACES = 28;
+
+/** Which digits of a decimal a table shows after the point: how many of them,
+ *  or null for all, and whether zeros at their end are left out. */
+export interface ShownDecimals {
+  places: number | null;
+  hideZeros: boolean;
+}
+
+/** Every digit as received. */
+export const ALL_DECIMALS: ShownDecimals = { places: null, hideZeros: false };
+
+const DECIMAL = /^([+-]?)([0-9]+)(?:\.([0-9]+))?$/;
+
+/** Cut or pad a decimal to the digits a table shows. Nothing is rounded, and a
+ *  sign stays with a value cut to zero. A value with nothing to cut or hide
+ *  while every digit is shown, and a text that is not a plain decimal, come
+ *  back as they are. */
+export function shownDigits(
+  value: string,
+  { places, hideZeros }: ShownDecimals,
+): string {
+  // Officer stores a typed decimal as written, `10_000.5` and `.5` included;
+  // a separator is one only behind a digit.
+  const parts = decimalParts(value.replace(/([0-9])_+/g, "$1"));
+  if (!parts) return value;
+
+  const { sign, integer, fraction } = parts;
+  const cut =
+    places === null ? fraction : fraction.slice(0, places).padEnd(places, "0");
+  const shown = hideZeros ? cut.replace(/0+$/, "") : cut;
+  if (places === null && shown === fraction) return value;
+  return `${sign}${integer || "0"}${shown && `.${shown}`}`;
+}
+
+/** Format a decimal for display: every fractional digit as received, or the
+ *  ones a table shows when `decimals` is given. */
 export function formatDecimal(
   value: string,
-  options?: { signed?: boolean },
+  options?: { signed?: boolean; decimals?: ShownDecimals },
 ): string {
-  const match = /^([+-]?)([0-9]+)(?:\.([0-9]+))?$/.exec(value);
+  const match = DECIMAL.exec(
+    options?.decimals ? shownDigits(value, options.decimals) : value,
+  );
   if (!match) return value;
 
   const [, explicitSign, integer, fraction] = match;

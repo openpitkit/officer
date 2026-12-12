@@ -35,6 +35,7 @@ import {
   renderWithApi,
   type RenderWithApiOptions,
 } from "@/test/apiClient";
+import { storeDecimals } from "@/test/pageHelpers";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 
@@ -227,6 +228,12 @@ describe("Account page", () => {
     expect(
       screen.getByRole("button", { name: /^Delete main: Account identity/ }),
     ).toBeDisabled();
+  });
+  it("shows every digit of the P&L whatever tables show", async () => {
+    storeDecimals(1);
+    answering(mainAccount({ pnl: "12.98760" }));
+    renderAccount();
+    expect(await screen.findByText("+12.9876")).toBeVisible();
   });
   it("shows authoritative P&L and confirms a supported single-account reset before refreshing", async () => {
     setAccountScope({

@@ -89,15 +89,27 @@ export function ungroupDecimalString(value: string): string {
   return value.replace(/\u202f/g, "");
 }
 
-function parseDecimal(value: string): DecimalValue | null {
-  const match = DECIMAL_PATTERN.exec(value.trim());
+/** The sign and the digits on both sides of the point of a plain decimal, or
+ *  null for any other text. */
+export function decimalParts(
+  value: string,
+): { sign: string; integer: string; fraction: string } | null {
+  const match = DECIMAL_PATTERN.exec(value);
   if (match === null) {
     return null;
   }
+  const [, sign, integer = "", fraction = "", leadingFraction = ""] = match;
+  return { sign, integer, fraction: fraction || leadingFraction };
+}
 
-  const [, sign, intPart = "", fracPart = "", leadingFracPart = ""] = match;
-  const fraction = fracPart === "" ? leadingFracPart : fracPart;
-  const digits = `${intPart || "0"}${fraction}`.replace(/^0+(?=\d)/, "");
+function parseDecimal(value: string): DecimalValue | null {
+  const parts = decimalParts(value.trim());
+  if (parts === null) {
+    return null;
+  }
+
+  const { sign, integer, fraction } = parts;
+  const digits = `${integer || "0"}${fraction}`.replace(/^0+(?=\d)/, "");
   const magnitude = BigInt(digits === "" ? "0" : digits);
   return {
     scale: fraction.length,

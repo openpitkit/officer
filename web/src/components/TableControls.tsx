@@ -15,7 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -34,8 +34,13 @@ import { Input } from "@/components/ui/input";
 import { isUnsignedIntegerEdit } from "@/lib/numberStep";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -46,7 +51,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useCan } from "@/framework";
+import { MAX_DECIMAL_PLACES } from "@/i18n/format";
 import { useTablePageSizes } from "@/lib/tablePageSize";
+import { cn } from "@/lib/utils";
+import { useDisplayPreferences } from "@/theme/display-context";
 
 /** Controls for a zero-based page, with an optional known total. */
 export interface TablePaginationProps {
@@ -261,6 +269,89 @@ export function PageSizeSelect({
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+const DECIMAL_PLACES = Array.from(
+  { length: MAX_DECIMAL_PLACES + 1 },
+  (_, places) => String(places),
+);
+
+/** Choose the digits that every table of the panel shows after the point of a
+ *  decimal. The menu stays open, so both of its settings can be set at once. */
+export function DecimalsMenu() {
+  const { t } = useTranslation("common");
+  const { decimals, setDecimals } = useDisplayPreferences();
+  const { places, hideZeros } = decimals;
+  const changed = places !== null || hideZeros;
+  const hintId = useId();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={cn(changed && "text-accent")}
+        >
+          {places === null
+            ? t(
+                hideZeros
+                  ? "table.decimals.triggerAllNoZeros"
+                  : "table.decimals.triggerAll",
+              )
+            : t(
+                hideZeros
+                  ? "table.decimals.triggerNoZeros"
+                  : "table.decimals.trigger",
+                { places },
+              )}
+          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="max-h-(--radix-dropdown-menu-content-available-height) max-w-64 overflow-y-auto"
+      >
+        <DropdownMenuLabel>{t("table.decimals.heading")}</DropdownMenuLabel>
+        <p id={hintId} className="px-2 pb-1.5 text-xs text-muted-lt">
+          {t("table.decimals.hint")}
+        </p>
+        <DropdownMenuRadioGroup
+          aria-label={t("table.decimals.heading")}
+          aria-describedby={hintId}
+          value={places === null ? "all" : String(places)}
+          onValueChange={(value) =>
+            setDecimals({
+              places: value === "all" ? null : Number(value),
+              hideZeros,
+            })
+          }
+          className="max-h-56 overflow-y-auto"
+        >
+          {["all", ...DECIMAL_PLACES].map((value) => (
+            <DropdownMenuRadioItem
+              key={value}
+              value={value}
+              className="nums"
+              onSelect={(event) => event.preventDefault()}
+            >
+              {value === "all" ? t("table.decimals.all") : value}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem
+          checked={hideZeros}
+          onCheckedChange={(checked) =>
+            setDecimals({ places, hideZeros: checked })
+          }
+          onSelect={(event) => event.preventDefault()}
+        >
+          {t("table.decimals.hideZeros")}
+        </DropdownMenuCheckboxItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

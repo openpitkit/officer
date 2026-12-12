@@ -90,6 +90,7 @@ import { HeldQuoteWarning } from "@/components/HeldQuoteWarning";
 import { StatusDot } from "@/components/StatusDot";
 import {
   CsvTransferMenu,
+  DecimalsMenu,
   PageSizeSelect,
   TablePagination,
 } from "@/components/TableControls";
@@ -795,6 +796,7 @@ function ListFilters({
             label={t("filters.advanced.trigger")}
             onClick={onOpenAdvanced}
           />
+          {entity === "accounts" && <DecimalsMenu />}
           <div className="flex items-end">
             {shareHref !== undefined && (
               <ShareLinkButton
@@ -3391,6 +3393,7 @@ export function AccountsTable({
   const can = useCan();
   const showTrading = features.trading && can("trading.list.get");
   const { t: tc } = useTranslation("common");
+  const { decimals } = useDisplayPreferences();
   const managementUnavailable = !accountScope().showsAccounts;
   const managementTitle = (title: string) =>
     managementUnavailable
@@ -3631,6 +3634,7 @@ export function AccountsTable({
               >
                 <AccountRealizedPnl
                   account={account}
+                  decimals={decimals}
                   onReset={
                     active && onResetPnl ? () => onResetPnl(account) : undefined
                   }

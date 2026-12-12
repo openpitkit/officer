@@ -235,6 +235,16 @@ Audit pages drops the zeros at the end of its fraction: `12.50` now reads
 lower part of the menu, between Market data and Service. In tables, a number and
 its unit no longer end up on different lines.
 
+## Decimals in tables
+
+The new **Decimals** menu above a table sets how many digits after the point the
+panel's tables show: all of them, or from 0 to 28. Extra digits are cut, never
+rounded: with 4, `1.23456` reads `1.2345` and `1.5` reads `1.5000`. **Hide
+trailing zeros** leaves `1.5` even then. One choice covers orders, trades,
+positions and their history, accounts, policies, market data and audit, and the
+browser remembers it. By default every digit stays. Forms, order details,
+filters, CSV files, the API and MCP keep the full value.
+
 ## Links and video guides
 
 The About dialog and the welcome screen no longer link to the issue tracker and

@@ -48,7 +48,12 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  const accountFilterKey = "pit-officer-global-account-filter";
-  window.localStorage.removeItem(accountFilterKey);
-  document.cookie = `${accountFilterKey}=; Max-Age=0; Path=/`;
+  for (const key of [
+    "pit-officer-global-account-filter",
+    "pit-officer-decimal-places",
+    "pit-officer-trailing-zeros",
+  ]) {
+    window.localStorage.removeItem(key);
+    document.cookie = `${key}=; Max-Age=0; Path=/`;
+  }
 });

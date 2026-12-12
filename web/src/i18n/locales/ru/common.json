@@ -292,6 +292,16 @@
     "no": "нет"
   },
   "table": {
+    "decimals": {
+      "trigger": "Дробные знаки: {{places}}",
+      "triggerNoZeros": "Дробные знаки: {{places}}, без нулей",
+      "triggerAll": "Дробные знаки: все",
+      "triggerAllNoZeros": "Дробные знаки: все, без нулей",
+      "heading": "Дробные знаки во всех таблицах",
+      "hint": "Лишние знаки отбрасываются без округления.",
+      "all": "Все",
+      "hideZeros": "Скрывать нули в конце"
+    },
     "summary": {
       "range": "Показаны {{from}}-{{to}} из {{total}}",
       "rangeUnknown": "Показаны {{from}}-{{to}}",

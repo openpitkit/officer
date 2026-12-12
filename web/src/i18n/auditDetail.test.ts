@@ -69,18 +69,41 @@ describe("auditDetailText", () => {
     (code) => {
       const line = detail(code, {
         account: "main",
-        previousPnl: "-12.50",
+        previousPnl: "-12.5099",
         previousHalt: "missing_fx",
       });
-      expect(auditDetailText(line)).toMatch(/previous value -12\.50(;|$)/);
+      const two = { places: 2, hideZeros: false };
+      expect(auditDetailText(line)).toMatch(/previous value -12\.5099(;|$)/);
+      expect(auditDetailText(line, two)).toMatch(/previous value -12\.50(;|$)/);
       setAccountScope({
         accounts: false,
         account: "main",
         accountPnlReset: false,
       });
-      expect(auditDetailText(line)).toMatch(/previous value -12\.5(;|$)/);
+      expect(auditDetailText(line)).toMatch(/previous value -12\.5099(;|$)/);
+      expect(auditDetailText(line, two)).toMatch(/previous value -12\.5(;|$)/);
     },
   );
+  it("cuts and pads the decimals of a limit and leaves its other values", () => {
+    const line = detail("set_limit", {}, "", [
+      { name: "asset", value: "1.98765" },
+      { name: "max_orders", value: "10" },
+      ...[
+        "max_quantity",
+        "max_notional",
+        "max_position",
+        "max_short",
+        "lower_bound",
+        "upper_bound",
+        "reservedAmountBefore",
+        "reservationRemainder",
+      ].map((name) => ({ name, value: "1.98765" })),
+    ]);
+    const values = auditDetailText(line, { places: 2, hideZeros: false })
+      .match(/=\S+/g)
+      ?.map((value) => value.slice(1));
+    expect(values).toEqual(["1.98765", "10", ...Array(8).fill("1.98")]);
+  });
   afterEach(async () => {
     vi.restoreAllMocks();
     await i18n.changeLanguage("en");

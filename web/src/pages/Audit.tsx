@@ -44,7 +44,11 @@ import {
   useCan,
   type AuditFilter,
 } from "@/framework";
-import { PageSizeSelect, TablePagination } from "@/components/TableControls";
+import {
+  DecimalsMenu,
+  PageSizeSelect,
+  TablePagination,
+} from "@/components/TableControls";
 import { knownPageCount } from "@/lib/tablePagination";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -85,6 +89,7 @@ import {
 import { useAccountCodeSuggestions } from "@/lib/useAccountCodeSuggestions";
 import { accountScope } from "@/lib/accountScope";
 import { auditActionLabel } from "@/pages/dashboardActivity";
+import { useDisplayPreferences } from "@/theme/display-context";
 
 const SOURCES = ["panel", "api", "mcp", "system"] as const;
 const EMPTY_ACTION_GROUPS: AuditActionGroup[] = [];
@@ -136,6 +141,7 @@ function AuditTable({
   const { t } = useTranslation("audit");
   const { t: tc } = useTranslation();
   const { showsAccounts } = accountScope();
+  const { decimals } = useDisplayPreferences();
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
   const exactExternalId = activeExternalId ?? "";
   useEffect(() => {
@@ -264,7 +270,7 @@ function AuditTable({
               )}
             </TableCell>
             <TableCell className="text-xs text-text">
-              {auditDetailText(entry.detail) || tc("value.none")}
+              {auditDetailText(entry.detail, decimals) || tc("value.none")}
             </TableCell>
           </TableRow>
         ))}
@@ -717,17 +723,20 @@ function AuditPage() {
             onClearActive={clearFilters}
             clearActiveLabel={tc("filters.clearAll")}
             trailing={
-              <div className="flex items-center gap-1">
-                <VideoGuideButton video="auditTrail" className="h-8 w-8" />
-                {!link.problem && (
-                  <ShareLinkButton
-                    href={shareHref}
-                    title={tc("rowActions.shareFilters")}
-                    copiedTitle={tc("rowActions.copiedLink")}
-                    size={32}
-                  />
-                )}
-              </div>
+              <>
+                <DecimalsMenu />
+                <div className="flex items-center gap-1">
+                  <VideoGuideButton video="auditTrail" className="h-8 w-8" />
+                  {!link.problem && (
+                    <ShareLinkButton
+                      href={shareHref}
+                      title={tc("rowActions.shareFilters")}
+                      copiedTitle={tc("rowActions.copiedLink")}
+                      size={32}
+                    />
+                  )}
+                </div>
+              </>
             }
             bottom={
               <>

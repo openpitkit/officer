@@ -47,12 +47,19 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { VideoGuideButton } from "@/components/video/VideoGuideButton";
-import { formatDateTime, formatDecimal } from "@/i18n/format";
+import {
+  ALL_DECIMALS,
+  formatDateTime,
+  formatDecimal,
+  type ShownDecimals,
+} from "@/i18n/format";
 import { currentPnlHaltText } from "@/i18n/codeLabel";
-import { pnlDigits } from "@/lib/pnl";
+import { pnlDecimals } from "@/lib/pnl";
 
-function pnlText(pnl: string | undefined): string {
-  return pnl ? formatDecimal(pnlDigits(pnl), { signed: true }) : "-";
+function pnlText(pnl: string | undefined, decimals: ShownDecimals): string {
+  return pnl
+    ? formatDecimal(pnl, { signed: true, decimals: pnlDecimals(decimals) })
+    : "-";
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- Shared account value styling.
@@ -68,9 +75,12 @@ export function accountPnlClass(pnl: string | undefined): string {
 /** The same authoritative value/halt renderer in both account views. */
 export function AccountRealizedPnl({
   account,
+  decimals = ALL_DECIMALS,
   onReset,
 }: {
   account: Account;
+  /** Given in a table: the digits it shows. */
+  decimals?: ShownDecimals;
   onReset?: () => void;
 }) {
   const { t } = useTranslation("accounts");
@@ -94,7 +104,7 @@ export function AccountRealizedPnl({
           <CircleAlert className="size-4" aria-hidden="true" />
         </span>
       ) : (
-        pnlText(account.pnl)
+        pnlText(account.pnl, decimals)
       )}
       {onReset && can("accounts.realized-pnl.reset.post") && (
         <ActionButton

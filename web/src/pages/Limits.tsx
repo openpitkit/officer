@@ -38,6 +38,7 @@ import type {
   RuleMode,
   SortOrder,
 } from "@/api/types";
+import { DECIMAL_POLICY_FIELDS } from "@/api/builtInPolicies";
 import { barrierCount, useLimitsPage } from "@/api/useLimits";
 import { limitTarget, limitTargetKey } from "@/api/limitTarget";
 import { useSpotFundsLimitMode } from "@/api/spotFundsLimitMode";
@@ -66,7 +67,11 @@ import { VideoGuideNotice } from "@/components/video/VideoGuideNotice";
 import { DuplicateOrderGuard } from "@/components/DuplicateOrderGuard";
 import { SpotFundsCurrencyWarning } from "@/components/SpotFundsCurrencyWarning";
 import { RefreshButton } from "@/components/RefreshButton";
-import { PageSizeSelect, TablePagination } from "@/components/TableControls";
+import {
+  DecimalsMenu,
+  PageSizeSelect,
+  TablePagination,
+} from "@/components/TableControls";
 import { ValueChips } from "@/components/ValueChips";
 import {
   AlertDialog,
@@ -113,6 +118,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { shownDigits, type ShownDecimals } from "@/i18n/format";
 import { accountScope } from "@/lib/accountScope";
 import { absoluteAppUrl, textParam } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
@@ -128,6 +134,7 @@ import {
   canAddAnyPolicy,
   canWriteLimit,
 } from "@/pages/LimitDialog";
+import { useDisplayPreferences } from "@/theme/display-context";
 
 const ALL = "all";
 const SCOPE_COLUMN_CLASS = "w-[var(--policies-scope-column-width)]";
@@ -248,19 +255,30 @@ function requireRuleMode(mode: Limit["mode"]): RuleMode {
 }
 
 /** The values a row's chips show: rule and funds limit mode chips read as
- *  localized names; every other kind shows its values as stored. */
-function chipValues(limit: Limit, t: TFunction): Record<string, string> {
+ *  localized names, decimals with the digits a table shows, and every other
+ *  kind as stored. */
+function chipValues(
+  limit: Limit,
+  t: TFunction,
+  decimals: ShownDecimals,
+): Record<string, string> {
+  const values = Object.fromEntries(
+    Object.entries(limit.values).map(([kind, value]) => [
+      kind,
+      DECIMAL_POLICY_FIELDS.has(kind) ? shownDigits(value, decimals) : value,
+    ]),
+  );
   if (limitPolicyHasMode(limit.policy)) {
     return {
-      ...limit.values,
+      ...values,
       mode: ruleModeLabel(t, requireRuleMode(limit.mode)),
     };
   }
   if (limit.policy !== "spot_funds_limit_mode") {
-    return limit.values;
+    return values;
   }
   return {
-    ...limit.values,
+    ...values,
     mode: t(`spotFundsMode.modes.${limit.values.mode}.title`),
   };
 }
@@ -387,6 +405,7 @@ function PoliciesTable({
   const can = useCan();
   const canDelete = can("limits.delete");
   const { showsAccounts } = accountScope();
+  const { decimals } = useDisplayPreferences();
   return (
     <Table>
       <TableHeader>
@@ -540,7 +559,7 @@ function PoliciesTable({
                 )}
               </TableCell>
               <TableCell>
-                <ValueChips values={chipValues(limit, t)} />
+                <ValueChips values={chipValues(limit, t, decimals)} />
               </TableCell>
               <TableCell className="text-right">
                 {!readOnly && (
@@ -986,16 +1005,19 @@ function LimitsPage() {
         onClearActive={clearFilters}
         clearActiveLabel={tc("filters.clearAll")}
         trailing={
-          <div className="flex items-end">
-            {!link.problem && (
-              <ShareLinkButton
-                href={shareHref}
-                title={tc("rowActions.shareFilters")}
-                copiedTitle={tc("rowActions.copiedLink")}
-                size={32}
-              />
-            )}
-          </div>
+          <>
+            <DecimalsMenu />
+            <div className="flex items-end">
+              {!link.problem && (
+                <ShareLinkButton
+                  href={shareHref}
+                  title={tc("rowActions.shareFilters")}
+                  copiedTitle={tc("rowActions.copiedLink")}
+                  size={32}
+                />
+              )}
+            </div>
+          </>
         }
       >
         {showsAccounts && (

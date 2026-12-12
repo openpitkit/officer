@@ -115,3 +115,12 @@ export function skeletonColumns(): number {
   }
   return bar.parentElement.children.length;
 }
+
+/** Store the operator's choice of the digits tables show, as the panel does. */
+export function storeDecimals(
+  places: "all" | number,
+  zeros: "shown" | "hidden" = "shown",
+) {
+  localStorage.setItem("pit-officer-decimal-places", String(places));
+  localStorage.setItem("pit-officer-trailing-zeros", zeros);
+}

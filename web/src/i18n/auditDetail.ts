@@ -17,6 +17,7 @@
 
 import i18n from "i18next";
 
+import { DECIMAL_POLICY_FIELDS } from "@/api/builtInPolicies";
 import type { AuditDetail } from "@/api/types";
 import {
   codeLabel,
@@ -28,15 +29,15 @@ import {
   statusLabel,
   warnMissingOnce,
 } from "@/i18n/codeLabel";
-import { pnlDigits } from "@/lib/pnl";
+import { ALL_DECIMALS, shownDigits, type ShownDecimals } from "@/i18n/format";
+import { pnlDecimals } from "@/lib/pnl";
 
 const booleanLabel = (v: string) => codeLabel(`audit:detailValue.${v}`, v);
 
-/** The label of each detail value that is a code, and the shown digits of a P&L
- *  one, by placeholder or field name. Every other value - an identifier, a
- *  number, operator text, an engine message - is shown as written. */
+/** The label of each detail value that is a code, by placeholder or field name.
+ *  Every other value but a decimal - an identifier, a count, operator text, an
+ *  engine message - is shown as written. */
 const VALUE_LABELS: Record<string, (value: string) => string> = {
-  previousPnl: pnlDigits,
   previousHalt: (v) => pnlHaltText(i18n.t, v) ?? v,
   zip: booleanLabel,
   reservedAmountKind: (v) =>
@@ -55,6 +56,16 @@ const VALUE_LABELS: Record<string, (value: string) => string> = {
   delimiter: (v) => codeLabel(`common:businessCsv.delimiters.${v}`, v),
 };
 
+/** The placeholders and fields that carry a decimal, apart from the P&L one. */
+const DECIMAL_VALUES = new Set([
+  ...DECIMAL_POLICY_FIELDS,
+  "qty",
+  "leavesQty",
+  "reservedAmountBefore",
+  "reservationRemainder",
+  "preReportReserveQty",
+]);
+
 /** The placeholders that may carry a sentinel for an absent side of a
  *  transition (framework/domain/audit_detail.go), and the catalog entry of
  *  each sentinel. */
@@ -64,10 +75,20 @@ const SENTINEL_KEYS: Record<string, string> = {
   "<unset>": "audit:detailValue.unset",
 };
 
-function paramValue(name: string, value: string): string {
+function paramValue(
+  name: string,
+  value: string,
+  decimals: ShownDecimals,
+): string {
   const sentinel = SENTINEL_PARAMS.has(name) ? SENTINEL_KEYS[value] : undefined;
   if (sentinel !== undefined) {
     return codeLabel(sentinel, value);
+  }
+  if (name === "previousPnl") {
+    return shownDigits(value, pnlDecimals(decimals));
+  }
+  if (DECIMAL_VALUES.has(name)) {
+    return shownDigits(value, decimals);
   }
   const label = VALUE_LABELS[name];
   return label === undefined ? value : label(value);
@@ -82,8 +103,13 @@ function paramValue(name: string, value: string): string {
  *  A detail without a code is its stored text: an action recorded without a
  *  detail. A code with no catalog template, such as one from a server newer
  *  than this panel, shows the stored English text and is reported once per
- *  code with `console.warn`. */
-export function auditDetailText(detail: AuditDetail): string {
+ *  code with `console.warn`.
+ *
+ *  A table passes the operator's choice of shown digits as `decimals`. */
+export function auditDetailText(
+  detail: AuditDetail,
+  decimals: ShownDecimals = ALL_DECIMALS,
+): string {
   if (detail.code === "") {
     return detail.text;
   }
@@ -98,7 +124,7 @@ export function auditDetailText(detail: AuditDetail): string {
   const values = Object.fromEntries(
     Object.entries(detail.params).map(([name, value]) => [
       name,
-      paramValue(name, value),
+      paramValue(name, value, decimals),
     ]),
   );
   // `replace` keeps placeholder names such as `count` or `context` out of
@@ -107,7 +133,7 @@ export function auditDetailText(detail: AuditDetail): string {
   const tail = detail.fields
     .map(
       (field) =>
-        ` ${codeLabel(`audit:detailField.${field.name}`, field.name)}=${paramValue(field.name, field.value)}`,
+        ` ${codeLabel(`audit:detailField.${field.name}`, field.name)}=${paramValue(field.name, field.value, decimals)}`,
     )
     .join("");
   return line + tail;
