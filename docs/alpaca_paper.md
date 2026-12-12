@@ -14,7 +14,7 @@ command. Free port 8787 first and use a new volume for this exercise.
 ```sh
 docker run -d --name officer-paper-050 --restart unless-stopped -p 127.0.0.1:8787:8787 \
   -v officer-paper-050-data:/data \
-  ghcr.io/openpitkit/officer:0.5.0
+  ghcr.io/openpitkit/officer@sha256:41cf9093dcfae6811ab83ae38812cfa605ded93d1f46579948737503035fb605
 ```
 
 1. Open <http://127.0.0.1:8787/setup>. Choose multiple accounts, **Check
