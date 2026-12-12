@@ -20,6 +20,7 @@ package node
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -284,69 +285,67 @@ func (r archiveResetRealm) RecordAccountPnlReset(ctx context.Context, a domain.A
 	return r.AppendAudit(ctx, entry)
 }
 
-type archiveBlockResetRealm struct {
+type archiveMutationRealm struct {
 	archiveResetRealm
-	afterBlock func()
-	prepared   chan struct{}
+	checkLocked func(string)
+	afterWrite  string
 }
 
-func (r archiveBlockResetRealm) SetAccountBlocked(ctx context.Context, code domain.AccountID, blocked bool, reason string) error {
+func (r *archiveMutationRealm) SetAccountBlocked(ctx context.Context, code domain.AccountID, blocked bool, reason string) error {
+	r.checkLocked("block write")
 	if err := r.RealmStore.SetAccountBlocked(ctx, code, blocked, reason); err != nil {
 		return err
 	}
-	r.afterBlock()
+	r.afterWrite = "block"
 	return nil
 }
 
-func (r archiveBlockResetRealm) AccountPnlResetRecorded(context.Context, domain.EngineAccountID, string) (bool, error) {
-	close(r.prepared)
-	return false, nil
+func (r *archiveMutationRealm) RecordAccountPnlReset(ctx context.Context, a domain.Account, runID string, entry store.AuditEntry) error {
+	r.checkLocked("reset write")
+	if err := r.archiveResetRealm.RecordAccountPnlReset(ctx, a, runID, entry); err != nil {
+		return err
+	}
+	r.afterWrite = "reset"
+	return nil
 }
 
-func TestArchivedBlockDoesNotReturnLaterPnlReset(t *testing.T) {
+func (r *archiveMutationRealm) GetAccount(ctx context.Context, code domain.AccountID) (domain.Account, bool, error) {
+	if r.afterWrite != "" {
+		r.checkLocked(r.afterWrite + " response read")
+		r.afterWrite = ""
+	}
+	return r.RealmStore.GetAccount(ctx, code)
+}
+
+func TestArchivedBlockAndPnlResetHoldMutationLockThroughRead(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	n, realm := newTestNode(t, newFakeEngine())
 	if _, err := realm.CreateAccount(ctx, domain.Account{Code: "desk", Archived: true, Pnl: "7"}); err != nil {
 		t.Fatal(err)
 	}
-	prepared, done := make(chan struct{}), make(chan struct{})
-	var reset domain.Account
-	var resetErr error
-	n.realm = archiveBlockResetRealm{
+	var checked []string
+	n.realm = &archiveMutationRealm{
 		archiveResetRealm: archiveResetRealm{realm},
-		prepared:          prepared,
-		afterBlock: func() {
-			go func() {
-				defer close(done)
-				reset, resetErr = n.ResetAccountPnl(ctx, "desk", "daily", domain.Caller{Source: domain.SourceSystem})
-			}()
-			// Let the scheduled reset reach its write before the block reads
-			// its response. Only the mutation lock should keep it out.
-			select {
-			case <-prepared:
-			case <-done:
-				return
-			case <-time.After(5 * time.Second):
-				t.Error("scheduled reset did not reach its write")
-				return
+		checkLocked: func(step string) {
+			if n.mutate.TryLock() {
+				n.mutate.Unlock()
+				t.Errorf("%s ran without the mutation lock", step)
 			}
-			select {
-			case <-done:
-			case <-time.After(50 * time.Millisecond):
-			}
+			checked = append(checked, step)
 		},
 	}
 	block, err := n.SetAccountBlocked(ctx, NewMutationKey(), "desk", true, "risk", domain.MissingAccountReject, testCaller)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !block.Blocked || block.Pnl != "7" {
+		t.Fatalf("block response: %+v, %v", block, err)
 	}
-	<-done
-	if !block.Blocked || block.Pnl != "7" {
-		t.Errorf("block response: %+v", block)
+	reset, err := n.ResetAccountPnl(ctx, "desk", "daily", domain.Caller{Source: domain.SourceSystem})
+	if err != nil || !reset.Blocked || reset.Pnl != "0" {
+		t.Fatalf("reset response: %+v, %v", reset, err)
 	}
-	if resetErr != nil || !reset.Blocked || reset.Pnl != "0" {
-		t.Errorf("reset response: %+v, %v", reset, resetErr)
+	want := []string{"block write", "block response read", "reset write", "reset response read"}
+	if !slices.Equal(checked, want) {
+		t.Errorf("checked %v, want %v", checked, want)
 	}
 }
 
