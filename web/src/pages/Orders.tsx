@@ -146,6 +146,7 @@ import {
   isUnpaddedDecimalString,
   subtractDecimalStrings,
 } from "@/lib/numberStep";
+import { useReferencePageFeatures } from "@/lib/referencePageFeatures";
 import { shareUrl, textParam } from "@/lib/shareLink";
 import { sortDirection } from "@/lib/sortDirection";
 import { localDateTimeFilter } from "@/lib/dateTimeFilter";
@@ -793,6 +794,7 @@ function SubmitOrderDialog({
     sendLiveOrder,
   } = useOfficerApi();
   const can = useCan();
+  const { apiDocs } = useReferencePageFeatures();
   const submitTabs = allowedSubmitTabs(can);
   const venueModes = allowedVenueModes(can);
   const canCheck = can("orders.check.post");
@@ -1466,15 +1468,17 @@ function SubmitOrderDialog({
                 ? t("addOrder.dialog.submitModeVenueHelp")
                 : t("addOrder.dialog.submitModeHoldHelp")}
         </p>
-        <a
-          href="/docs"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex shrink-0 items-center gap-1 text-[0.6875rem] font-medium text-muted-lt underline-offset-2 hover:text-accent hover:underline"
-        >
-          {t("addOrder.dialog.openApi")}
-          <ExternalLink className="h-3 w-3" />
-        </a>
+        {apiDocs && (
+          <a
+            href="/docs"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 text-[0.6875rem] font-medium text-muted-lt underline-offset-2 hover:text-accent hover:underline"
+          >
+            {t("addOrder.dialog.openApi")}
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        )}
       </div>
       <div className="flex flex-col gap-y-1.5">
         <Label htmlFor="so-external-id">
@@ -2210,6 +2214,7 @@ function ExecReportDialog({
   const { t: tc } = useTranslation();
   const { submitExecutionReport } = useOfficerApi();
   const { showsAccounts } = accountScope();
+  const { forceExecutionReport } = useReferencePageFeatures();
   const statusTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const initialStatus = initialValues?.status ?? "filled";
@@ -2383,7 +2388,7 @@ function ExecReportDialog({
           currency: commissionCurrencyValue,
         };
       }
-      if (force) {
+      if (forceExecutionReport && force) {
         body.force = true;
       }
       const result = await submitExecutionReport(orderExternalId, body);
@@ -2674,16 +2679,18 @@ function ExecReportDialog({
               </div>
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-text cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={force}
-                onChange={(e) => setForce(e.target.checked)}
-                disabled={busy}
-                className="accent-[var(--accent)]"
-              />
-              {t("execReport.dialog.force")}
-            </label>
+            {forceExecutionReport && (
+              <label className="flex items-center gap-2 text-xs text-text cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={force}
+                  onChange={(e) => setForce(e.target.checked)}
+                  disabled={busy}
+                  className="accent-[var(--accent)]"
+                />
+                {t("execReport.dialog.force")}
+              </label>
+            )}
 
             {error && (
               <ErrorBanner message={error} onDismiss={() => setError(null)} />
@@ -2817,6 +2824,10 @@ function OrderReviewSection({
 }) {
   const { t } = useTranslation("orders");
   const can = useCan();
+  const { trading } = useReferencePageFeatures();
+  // Approving an order with a destination sends it to the venue.
+  const canApprove = !review.destination || trading;
+  const canForce = canApprove && review.held && can("orders.review.force.post");
   const [cancelOpen, setCancelOpen] = useState(false);
   const [forceOpen, setForceOpen] = useState(false);
   return (
@@ -2881,7 +2892,7 @@ function OrderReviewSection({
       )}
       {error && <ErrorBanner message={error} onDismiss={onDismissError} />}
       <div className="flex gap-2">
-        {can("orders.review.confirm.post") && (
+        {canApprove && can("orders.review.confirm.post") && (
           <Button
             size="sm"
             disabled={action !== null}
@@ -2907,7 +2918,7 @@ function OrderReviewSection({
               : t("detail.dialog.workflow.cancel")}
           </Button>
         )}
-        {review.held && can("orders.review.force.post") && (
+        {canForce && (
           <Button
             variant="outline"
             size="sm"
@@ -2922,7 +2933,7 @@ function OrderReviewSection({
         )}
         <VideoGuideButton video="orderReview" className="ml-auto" />
       </div>
-      {review.held && (
+      {canForce && (
         <ConfirmDialog
           open={forceOpen}
           onOpenChange={setForceOpen}
@@ -2979,6 +2990,7 @@ function OrderDetailDialog({
   const globalAccountFilter = useGlobalAccountFilter();
   const { showsAccounts } = accountScope();
   const can = useCan();
+  const features = useReferencePageFeatures();
   const canClone = allowedSubmitTabs(can).length > 0;
   const canSubmitExecReport = can("orders.execution-reports.post");
   const canConfirm = can("orders.confirm.post");
@@ -3094,7 +3106,12 @@ function OrderDetailDialog({
 
   const awaitingReview =
     state.phase === "ready" && state.order.status === "awaiting_review";
-  const canUseExecutionActions = state.phase === "ready" && !awaitingReview;
+  // A finished order takes a report by force only.
+  const canUseExecutionActions =
+    state.phase === "ready" &&
+    !awaitingReview &&
+    (features.forceExecutionReport ||
+      !TERMINAL_ORDER_STATUSES.some((status) => status === state.order.status));
   // The backend owns activity validation; review orders cannot execute yet.
   const canUseWorkflowShortcut =
     state.phase === "ready" &&
@@ -3151,6 +3168,7 @@ function OrderDetailDialog({
       : "";
   const adjustmentsLinkAllowed =
     state.phase === "ready" &&
+    features.hasPage("positions") &&
     (globalAccountFilter.account === "" ||
       globalAccountFilter.account === state.order.account);
   const bannerClass =

@@ -22,6 +22,7 @@ import type * as UseOrdersModule from "@/api/useOrders";
 import type * as UseTradesModule from "@/api/useTrades";
 import {
   act,
+  cleanup,
   fireEvent,
   screen,
   waitFor,
@@ -63,13 +64,22 @@ import type {
   VenueOrder,
 } from "@/api/types";
 import type { PollingResult } from "@/api/usePolling";
-import { ApiError, type ApiErrorCode, type OfficerApi } from "@/framework";
+import {
+  ApiError,
+  openReferencePageFeatures,
+  registerRoute,
+  resetRoutes,
+  type ApiErrorCode,
+  type OfficerApi,
+  type ReferencePageFeature,
+} from "@/framework";
 import { badgeVariants } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { SidebarProvider } from "@/components/SidebarContext";
 import i18n from "@/i18n";
 import { formatDate, formatDateTime, formatTime } from "@/i18n/format";
 import { Orders } from "@/pages/Orders";
+import { registerOfficerDefaults } from "@/register";
 import { Detail as OrderReviewAlertDetail } from "@/alerts/OrderReviewAlert";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { ThemeProvider } from "@/theme/ThemeProvider";
@@ -375,11 +385,16 @@ function setStoredPreference(key: string, value: string) {
   document.cookie = `${encodeURIComponent(key)}=${encodeURIComponent(value)}; Path=/; SameSite=Lax`;
 }
 
+type RenderOrdersOptions = Pick<
+  RenderWithApiOptions,
+  "auth" | "persistGlobalAccount" | "referencePageFeatures"
+>;
+
 function renderOrders(
   initialEntry: string,
   navigation?: ReactNode,
   apiOverrides?: Partial<OfficerApi>,
-  options: Pick<RenderWithApiOptions, "auth" | "persistGlobalAccount"> = {},
+  options: RenderOrdersOptions = {},
 ) {
   return render(
     <I18nextProvider i18n={i18n}>
@@ -428,6 +443,8 @@ beforeEach(async () => {
   // ends before its submit (a timeout on a stalled machine) would hand its
   // queued submitOrder result to the next cases.
   vi.resetAllMocks();
+  resetRoutes();
+  registerOfficerDefaults(["positions"]);
   useTradingMock.mockReturnValue(defaultTradingResult);
   await i18n.changeLanguage("en");
   useOrdersMock.mockReturnValue(readyPage<Order>([]));
@@ -6324,11 +6341,11 @@ it.each(["orders", "trades"])(
 async function openSampleOrderDetail(
   user: ReturnType<typeof userEvent.setup>,
   detail: OrderDetail,
-  persistGlobalAccount = false,
+  options: RenderOrdersOptions = {},
 ) {
   useOrdersMock.mockReturnValue(readyPage<Order>([detail.order]));
   fetchOrderDetailMock.mockResolvedValue(detail);
-  renderOrders("/orders", undefined, undefined, { persistGlobalAccount });
+  renderOrders("/orders", undefined, undefined, options);
   await user.click(screen.getByText(detail.order.id));
   return screen.findByRole("dialog", {
     name: `Order ${detail.order.id}`,
@@ -8327,7 +8344,7 @@ describe("Order detail venue section", () => {
         trades: [],
         venueOrder: linkedVenueOrder,
       },
-      true,
+      { persistGlobalAccount: true },
     );
 
     expect(
@@ -9207,6 +9224,327 @@ describe("Orders split rights", () => {
       screen.queryByPlaceholderText(/^exact id$/i),
     ).not.toBeInTheDocument();
   });
+});
+
+describe("Orders features a host omits", () => {
+  const omitting = (feature: ReferencePageFeature) => ({
+    referencePageFeatures: { ...openReferencePageFeatures, [feature]: false },
+  });
+  const standalone = { referencePageFeatures: openReferencePageFeatures };
+  const forceLabel = /^Force: bypass the check/;
+
+  /** An order with one fill, so all three report buttons have a place. */
+  function filledOnce(status: string): OrderDetail {
+    return {
+      order: { ...sampleOrder, status },
+      events: [
+        {
+          id: "evt-fill",
+          order: sampleOrder.id,
+          at: sampleOrder.at,
+          type: "fill",
+          source: "panel",
+          principal: "",
+          fillQuantity: "1",
+          fillPrice: "100",
+          fillLockPrice: "",
+          leavesQuantity: "99",
+          orderStatus: "partially_filled",
+          signed: false,
+        },
+      ],
+      trades: [sampleTrade],
+    };
+  }
+
+  const REPORT_BUTTONS = [
+    "Submit execution report",
+    `Clone execution report from order ${sampleOrder.id}`,
+    `Clone execution report for trade ${sampleTrade.id}`,
+  ];
+
+  function shownReportButtons(dialog: HTMLElement) {
+    return REPORT_BUTTONS.filter(
+      (name) => within(dialog).queryByRole("button", { name }) !== null,
+    );
+  }
+
+  it("sends a forced report from the standalone panel", async () => {
+    const user = userEvent.setup();
+    const dialog = await openSampleOrderDetail(
+      user,
+      filledOnce("cancelled"),
+      standalone,
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: REPORT_BUTTONS[1] }),
+    );
+    await user.click(await screen.findByRole("checkbox", { name: forceLabel }));
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() =>
+      expect(submitExecutionReportMock).toHaveBeenCalledWith(sampleOrder.id, {
+        status: "partially_filled",
+        quantity: "1",
+        price: "100",
+        leavesQuantity: "99",
+        force: true,
+      }),
+    );
+  });
+
+  it("clones a forced report without the forced checkbox or flag when the host omits it", async () => {
+    const user = userEvent.setup();
+    const detail = filledOnce("partially_filled");
+    detail.events[0].executionReport = {
+      id: "report-forced",
+      baseAsset: sampleOrder.baseAsset,
+      quoteAsset: sampleOrder.quoteAsset,
+      fillQuantity: "1",
+      fillPrice: "100",
+      leavesQuantity: "99",
+      lockPrice: "",
+      commission: null,
+      order: sampleOrder.id,
+      account: sampleOrder.account,
+      side: sampleOrder.side,
+      orderStatus: "partially_filled",
+      force: true,
+    };
+    const dialog = await openSampleOrderDetail(
+      user,
+      detail,
+      omitting("forceExecutionReport"),
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: REPORT_BUTTONS[1] }),
+    );
+    await screen.findByLabelText("Target status");
+    expect(
+      screen.queryByRole("checkbox", { name: forceLabel }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() =>
+      expect(submitExecutionReportMock).toHaveBeenCalledWith(sampleOrder.id, {
+        status: "partially_filled",
+        quantity: "1",
+        price: "100",
+        leavesQuantity: "99",
+      }),
+    );
+  });
+
+  it("drops a ticked force when the host withdraws it from the open dialog", async () => {
+    const user = userEvent.setup();
+    const referencePageFeatures = { ...openReferencePageFeatures };
+    const dialog = await openSampleOrderDetail(
+      user,
+      filledOnce("partially_filled"),
+      { referencePageFeatures },
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: REPORT_BUTTONS[1] }),
+    );
+    await user.click(await screen.findByRole("checkbox", { name: forceLabel }));
+    referencePageFeatures.forceExecutionReport = false;
+    // Typing renders the dialog again under the new rules.
+    await user.type(screen.getByLabelText("Leaves quantity"), "0");
+    expect(
+      screen.queryByRole("checkbox", { name: forceLabel }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() =>
+      expect(submitExecutionReportMock).toHaveBeenCalledWith(sampleOrder.id, {
+        status: "partially_filled",
+        quantity: "1",
+        price: "100",
+        leavesQuantity: "990",
+      }),
+    );
+  });
+
+  it.each(["filled", "cancelled", "rejected", "rolled_back"])(
+    "offers reports on a %s order only with forceExecutionReport",
+    async (status) => {
+      const user = userEvent.setup();
+      const open = await openSampleOrderDetail(
+        user,
+        filledOnce(status),
+        standalone,
+      );
+      expect(shownReportButtons(open)).toEqual(REPORT_BUTTONS);
+      cleanup();
+
+      const omitted = await openSampleOrderDetail(
+        user,
+        filledOnce(status),
+        omitting("forceExecutionReport"),
+      );
+      expect(shownReportButtons(omitted)).toEqual([]);
+    },
+  );
+
+  it("offers reports on a working order without forceExecutionReport", async () => {
+    const dialog = await openSampleOrderDetail(
+      userEvent.setup(),
+      filledOnce("partially_filled"),
+      omitting("forceExecutionReport"),
+    );
+
+    expect(shownReportButtons(dialog)).toEqual(REPORT_BUTTONS);
+  });
+
+  it.each([
+    ["links", standalone, 1],
+    ["does not link", omitting("apiDocs"), 0],
+  ] as const)(
+    "%s the REST documentation from the add-order dialog",
+    async (_, options, links) => {
+      const user = userEvent.setup();
+      renderOrders("/orders", undefined, undefined, options);
+      const dialog = await openDialog(user);
+
+      expect(
+        within(dialog).queryAllByRole("link", { name: "OpenAPI" }),
+      ).toHaveLength(links);
+    },
+  );
+
+  const destination = {
+    connection: linkedVenueOrder.connection,
+    venueAccount: linkedVenueOrder.venueAccount,
+    route: {},
+  };
+
+  function heldForReview(
+    reviewDestination: OrderReview["destination"],
+  ): OrderDetail {
+    return {
+      order: { ...sampleOrder, status: "awaiting_review" },
+      events: [],
+      trades: [],
+      review: {
+        held: true,
+        marks: [
+          {
+            code: "policy_reject",
+            scope: "account",
+            policy: "order_size",
+            reason: "Size needs review",
+            details: "100 > 50",
+            mode: "review_with_hold",
+          },
+        ],
+        lastConfirm: null,
+        destination: reviewDestination,
+      },
+    };
+  }
+
+  async function reviewButtons(dialog: HTMLElement) {
+    const section = await within(dialog).findByRole("region", {
+      name: "Order review",
+    });
+    return within(section)
+      .getAllByRole("button")
+      .map((button) => button.textContent);
+  }
+
+  it.each([
+    ["a destination", "on", destination, standalone, true],
+    ["a destination", "off", destination, omitting("trading"), false],
+    ["no destination", "on", null, standalone, true],
+    ["no destination", "off", null, omitting("trading"), true],
+  ] as const)(
+    "decides a held review with %s while trading is %s",
+    async (_, __, reviewDestination, options, approvable) => {
+      const dialog = await openSampleOrderDetail(
+        userEvent.setup(),
+        heldForReview(reviewDestination),
+        options,
+      );
+
+      expect(await reviewButtons(dialog)).toEqual(
+        approvable ? ["Confirm", "Cancel order", "Force"] : ["Cancel order"],
+      );
+    },
+  );
+
+  it.each([
+    ["orders.review.confirm.post", ["Cancel order", "Force"]],
+    ["orders.review.cancel.post", ["Confirm", "Force"]],
+    ["orders.review.force.post", ["Confirm", "Cancel order"]],
+  ])("hides only its own review button without %s", async (denied, shown) => {
+    const dialog = await openSampleOrderDetail(
+      userEvent.setup(),
+      heldForReview(destination),
+      { ...standalone, auth: { can: (id) => id !== denied } },
+    );
+
+    expect(await reviewButtons(dialog)).toEqual(shown);
+  });
+
+  it("closes the open force confirmation when the host withdraws trading", async () => {
+    const user = userEvent.setup();
+    const referencePageFeatures = { ...openReferencePageFeatures };
+    const dialog = await openSampleOrderDetail(
+      user,
+      heldForReview(destination),
+      { referencePageFeatures },
+    );
+    await user.click(
+      await within(dialog).findByRole("button", { name: "Force" }),
+    );
+    // The language event renders the page again, here under the same rules.
+    await act(() => i18n.changeLanguage("en"));
+    expect(
+      screen.getByRole("alertdialog", { name: "Force this order?" }),
+    ).toBeVisible();
+
+    referencePageFeatures.trading = false;
+    await act(() => i18n.changeLanguage("en"));
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(await reviewButtons(dialog)).toEqual(["Cancel order"]);
+    expect(forceOrderReviewMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["does not register", true],
+    ["keeps from the caller", false],
+  ])(
+    "shows the venue fees without the adjustments link to a page the host %s",
+    async (_, permitted) => {
+      resetRoutes();
+      if (!permitted) {
+        registerRoute({
+          id: "positions",
+          path: "/positions",
+          order: 1,
+          permission: "positions.read",
+        });
+      }
+      const dialog = await openSampleOrderDetail(
+        userEvent.setup(),
+        {
+          order: sampleOrder,
+          events: [],
+          trades: [],
+          venueOrder: linkedVenueOrder,
+        },
+        { auth: { hasPermission: () => permitted } },
+      );
+
+      expect(
+        within(dialog).getByText(/fees that are not tied to orders/),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).queryByRole("link", { name: "View adjustments" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 });
 
 it.each(["side=no", "status=filled,bogus", "amountMode=eq", "atMode=bad"])(

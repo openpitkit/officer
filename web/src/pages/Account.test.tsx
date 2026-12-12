@@ -26,7 +26,7 @@ import { fetchCredentialStorage } from "@/api/credentialStorage";
 import { resetRealizedAccountPnl } from "@/api/accountPnlReset";
 import type { Account as AccountRecord } from "@/api/types";
 import { SidebarProvider } from "@/components/SidebarContext";
-import { ApiError, resetRoutes } from "@/framework";
+import { ApiError, registerRoute, resetRoutes } from "@/framework";
 import i18n from "@/i18n";
 import { setAccountScope } from "@/lib/accountScope";
 import { Account } from "@/pages/Account";
@@ -265,6 +265,20 @@ describe("Account page", () => {
       expect(shownPageLinks()).toEqual([page]);
     },
   );
+
+  it("hides the link to a registered page the caller may not open", async () => {
+    registerRoute({
+      id: "orders",
+      path: "/orders",
+      order: 1,
+      permission: "orders.read",
+    });
+    answering(mainAccount());
+    renderAccount({ hasPermission: (right) => right !== "orders.read" });
+
+    expect(await screen.findByText("USD · account")).toBeVisible();
+    expect(shownPageLinks()).toEqual(["positions", "policies", "audit"]);
+  });
 
   it("keeps the position count and the delete action without the linked pages", async () => {
     resetRoutes();

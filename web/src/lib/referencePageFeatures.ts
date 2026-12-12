@@ -36,7 +36,9 @@ export type ReferencePageFeature =
   | "csv"
   | "settings"
   | "maintenanceNotices"
-  | "resetPnl";
+  | "resetPnl"
+  | "forceExecutionReport"
+  | "apiDocs";
 
 /** Permissions and optional desk-wide visibility required by a control. */
 export type ReferencePageFeatureRule = EntryPermissions & {
@@ -57,6 +59,8 @@ export const openReferencePageFeatures: ReferencePageFeatures = {
   settings: {},
   maintenanceNotices: {},
   resetPnl: {},
+  forceExecutionReport: {},
+  apiDocs: {},
 };
 
 /** Host declarations for the built-in reference pages. */

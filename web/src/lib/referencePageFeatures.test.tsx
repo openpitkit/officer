@@ -73,6 +73,29 @@ describe("reference page rules", () => {
       "useReferencePageFeatures must be used within a ReferencePageContext.Provider",
     );
   });
+  it("offers every feature by default", () => {
+    const { result } = renderHook(useReferencePageFeatures, {
+      wrapper: ({ children }) => (
+        <AuthProvider value={allowAllAuth}>
+          <ReferencePageContext.Provider value={openReferencePageFeatures}>
+            {children}
+          </ReferencePageContext.Provider>
+        </AuthProvider>
+      ),
+    });
+
+    expect(result.current).toEqual({
+      forceDelete: true,
+      trading: true,
+      csv: true,
+      settings: true,
+      maintenanceNotices: true,
+      resetPnl: true,
+      forceExecutionReport: true,
+      apiDocs: true,
+      hasPage: expect.any(Function) as unknown,
+    });
+  });
   it.each([
     ["trading", false],
     ["settings", true],

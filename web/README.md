@@ -142,8 +142,12 @@ entries, and account/group row actions. `dashboard` includes all dashboard
 widgets. `market-data` includes the restart-required navigation entry;
 `service` includes sensitive-data, non-release, logout, and about entries.
 Every nonempty selection also registers the shared locale resource map and
-vocabulary. No entries belonging to other pages are registered. Page content
-and links are unchanged; the host decides which destinations it supports.
+vocabulary. No entries belonging to other pages are registered. The accounts,
+single-account and assets pages hide their links to `orders`, `positions`,
+`policies` and `audit`, and the order details their link to the adjustments in
+`positions`, when that page is not registered or the caller may not open it.
+Other page content and links are unchanged; the host decides which destinations
+it supports.
 
 For host lists, the library exports `TablePagination`, `PageSizeSelect`,
 `TableSkeleton`, and `EmptyState`, with their corresponding `*Props` types.
@@ -260,15 +264,22 @@ least one listed right. Both checks apply if both fields are supplied.
 Supply a complete set of host switches through `ReferencePageContext.Provider`
 above the built-in reference pages and any composition that renders `Page`
 (which reads `maintenanceNotices`). The switches are `forceDelete`, `trading`,
-`csv`, `settings`, `maintenanceNotices` and `resetPnl`. Each accepts
-`permission`, `anyPermission` and `accountScope`, or `false` to omit the
-feature. The standalone panel explicitly supplies `openReferencePageFeatures`,
-an empty rule for every switch. Every read and action on these pages checks
-the route it calls through `can`, so a switch never replaces a route right:
-`trading`, `csv`, `settings` and `resetPnl` apply together with the route
-rights of the elements they show. `AssetCodeField` needs `AuthProvider` but no
-`ReferencePageContext`. Links to other pages follow the registered routes and
-their permissions.
+`csv`, `settings`, `maintenanceNotices`, `resetPnl`, `forceExecutionReport` and
+`apiDocs`. Each accepts `permission`, `anyPermission` and `accountScope`, or
+`false` to omit the feature. The standalone panel explicitly supplies
+`openReferencePageFeatures`, an empty rule for every switch. Every read and
+action on these pages checks the route it calls through `can`, so a switch never
+replaces a route right: `trading`, `csv`, `settings`, `resetPnl` and
+`forceExecutionReport` apply together with the route rights of the elements they
+show. Without `trading`, an order under review that has a trading destination
+can only be cancelled; the switch does not stop venue orders from the add-order
+dialog, a cloned one included, so a host denies `orders.send-paper.post` and
+`orders.send-live.post` for that. Without `forceExecutionReport`, a finished
+order takes no execution report from its details. `apiDocs` shows the link to
+the REST documentation in the add-order dialog. `AssetCodeField` needs
+`AuthProvider` but no `ReferencePageContext`. The links to other pages named
+above with the page selection follow the registered routes and their
+permissions.
 
 Mount `GlobalAccountFilterProvider` inside `AuthProvider` above the built-in
 panel routes that use the global account filter. Its optional `persist` prop
