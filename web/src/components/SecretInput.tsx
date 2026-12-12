@@ -28,21 +28,37 @@ import { passwordHasWhitespace } from "@/framework/password";
  * reaches a spell checker.
  */
 export function SecretInput(
-  props: Omit<ComponentProps<typeof TextField>, "type" | "verbatim" | "action">,
+  props: Omit<
+    ComponentProps<typeof TextField>,
+    "type" | "verbatim" | "action" | "hint"
+  >,
 ) {
   const { t } = useTranslation("validation");
   const [shown, setShown] = useState(false);
   const [refused, setRefused] = useState(false);
+  const [showRecovery, setShowRecovery] = useState(false);
   function edit(value: string) {
     const invalid = props.password === true && passwordHasWhitespace(value);
     setRefused(invalid);
+    if (invalid) setShowRecovery(true);
     props.onChange(invalid ? "" : value);
   }
   return (
     <TextField
       {...props}
       onChange={edit}
-      error={refused ? t("password.whitespace") : props.error}
+      error={
+        refused && props.error === undefined
+          ? t("password.whitespace")
+          : props.error
+      }
+      hint={
+        showRecovery
+          ? t("password.currentWhitespace", {
+              recovery: t("auth:login.forgotPassword"),
+            })
+          : undefined
+      }
       type={shown ? "text" : "password"}
       verbatim
       action={

@@ -61,6 +61,7 @@
     "letter": "Use a letter.",
     "digit": "Use a digit.",
     "whitespace": "Spaces and other whitespace are not allowed.",
+    "currentWhitespace": "If your password contains spaces or other whitespace, select “{{recovery}}” on the login screen and use the code from the server log.",
     "sequence": "Avoid repeated characters and simple sequences.",
     "identity": "Do not include your login or email."
   }

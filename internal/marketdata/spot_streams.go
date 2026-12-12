@@ -59,6 +59,7 @@ type spotWatch struct {
 	reject  func()
 	group   uint64
 	cost    int
+	priced  bool
 	retryAt time.Time // Owned by the socket reader after a refused removal.
 }
 
@@ -475,18 +476,14 @@ func (s *spotSession) quote(symbol string, q md.QuoteUpdate, ok bool) {
 		s.report("decode")
 		return
 	}
-	if !hasSpotPrice(q) {
-		return
-	}
 	if w := s.active[symbol]; w != nil {
 		s.mu.Lock()
 		wanted := s.wanted[symbol] == w
 		s.mu.Unlock()
-		if !wanted {
+		if !wanted || !publishSpotQuote(&w.priced, q) {
 			return
 		}
-		q.Base, q.Quote = w.sub.Base, w.sub.Quote
-		w.deliver(q)
+		w.deliver(w.sub.BindQuote(q))
 		s.progress = true
 	}
 }

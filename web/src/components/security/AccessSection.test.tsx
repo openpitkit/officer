@@ -554,7 +554,12 @@ describe("AccessSection", () => {
         await user.paste(` ${CURRENT} `);
         expect(current).toHaveValue("");
         expect(current).toHaveAttribute("aria-invalid", "true");
+        expect(current).toHaveAccessibleDescription(
+          /Forgot the password\?.*code from the server log/,
+        );
         await user.type(current, CURRENT);
+        expect(current).not.toHaveAttribute("aria-invalid");
+        expect(current).toHaveAccessibleDescription(/Forgot the password\?/);
         expect(confirm).toBeDisabled();
         await user.click(
           within(dialog).getByRole("checkbox", {
@@ -762,13 +767,21 @@ describe("AccessSection", () => {
         );
 
         const dialog = await fillChange(user);
+        const current = within(dialog).getByLabelText("Current password");
+        await user.clear(current);
+        await user.type(current, "p ass");
+        expect(current).not.toHaveAttribute("aria-invalid");
+        expect(current).toHaveAccessibleDescription(/Forgot the password\?/);
+        await user.clear(current);
+        await user.type(current, CURRENT);
+        expect(current).not.toHaveAttribute("aria-invalid");
+        expect(current).toHaveAccessibleDescription(/Forgot the password\?/);
         await user.click(
           within(dialog).getByRole("button", { name: "Change the password" }),
         );
 
-        const current = within(dialog).getByLabelText("Current password");
         expect(current).toHaveAccessibleDescription(
-          "The current password is incorrect.",
+          /The current password is incorrect\..*Forgot the password\?/,
         );
         expect(current).toHaveValue("");
         expect(current).toHaveFocus();

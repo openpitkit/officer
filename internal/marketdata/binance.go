@@ -49,6 +49,7 @@ const (
 )
 
 type binanceConnector struct {
+	retainedSpotPrices
 	dial         func(context.Context, string) (binanceConn, error)
 	sleep        func(context.Context, time.Duration) error
 	fetchSymbols func(ctx context.Context) (map[string]symbolAssets, error)
@@ -84,6 +85,7 @@ type binanceSubscription struct {
 	fwmarketdata.Subscription
 	symbol string
 	stream string
+	priced bool
 }
 
 // binanceControlFrame matches the error/ack frames Binance sends on the
@@ -246,7 +248,11 @@ func (c *binanceConnector) Subscribe(
 	if err != nil {
 		return nil, err
 	}
-	c.subs = normalized
+	c.subs = slices.Clone(normalized)
+	for i := range normalized {
+		normalized[i].priced = c.retainedSpotPrices[normalized[i].External]
+	}
+	c.retainedSpotPrices = nil
 
 	runCtx, cancel := context.WithCancel(ctx)
 	c.mu.Lock()
@@ -399,8 +405,8 @@ func (c *binanceConnector) stream(
 			continue
 		}
 
-		update, ok := parseBinanceQuoteUpdate(payload, subs)
-		if !ok {
+		update, sub := parseBinanceQuoteUpdate(payload, subs)
+		if sub == nil {
 			if !unparsableReported {
 				unparsableSeen++
 				if unparsableSeen >= unparsableThreshold && framesParsed == 0 {
@@ -419,7 +425,7 @@ func (c *binanceConnector) stream(
 			continue
 		}
 
-		if !hasSpotPrice(update) {
+		if !publishSpotQuote(&sub.priced, update) {
 			continue
 		}
 		framesParsed++
@@ -553,24 +559,34 @@ func rawBool(raw json.RawMessage) (bool, bool) {
 
 func parseBinanceQuoteUpdate(
 	payload []byte, subs []binanceSubscription,
-) (fwmarketdata.QuoteUpdate, bool) {
+) (fwmarketdata.QuoteUpdate, *binanceSubscription) {
 	// Decode the envelope; Data stays as raw JSON so we can re-decode it by
 	// exact key below, bypassing Go's case-insensitive struct matching.
 	var message binanceControlFrame
 	if err := json.Unmarshal(payload, &message); err != nil {
-		return fwmarketdata.QuoteUpdate{}, false
+		return fwmarketdata.QuoteUpdate{}, nil
 	}
 
 	symbol, q, ok := binanceTicker(message.Data)
 	if ok {
-		for _, sub := range subs {
-			if sub.symbol == symbol {
-				q.Base, q.Quote = sub.Base, sub.Quote
-				return q, true
+		var first *binanceSubscription
+		for i := range subs {
+			sub := &subs[i]
+			if sub.symbol != symbol {
+				continue
+			}
+			if first == nil {
+				first = sub
+			}
+			if hasSpotPrice(q) || (sub.priced && sub.Base == first.Base && sub.Quote == first.Quote) {
+				return sub.BindQuote(q), sub
 			}
 		}
+		if first != nil {
+			return first.BindQuote(q), first
+		}
 	}
-	return fwmarketdata.QuoteUpdate{}, false
+	return fwmarketdata.QuoteUpdate{}, nil
 }
 
 func binanceTicker(data json.RawMessage) (string, fwmarketdata.QuoteUpdate, bool) {

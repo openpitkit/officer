@@ -61,6 +61,7 @@
     "letter": "Incluya una letra.",
     "digit": "Incluya un dígito.",
     "whitespace": "No se admiten espacios en blanco.",
+    "currentWhitespace": "Si su contraseña contiene espacios en blanco, seleccione «{{recovery}}» en la pantalla de inicio de sesión e introduzca el código del registro del servidor.",
     "sequence": "Evite repetir un carácter o usar una secuencia simple.",
     "identity": "No incluya su nombre de usuario ni su correo electrónico."
   }

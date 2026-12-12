@@ -70,8 +70,9 @@ func InverseQuote(quote domain.MarketDataQuote, instrument domain.MarketDataInst
 // sink. Connectors return Base and Quote verbatim from Subscription; they never
 // derive them from a provider symbol. Price fields are exact decimal strings
 // (empty means absent), matching param.NewPriceFromString; only the fields the
-// engine consumes are carried (mark/bid/ask + timestamp). AsOf is the source
-// observation time.
+// engine consumes are forwarded (mark/bid/ask + timestamp). AsOf is the source
+// observation time. Use Subscription.BindQuote to distinguish symbols sharing
+// the same asset pair.
 type QuoteUpdate struct {
 	// AsOf is the source observation time of the quote.
 	AsOf time.Time
@@ -85,6 +86,9 @@ type QuoteUpdate struct {
 	Bid string
 	// Ask is the best-ask price as an exact decimal string; empty when absent.
 	Ask string
+
+	// Configured source for connectors that identify the subscription.
+	external string
 
 	// The manual fields are manager-internal controls. A BYO manual clear travels
 	// through the connector channel so it is ordered after every already queued

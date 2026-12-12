@@ -38,19 +38,24 @@ func TestMarketDataQuotes(t *testing.T) {
 		source, instrument, other bool
 		age                       time.Duration
 		quote                     bool
+		mark                      string
 		wantStatus                string
 	}{
-		{"fresh", true, true, false, time.Second, true, "fresh"},
-		{"stale", true, true, false, marketdata.FreshnessTTL, true, "stale"},
-		{"disabled instrument with cached quote", true, false, false, time.Second, true, "disabled"},
-		{"disabled source with cached quote", false, true, true, time.Second, true, "disabled"},
-		{"no quote", true, true, false, 0, false, "no_quote"},
+		{"fresh", true, true, false, time.Second, true, "2", "fresh"},
+		{"stale", true, true, false, marketdata.FreshnessTTL, true, "2", "stale"},
+		{"disabled instrument with cached quote", true, false, false, time.Second, true, "2", "disabled"},
+		{"disabled source with cached quote", false, true, true, time.Second, true, "2", "disabled"},
+		{"no quote", true, true, false, 0, false, "", "no_quote"},
+		{"withdrawn", true, true, false, time.Second, true, "", "no_quote"},
+		{"old withdrawal", true, true, false, marketdata.FreshnessTTL, true, "", "no_quote"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			i := backend.MarketDataInstrumentStatus{Instrument: domain.MarketDataInstrument{BaseAsset: "BASE", QuoteAsset: "CASH", Enabled: tc.instrument}}
 			if tc.quote {
-				i.Quote = &domain.MarketDataQuote{Mark: "2", AsOf: now.Add(-tc.age), ReceivedAt: now}
-				i.InverseQuote = &domain.MarketDataQuote{Mark: "0.5", AsOf: i.Quote.AsOf, ReceivedAt: now}
+				i.Quote = &domain.MarketDataQuote{Mark: tc.mark, AsOf: now.Add(-tc.age), ReceivedAt: now}
+				if tc.mark != "" {
+					i.InverseQuote = &domain.MarketDataQuote{Mark: "0.5", AsOf: i.Quote.AsOf, ReceivedAt: now}
+				}
 				i.SyntheticInverse = true
 			}
 			s := backend.MarketDataStatus{Instances: []backend.MarketDataInstanceStatus{{Instance: domain.MarketDataInstance{Enabled: tc.source, Provider: domain.MarketDataProviderBYO, Credentials: "private-fixture"}, Instruments: []backend.MarketDataInstrumentStatus{i}}, {Instance: domain.MarketDataInstance{Enabled: tc.other}}}}

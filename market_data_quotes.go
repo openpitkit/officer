@@ -92,7 +92,7 @@ func marketDataQuotes(snapshot backend.MarketDataStatus, filter *quotePair, now 
 		switch {
 		case !active:
 			row.Status = "disabled"
-		case q == nil:
+		case q == nil || (q.Mark == "" && q.Bid == "" && q.Ask == ""):
 			row.Status = "no_quote"
 		default:
 			row.Status = "fresh"

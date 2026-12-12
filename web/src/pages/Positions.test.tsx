@@ -44,6 +44,7 @@ import {
   storeDecimals,
 } from "@/test/pageHelpers";
 import { I18nextProvider } from "react-i18next";
+import { useState } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -62,7 +63,9 @@ import { useAdjustmentsPage } from "@/api/useAdjustments";
 import { useBalancesPage } from "@/api/useBalances";
 import { SidebarProvider } from "@/components/SidebarContext";
 import {
+  allowAllAuth,
   ApiError,
+  AuthProvider,
   MAX_LIST_LIMIT,
   openReferencePageFeatures,
   unregisterRoute,
@@ -71,6 +74,7 @@ import {
 import i18n from "@/i18n";
 import { formatDate, formatTime } from "@/i18n/format";
 import { setAccountScope } from "@/lib/accountScope";
+import { GlobalAccountFilterProvider } from "@/lib/GlobalAccountFilterProvider";
 import { ACTIVE_STATUS_QUERY } from "@/lib/orderStatus";
 import { Positions } from "@/pages/Positions";
 import { registerOfficerDefaults } from "@/register";
@@ -269,6 +273,7 @@ function renderPositions(
   initialEntry = "/positions",
   auth?: RenderWithApiOptions["auth"],
   referencePageFeatures?: RenderWithApiOptions["referencePageFeatures"],
+  page = <Positions />,
 ) {
   return render(
     <I18nextProvider i18n={i18n}>
@@ -278,9 +283,7 @@ function renderPositions(
           tradeStyleStorageKey="pit-test-style"
         >
           <MemoryRouter initialEntries={[initialEntry]}>
-            <SidebarProvider>
-              <Positions />
-            </SidebarProvider>
+            <SidebarProvider>{page}</SidebarProvider>
             <LocationProbe />
           </MemoryRouter>
         </DisplayPreferencesProvider>
@@ -1961,6 +1964,59 @@ describe("Positions business CSV", () => {
     ).toBeNull();
   });
 
+  it.each([1, 2])(
+    "abandons a delayed history page %i when the caller changes",
+    async (delayedPage) => {
+      function ScopedPositions() {
+        const [user, setUser] = useState({ id: "first" });
+        return (
+          <AuthProvider value={{ ...allowAllAuth, user }}>
+            <button onClick={() => setUser({ id: "second" })}>
+              Switch caller
+            </button>
+            <GlobalAccountFilterProvider>
+              <Positions />
+            </GlobalAccountFilterProvider>
+          </AuthProvider>
+        );
+      }
+
+      const row = acceptedAdjustment({ type: "deposit", asset: "AAPL" });
+      const pending = deferred<{ items: Adjustment[]; total: number }>();
+      if (delayedPage === 2) {
+        fetchAdjustmentsMock.mockResolvedValueOnce({ items: [row], total: 2 });
+      }
+      fetchAdjustmentsMock.mockReturnValueOnce(pending.promise);
+      renderPositions(
+        "/positions?tab=history",
+        undefined,
+        undefined,
+        <ScopedPositions />,
+      );
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /export history csv/i }),
+        );
+      });
+      expect(fetchAdjustmentsMock).toHaveBeenCalledTimes(delayedPage);
+      const signal = fetchAdjustmentsMock.mock.calls[delayedPage - 1][1];
+      expect(signal.aborted).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: "Switch caller" }));
+      expect(signal.aborted).toBe(true);
+
+      // This host completes the request even though it received an abort.
+      await act(async () => {
+        pending.resolve({ items: [{ ...row, id: "adj-late" }], total: 2 });
+      });
+      expect(fetchAdjustmentsMock).toHaveBeenCalledTimes(delayedPage);
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
+      expect(
+        screen.getByRole("button", { name: /export history csv/i }),
+      ).toBeEnabled();
+      expect(screen.queryByText(/export the history again/i)).toBeNull();
+    },
+  );
+
   it.each(["failed", "changed", "empty", "duplicate"])(
     "discards the history export on a %s second page",
     async (failure) => {
@@ -1993,6 +2049,22 @@ describe("Positions business CSV", () => {
     },
   );
 
+  it("reports a host abort when the history export signal is still live", async () => {
+    fetchAdjustmentsMock.mockRejectedValueOnce(
+      new DOMException("Export cancelled", "AbortError"),
+    );
+    renderPositions("/positions?tab=history");
+    const button = screen.getByRole("button", { name: /export history csv/i });
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(fetchAdjustmentsMock).toHaveBeenCalledTimes(1);
+    expect(button).toBeEnabled();
+    expect(fetchAdjustmentsMock.mock.calls[0][1].aborted).toBe(false);
+    expect(screen.getByText(/Export cancelled/)).toBeVisible();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
   it("exports the visible time range before the history list debounce", async () => {
     const min = "2026-01-01T12:00";
     const max = "2026-01-04T12:00";
@@ -2019,6 +2091,7 @@ describe("Positions business CSV", () => {
         atMin: new Date(from).toISOString(),
         atMax: new Date(to).toISOString(),
       }),
+      expect.any(AbortSignal),
     );
   });
 
@@ -2054,9 +2127,11 @@ describe("Positions business CSV", () => {
       screen.getByRole("button", { name: /export history csv/i }),
     );
     await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
+    const signal = fetchAdjustmentsMock.mock.calls[0][1];
+    expect(signal).toBeInstanceOf(AbortSignal);
     expect(fetchAdjustmentsMock.mock.calls).toEqual([
-      [{ ...filters, limit: MAX_LIST_LIMIT, offset: 0 }],
-      [{ ...filters, limit: MAX_LIST_LIMIT, offset: MAX_LIST_LIMIT }],
+      [{ ...filters, limit: MAX_LIST_LIMIT, offset: 0 }, signal],
+      [{ ...filters, limit: MAX_LIST_LIMIT, offset: MAX_LIST_LIMIT }, signal],
     ]);
     const blob = vi.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0];
     if (!(blob instanceof Blob)) {

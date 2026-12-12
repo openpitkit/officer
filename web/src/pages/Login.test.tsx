@@ -104,11 +104,41 @@ describe("Login", () => {
       await user.click(submitButton());
       expect(passwordField()).toHaveValue("");
       expect(passwordField()).toHaveAttribute("aria-invalid", "true");
+      expect(passwordField()).toHaveAccessibleDescription(
+        /Forgot the password\?.*code from the server log/,
+      );
       expect(fetchMock).not.toHaveBeenCalled();
       await attempt(user);
       expect(onLoggedIn).toHaveBeenCalledTimes(1);
     },
   );
+
+  it("keeps whitespace recovery guidance while typing and after a server refusal", async () => {
+    const user = userEvent.setup();
+    const { fetchMock, onLoggedIn } = renderLogin(() =>
+      errorResponse(401, "invalid_password"),
+    );
+    const field = passwordField();
+    const recovery = /Forgot the password\?.*code from the server log/;
+    await user.type(field, "p ass");
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(field).toHaveAccessibleDescription(recovery);
+    expect(screen.getByText(recovery)).toBeVisible();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await user.clear(field);
+    await user.type(field, PASSWORD);
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(field).toHaveAccessibleDescription(recovery);
+    await user.click(submitButton());
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({
+      password: PASSWORD,
+    });
+    expect(field).toHaveAccessibleDescription(
+      /Wrong password\..*Forgot the password\?/,
+    );
+    expect(onLoggedIn).not.toHaveBeenCalled();
+  });
 
   it("sends no empty password", async () => {
     const user = userEvent.setup();

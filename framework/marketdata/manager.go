@@ -599,6 +599,19 @@ func (m *Manager) startInstanceLocked(
 		Subscriptions: cloneSubscriptions(subs),
 	}
 	symbols := externalSymbolsFor(subs)
+	// A restart retains one snapshot per pair. Its source may be any of
+	// the configured symbols, independent of subscription order.
+	restorer, restores := connector.(interface{ RestorePricedSymbol(string) })
+	for _, sub := range subs {
+		pair := quoteInstrumentKey{base: sub.Base, quote: sub.Quote}
+		identity := quoteSnapshotIdentity{instanceID: instanceID, external: sub.External, pair: pair}
+		if q, exists := m.latestQuotes[identity]; exists {
+			symbols[pair] = sub.External
+			if restores && hasSnapshotPrice(q) {
+				restorer.RestorePricedSymbol(sub.External)
+			}
+		}
+	}
 	ch, err := connector.Subscribe(ctx, subs)
 	if err != nil {
 		connector.Close()
@@ -963,8 +976,12 @@ func (m *Manager) drain(
 			m.releaseGate(m.sinkApplyGate)
 			continue
 		}
-		received.Store(quoteInstrumentKey{base: update.Base, quote: update.Quote}, true)
-		external := symbols[quoteInstrumentKey{base: update.Base, quote: update.Quote}]
+		pair := quoteInstrumentKey{base: update.Base, quote: update.Quote}
+		received.Store(pair, true)
+		external := symbols[pair]
+		if update.external != "" {
+			external = update.external
+		}
 		m.recordQuoteArrival(generation, instanceID, external, time.Now())
 		if !m.runGenerationIsCurrent(generation) {
 			m.releaseGate(m.sinkApplyGate)
@@ -985,15 +1002,13 @@ func (m *Manager) drain(
 			directApplied := m.pushToSink(generation, instanceID, sink, update)
 			syntheticApplied := false
 			if directApplied {
-				m.recordAcceptedSnapshot(
-					instanceID,
-					update,
-					quoteSnapshot(instance, symbols, update),
-				)
-				if _, planned := syntheticPairs[quoteInstrumentKey{
-					base: update.Base, quote: update.Quote,
-				}]; planned {
-					if inverted, ok := InvertQuote(update); ok {
+				previous := quoteSnapshotIdentity{instanceID: instanceID, external: symbols[pair], pair: pair}
+				withdrawn := m.recordAcceptedSnapshot(previous, quoteSnapshot(instance, external, update))
+				symbols[pair] = external
+				if _, planned := syntheticPairs[pair]; planned {
+					// A withdrawal has no reciprocal price, but its swapped
+					// pair and timestamp still replace the old synthetic quote.
+					if inverted, ok := InvertQuote(update); ok || withdrawn {
 						syntheticApplied = m.pushToSink(
 							generation, instanceID, sink, inverted,
 						)
@@ -1029,6 +1044,16 @@ func (m *Manager) quoteUpdateIsCurrent(
 	}
 	if update.manual {
 		return m.manualUpdateIsCurrentLocked(instanceID, update)
+	}
+	// A blank from a displaced source must not erase the new owner's price.
+	if update.external != "" && update.Mark == "" && update.Bid == "" && update.Ask == "" {
+		identity := quoteSnapshotIdentity{
+			instanceID: instanceID, external: update.external,
+			pair: quoteInstrumentKey{base: update.Base, quote: update.Quote},
+		}
+		if !hasSnapshotPrice(m.latestQuotes[identity]) {
+			return false
+		}
 	}
 	applied, ok := m.appliedConfig[instanceID]
 	if !ok || applied.Provider != domain.MarketDataProviderBYO {
@@ -1168,9 +1193,7 @@ func (m *Manager) pushToSink(
 	return true
 }
 
-func quoteSnapshot(
-	instance domain.ExternalID, symbols map[quoteInstrumentKey]string, update QuoteUpdate,
-) domain.MarketDataQuote {
+func quoteSnapshot(instance domain.ExternalID, external string, update QuoteUpdate) domain.MarketDataQuote {
 	receivedAt := time.Now().UTC()
 	asOf := update.AsOf
 	if asOf.IsZero() {
@@ -1180,7 +1203,7 @@ func quoteSnapshot(
 		AsOf:           asOf.UTC(),
 		ReceivedAt:     receivedAt,
 		Instance:       instance,
-		ExternalSymbol: symbols[quoteInstrumentKey{base: update.Base, quote: update.Quote}],
+		ExternalSymbol: external,
 		Mark:           update.Mark,
 		Bid:            update.Bid,
 		Ask:            update.Ask,
@@ -1222,24 +1245,27 @@ func (m *Manager) recordQuoteArrival(
 	m.lastArrival[key] = arrival
 }
 
+func hasSnapshotPrice(q domain.MarketDataQuote) bool {
+	return q.Mark != "" || q.Bid != "" || q.Ask != ""
+}
+
 func (m *Manager) recordAcceptedSnapshot(
-	instanceID string,
-	update QuoteUpdate,
+	identity quoteSnapshotIdentity,
 	quote domain.MarketDataQuote,
-) {
+) (withdrawn bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// The caller holds sinkApplyGate from before Sink.Push until this write
 	// completes. Record every accepted push even if Stop timed out and Start
 	// advanced the generation while the sink was blocked; a later generation
 	// cannot acquire the gate and overwrite this snapshot out of order.
-	m.latestQuotes[quoteSnapshotIdentity{
-		instanceID: instanceID,
-		external:   quote.ExternalSymbol,
-		pair: quoteInstrumentKey{
-			base: update.Base, quote: update.Quote,
-		},
-	}] = quote
+	if identity.external != quote.ExternalSymbol {
+		delete(m.latestQuotes, identity)
+		identity.external = quote.ExternalSymbol
+	}
+	withdrawn = !hasSnapshotPrice(quote) && hasSnapshotPrice(m.latestQuotes[identity])
+	m.latestQuotes[identity] = quote
+	return withdrawn
 }
 
 // QuoteUpdateInterval returns the elapsed time between the two most recent ticks
@@ -1396,7 +1422,7 @@ func (m *Manager) InstanceStatuses() map[string]InstanceRuntimeStatus {
 }
 
 // QuoteSnapshots returns the last successfully applied direct quote for each
-// instance and external instrument.
+// instance and asset pair, including the external symbol that supplied it.
 func (m *Manager) QuoteSnapshots() []QuoteSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()

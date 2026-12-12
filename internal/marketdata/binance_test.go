@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -60,9 +61,9 @@ func TestParseBinanceQuoteUpdate(t *testing.T) {
 	})
 	payload := []byte(`{"stream":"btcusdt@ticker","data":{"E":1710000000123,"s":"BTCUSDT","c":"65000.10","b":"65000.01","a":"65000.02"}}`)
 
-	update, ok := parseBinanceQuoteUpdate(payload, subs)
-	if !ok {
-		t.Fatal("parseBinanceQuoteUpdate returned ok=false")
+	update, sub := parseBinanceQuoteUpdate(payload, subs)
+	if sub == nil {
+		t.Fatal("parseBinanceQuoteUpdate did not match a subscription")
 	}
 	if !update.AsOf.Equal(time.UnixMilli(1710000000123).UTC()) {
 		t.Fatalf("AsOf = %s", update.AsOf)
@@ -530,14 +531,29 @@ func TestSpotTickerMissingPrices(t *testing.T) {
 				t.Errorf("%s %v = %+v, published %t", venue, tc, q, ok)
 			}
 		}
-		q, ok := parseBinanceQuoteUpdate([]byte(`{"data":{"s":"ABCUSD","E":1710000000123,`+tc.binance+`}}`), b)
-		check("binance", q, ok)
+		q, sub := parseBinanceQuoteUpdate([]byte(`{"data":{"s":"ABCUSD","E":1710000000123,`+tc.binance+`}}`), b)
+		check("binance", q, sub != nil)
 		quotes, ok := parseKrakenQuoteUpdates([]byte(`{"channel":"ticker","data":[{"symbol":"ABC/USD","timestamp":"2026-06-20T09:04:31Z",`+tc.kraken+`}]}`), k)
 		var first fwmarketdata.QuoteUpdate
 		if len(quotes) > 0 {
 			first = quotes[0]
 		}
 		check("kraken", first, ok)
+	}
+}
+
+func TestSpotTickerKeepsConfiguredAlias(t *testing.T) {
+	first := fwmarketdata.Subscription{External: "XBT/USD", Base: 1, Quote: 2}
+	second := first
+	second.External = "BTC/USD"
+	subs := mustNormalizeKrakenSubscriptions(t, []fwmarketdata.Subscription{first, second})
+	for _, row := range []struct{ last, want string }{{"2", "2"}, {"0", ""}} {
+		frame := `{"channel":"ticker","data":[{"symbol":"BTC/USD","timestamp":"1970-01-01T00:00:01Z","last":` + row.last + `}]}`
+		updates, ok := parseKrakenQuoteUpdates([]byte(frame), subs)
+		want := first.BindQuote(fwmarketdata.QuoteUpdate{AsOf: time.Unix(1, 0).UTC(), Mark: row.want})
+		if !ok || len(updates) != 1 || updates[0] != want {
+			t.Fatalf("got %+v, want configured source %+v", updates, want)
+		}
 	}
 }
 
@@ -560,5 +576,119 @@ func TestPricelessTickersAreRoutine(t *testing.T) {
 	}
 	if len(out) != 0 {
 		t.Fatal("published empty ticker")
+	}
+}
+
+func TestSpotTickerWithdrawsOnlyPreviouslyPricedSymbols(t *testing.T) {
+	for _, venue := range []struct {
+		name, symbol, alias, peer string
+		open                      func(context.Context, func(string)) *SpotStreams
+		priced, blank, idle       string
+	}{
+		{
+			"binance", "ABCUSD", "abcusd", "DEFUSD", NewBinanceStreams,
+			`{"data":{"s":"ABCUSD","E":1000,"c":"0","b":"4","a":"0"}}`,
+			`{"data":{"s":"ABCUSD","E":2000,"c":"0","b":"0","a":"0"}}`,
+			`{"data":{"s":"DEFUSD","E":2000,"c":"0","b":"0","a":"0"}}`,
+		},
+		{
+			"kraken", "BTC/USD", "XBT/USD", "DEF/USD", NewKrakenStreams,
+			`{"channel":"ticker","data":[{"symbol":"BTC/USD","timestamp":"1970-01-01T00:00:01Z","last":0,"bid":4,"ask":0}]}`,
+			`{"channel":"ticker","data":[{"symbol":"BTC/USD","timestamp":"1970-01-01T00:00:02Z","last":0,"bid":0,"ask":0}]}`,
+			`{"channel":"ticker","data":[{"symbol":"DEF/USD","timestamp":"1970-01-01T00:00:02Z","last":0,"bid":0,"ask":0}]}`,
+		},
+	} {
+		t.Run(venue.name, func(t *testing.T) {
+			subs := []fwmarketdata.Subscription{
+				{External: venue.symbol, Base: 1, Quote: 2},
+				{External: venue.peer, Base: 1, Quote: 2},
+			}
+			frames := [][]byte{[]byte(venue.blank), []byte(venue.priced), []byte(venue.idle),
+				[]byte(venue.blank), []byte(venue.blank), []byte(venue.priced)}
+			priced := subs[0].BindQuote(fwmarketdata.QuoteUpdate{Bid: "4", AsOf: time.Unix(1, 0).UTC()})
+			blank := subs[0].BindQuote(fwmarketdata.QuoteUpdate{AsOf: time.Unix(2, 0).UTC()})
+			want := []fwmarketdata.QuoteUpdate{priced, blank, priced}
+
+			// Reconnect between the priced ticker and its withdrawal.
+			batches := [][][]byte{frames[:3], frames[3:]}
+			check := func(subs []fwmarketdata.Subscription, retained string, messages [][][]byte, expected []fwmarketdata.QuoteUpdate) {
+				t.Helper()
+				next := func() [][]byte {
+					batch := messages[0]
+					messages = messages[1:]
+					return batch
+				}
+				retry := func(context.Context, time.Duration) error {
+					if len(messages) == 0 {
+						return io.EOF
+					}
+					return nil
+				}
+				var c interface {
+					fwmarketdata.Connector
+					RestorePricedSymbol(string)
+				}
+				if venue.name == "binance" {
+					c = &binanceConnector{sleep: retry, dial: func(context.Context, string) (binanceConn, error) {
+						return &fakeBinanceConn{messages: next()}, nil
+					}}
+				} else {
+					c = &krakenConnector{sleep: retry, dial: func(context.Context, string) (krakenConn, error) {
+						return &fakeKrakenConn{messages: next()}, nil
+					}}
+				}
+				if retained != "" {
+					c.RestorePricedSymbol(retained)
+				}
+				out, err := c.Subscribe(t.Context(), subs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []fwmarketdata.QuoteUpdate
+				for q := range out {
+					got = append(got, q)
+				}
+				c.Close()
+				if !slices.Equal(got, expected) {
+					t.Errorf("subs=%+v retained=%q: got %+v, want %+v", subs, retained, got, expected)
+				}
+			}
+			check(subs, "", batches, want)
+			check(subs, venue.symbol, batches, append([]fwmarketdata.QuoteUpdate{blank}, want...))
+
+			// A newly added alias sorts before the restored owner. Only the
+			// withdrawal belongs to the owner, then normal order resumes.
+			alias := fwmarketdata.Subscription{External: venue.alias, Base: 1, Quote: 2}
+			afterRestart := [][][]byte{frames[3:]}
+			check([]fwmarketdata.Subscription{subs[0], alias}, venue.alias, afterRestart,
+				[]fwmarketdata.QuoteUpdate{alias.BindQuote(blank), priced})
+			for _, other := range []fwmarketdata.Subscription{
+				{External: venue.alias, Base: 3, Quote: 2},
+				{External: venue.alias, Base: 1, Quote: 3},
+			} {
+				check([]fwmarketdata.Subscription{subs[0], other}, venue.alias, afterRestart,
+					[]fwmarketdata.QuoteUpdate{priced})
+			}
+
+			p := venue.open(t.Context(), func(event string) { t.Errorf("unexpected event %s", event) })
+			defer p.Close()
+			var shared []fwmarketdata.QuoteUpdate
+			watches := make(map[string]*spotWatch)
+			for _, sub := range subs {
+				watches[sub.External] = &spotWatch{sub: sub, deliver: func(q fwmarketdata.QuoteUpdate) {
+					shared = append(shared, q)
+				}}
+			}
+			sock := &spotSocket{SpotStreams: p, wanted: watches}
+			for _, batch := range batches {
+				session := spotSession{spotSocket: sock, active: watches}
+				for _, frame := range batch {
+					session.frame(frame)
+				}
+			}
+			if !slices.Equal(shared, want) {
+				t.Fatalf("shared = %+v, want %+v", shared, want)
+			}
+		})
 	}
 }

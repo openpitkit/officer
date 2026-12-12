@@ -4089,6 +4089,11 @@ function PositionsPage() {
   const [historyExportError, setHistoryExportError] = useState<string | null>(
     null,
   );
+  const historyExport = useRef<AbortController | null>(null);
+  // The account filter provider remounts this page on a caller or rights change.
+  useLayoutEffect(() => {
+    return () => historyExport.current?.abort();
+  }, []);
 
   function sortHistory(field: string, next: SortOrder | "none") {
     if (link.history) link.fix("sort", "order");
@@ -4498,6 +4503,10 @@ function PositionsPage() {
     }
   };
   const exportHistory = async () => {
+    if (historyExport.current) return;
+    const controller = new AbortController();
+    historyExport.current = controller;
+    const { signal } = controller;
     setHistoryExportBusy(true);
     setHistoryExportError(null);
     try {
@@ -4509,11 +4518,11 @@ function PositionsPage() {
       const rows: string[][] = [];
       let total: number | undefined;
       do {
-        const page = await fetchAdjustmentsPage({
-          ...filters,
-          limit: MAX_LIST_LIMIT,
-          offset: rows.length,
-        });
+        const page = await fetchAdjustmentsPage(
+          { ...filters, limit: MAX_LIST_LIMIT, offset: rows.length },
+          signal,
+        );
+        if (signal.aborted) return;
         if (
           (total !== undefined && page.total !== total) ||
           (page.items.length === 0 && rows.length < page.total) ||
@@ -4530,6 +4539,7 @@ function PositionsPage() {
           rows.push(adjustmentCsvRow(item));
         }
       } while (rows.length < total);
+      if (signal.aborted) return;
       downloadCsv("position-adjustment-history.csv", [
         [
           "id",
@@ -4563,9 +4573,12 @@ function PositionsPage() {
         ...rows,
       ]);
     } catch (err) {
-      setHistoryExportError(errMessage(err));
+      if (!signal.aborted) {
+        setHistoryExportError(errMessage(err));
+      }
     } finally {
-      setHistoryExportBusy(false);
+      historyExport.current = null;
+      if (!signal.aborted) setHistoryExportBusy(false);
     }
   };
   const positionCsvFilters = {

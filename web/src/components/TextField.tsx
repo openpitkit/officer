@@ -35,6 +35,7 @@ export function TextField({
   required,
   onChange,
   error,
+  hint,
   autoComplete,
   verbatim = false,
   action,
@@ -54,6 +55,8 @@ export function TextField({
   onChange: (value: string) => void;
   /** A message under the input that marks the value invalid. */
   error?: string;
+  /** Guidance that can remain visible alongside a validation error. */
+  hint?: string;
   /** The autofill hint, such as `current-password` or `one-time-code`. */
   autoComplete?: InputHTMLAttributes<HTMLInputElement>["autoComplete"];
   /**
@@ -66,6 +69,7 @@ export function TextField({
   action?: ReactNode;
 }) {
   const errorId = `${id}-error`;
+  const hintId = `${id}-hint`;
   const masked = type === "password";
   const input = (
     <Input
@@ -80,7 +84,11 @@ export function TextField({
       autoCorrect={verbatim ? "off" : undefined}
       autoCapitalize={verbatim ? "off" : undefined}
       aria-invalid={error === undefined ? undefined : true}
-      aria-describedby={error === undefined ? undefined : errorId}
+      aria-describedby={
+        [error !== undefined && errorId, hint !== undefined && hintId]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
       className={cn(
         action !== undefined && "min-w-0 flex-1",
         error !== undefined && "border-[var(--danger)]",
@@ -120,6 +128,11 @@ export function TextField({
       {error !== undefined && (
         <p id={errorId} className="text-xs text-[var(--danger)]">
           {error}
+        </p>
+      )}
+      {hint !== undefined && (
+        <p id={hintId} className="text-xs text-muted">
+          {hint}
         </p>
       )}
     </div>

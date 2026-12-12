@@ -352,3 +352,22 @@ func spotPrice(raw, size json.RawMessage) (string, bool) {
 func hasSpotPrice(q fwmarketdata.QuoteUpdate) bool {
 	return q.Mark != "" || q.Bid != "" || q.Ask != ""
 }
+
+type retainedSpotPrices map[string]bool
+
+// RestorePricedSymbol seeds a subscription before Subscribe when the manager
+// has kept its previous quote across a feed restart.
+func (p *retainedSpotPrices) RestorePricedSymbol(external string) {
+	if *p == nil {
+		*p = make(retainedSpotPrices)
+	}
+	(*p)[external] = true
+}
+
+// Keep the last price state per subscription across socket reconnects. A
+// blank ticker withdraws a previous price once, then stays silent.
+func publishSpotQuote(priced *bool, q fwmarketdata.QuoteUpdate) bool {
+	wasPriced := *priced
+	*priced = hasSpotPrice(q)
+	return *priced || wasPriced
+}

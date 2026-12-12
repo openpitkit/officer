@@ -19,7 +19,9 @@ package marketdata
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.openpit.dev/officer/framework/domain"
@@ -137,17 +139,19 @@ func TestSubscriptionsForSwapsAssetIDsForInversePair(t *testing.T) {
 	}
 }
 
-func TestManagerDeliversOriginalAndSyntheticAndStoresOnlyOriginal(t *testing.T) {
-	t.Parallel()
+func startSyntheticManager(t *testing.T, symbols ...string) (*Manager, *fakeConnector, *fakeSink, domain.ExternalID) {
+	t.Helper()
 	instanceID := testExternalID("mock-1")
 	instance := domain.MarketDataInstance{
 		ExternalID: instanceID, Provider: "mock", Enabled: true,
 	}
-	instrument := domain.MarketDataInstrument{
-		Instance: instanceID, ExternalSymbol: "EURUSD",
-		BaseAsset: "EUR", QuoteAsset: "USD", Enabled: true,
+	var instruments []domain.MarketDataInstrument
+	for _, symbol := range symbols {
+		instruments = append(instruments, domain.MarketDataInstrument{
+			Instance: instanceID, ExternalSymbol: symbol,
+			BaseAsset: "EUR", QuoteAsset: "USD", Enabled: true,
+		})
 	}
-	instrument = testMarketDataInstrumentWithAssetIDs(instrument)
 	connector := newFakeConnector()
 	registry := NewRegistry()
 	if err := registry.Register(Provider{
@@ -160,16 +164,111 @@ func TestManagerDeliversOriginalAndSyntheticAndStoresOnlyOriginal(t *testing.T) 
 	}
 	store := &fakeStore{
 		instances:             []domain.MarketDataInstance{instance},
-		instruments:           map[string][]domain.MarketDataInstrument{instanceID.String(): {instrument}},
+		instruments:           map[string][]domain.MarketDataInstrument{instanceID.String(): instruments},
 		configuredInstances:   []domain.MarketDataInstance{instance},
-		configuredInstruments: map[string][]domain.MarketDataInstrument{instanceID.String(): {instrument}},
+		configuredInstruments: map[string][]domain.MarketDataInstrument{instanceID.String(): instruments},
 	}
 	sink := &fakeSink{}
 	manager := mustNewManager(t, registry, store, sink, nil)
 	if err := manager.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	defer manager.Stop()
+	t.Cleanup(manager.Stop)
+	return manager, connector, sink, instanceID
+}
+
+type resumedConnector struct {
+	*fakeConnector
+	priced []string
+}
+
+func (c *resumedConnector) RestorePricedSymbol(symbol string) {
+	c.priced = append(c.priced, symbol)
+}
+
+func TestManagerWithdrawsDirectAndSyntheticPrices(t *testing.T) {
+	for _, owner := range []string{"X", "Y"} {
+		t.Run(owner, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				manager, connector, sink, id := startSyntheticManager(t, "X", "Y")
+				subs := manager.AppliedConfig()[id.String()].Subscriptions
+				first, last := subs[0], subs[1]
+				if first.External == owner {
+					first, last = last, first
+				}
+				mustPush(t, connector, first.BindQuote(QuoteUpdate{Mark: "2"}))
+				mustPush(t, connector, last.BindQuote(QuoteUpdate{Bid: "4"}))
+				mustPush(t, connector, first.BindQuote(QuoteUpdate{AsOf: time.Unix(1, 0)}))
+				synctest.Wait()
+				if got := sink.snapshot(); len(got) != 4 || got[2].Bid != "4" || got[3].Ask != "0.25" {
+					t.Fatalf("non-owner withdrew the price: %+v", got)
+				}
+				if got := manager.QuoteSnapshots(); len(got) != 1 || got[0].ExternalSymbol != owner || got[0].Bid != "4" {
+					t.Fatalf("want one snapshot for %s, got %+v", owner, got)
+				}
+				checkWithdrawal(t, manager, connector, sink, last)
+
+				mustPush(t, connector, last.BindQuote(QuoteUpdate{Ask: "5"}))
+				synctest.Wait()
+				// A rejected replacement must not move ownership before restart.
+				attempts := sink.attemptCount()
+				sink.pushErr = errors.New("replacement rejected")
+				mustPush(t, connector, first.BindQuote(QuoteUpdate{Mark: "6"}))
+				synctest.Wait()
+				sink.pushErr = nil
+				if sink.attemptCount() != attempts+1 {
+					t.Fatal("expected one attempt to replace the price")
+				}
+				resumed := restartSyntheticManager(t, manager)
+				if len(resumed.priced) != 1 || resumed.priced[0] != owner {
+					t.Fatalf("retained priced symbols = %v, want only %s", resumed.priced, owner)
+				}
+				mustPush(t, resumed, first.BindQuote(QuoteUpdate{AsOf: time.Unix(2, 0)}))
+				synctest.Wait()
+				if got := sink.count(); got != 8 {
+					t.Fatalf("non-owner withdrew after restart: %d pushes", got)
+				}
+				checkWithdrawal(t, manager, resumed, sink, last)
+			})
+		})
+	}
+}
+
+func checkWithdrawal(t *testing.T, manager *Manager, connector Pushable, sink *fakeSink, owner Subscription) {
+	t.Helper()
+	before := sink.count()
+	blank := owner.BindQuote(QuoteUpdate{AsOf: time.Unix(3, 0).UTC()})
+	mustPush(t, connector, blank)
+	synctest.Wait()
+	reverse := QuoteUpdate{Base: owner.Quote, Quote: owner.Base, AsOf: blank.AsOf}
+	if got := sink.snapshot()[before:]; len(got) != 2 || got[0] != blank || got[1] != reverse {
+		t.Fatalf("withdrawal updates = %+v", got)
+	}
+	got := manager.QuoteSnapshots()
+	if len(got) != 1 || got[0].ExternalSymbol != owner.External || got[0].AsOf != blank.AsOf ||
+		got[0].Mark != "" || got[0].Bid != "" || got[0].Ask != "" {
+		t.Fatalf("snapshots after withdrawal = %+v", got)
+	}
+}
+
+func restartSyntheticManager(t *testing.T, manager *Manager) *resumedConnector {
+	t.Helper()
+	resumed := &resumedConnector{fakeConnector: newFakeConnector()}
+	if err := manager.Registry().Register(Provider{
+		Type:  "mock",
+		Build: func(domain.MarketDataInstance) (Connector, error) { return resumed, nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	return resumed
+}
+
+func TestManagerDeliversOriginalAndSyntheticAndStoresOnlyOriginal(t *testing.T) {
+	t.Parallel()
+	manager, connector, sink, instanceID := startSyntheticManager(t, "EURUSD")
 
 	mustPush(t, connector, QuoteUpdate{
 		Base: testMarketDataAssetID("EUR"), Quote: testMarketDataAssetID("USD"), Mark: "2", Bid: "4", Ask: "8",

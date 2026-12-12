@@ -47,6 +47,14 @@ type Subscription struct {
 	SyntheticInverse bool
 }
 
+// BindQuote attaches the configured symbol and asset pair to a ticker. When
+// symbols share a pair, only the last accepted source can withdraw its price
+// by sending an update with all three prices absent.
+func (s Subscription) BindQuote(q QuoteUpdate) QuoteUpdate {
+	q.external, q.Base, q.Quote = s.External, s.Base, s.Quote
+	return q
+}
+
 // Connector streams quotes from one external source. It is stream-first:
 // Subscribe returns a channel that delivers QuoteUpdates until the context is
 // cancelled or Close is called. Configuration from credentials happens at

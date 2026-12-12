@@ -49,6 +49,7 @@ const (
 )
 
 type krakenConnector struct {
+	retainedSpotPrices
 	dial         func(context.Context, string) (krakenConn, error)
 	sleep        func(context.Context, time.Duration) error
 	fetchSymbols func(ctx context.Context) (map[string]struct{}, error)
@@ -80,6 +81,7 @@ type liveKrakenConn struct {
 type krakenSubscription struct {
 	fwmarketdata.Subscription
 	symbol string
+	priced bool
 }
 
 type krakenSubscribeRequest struct {
@@ -241,7 +243,11 @@ func (c *krakenConnector) Subscribe(
 	if err != nil {
 		return nil, err
 	}
-	c.subs = normalized
+	c.subs = slices.Clone(normalized)
+	for i := range normalized {
+		normalized[i].priced = c.retainedSpotPrices[normalized[i].External]
+	}
+	c.retainedSpotPrices = nil
 
 	runCtx, cancel := context.WithCancel(ctx)
 	c.cancel = cancel
@@ -551,14 +557,20 @@ func parseKrakenQuoteUpdates(
 		if !ok {
 			continue
 		}
-		for _, sub := range subs {
-			if sub.symbol == symbol {
-				parsed = true
-				if !hasSpotPrice(q) {
-					break
+		var first *krakenSubscription
+		for i := range subs {
+			sub := &subs[i]
+			if sub.symbol != symbol {
+				continue
+			}
+			parsed = true
+			if first == nil {
+				first = sub
+			}
+			if hasSpotPrice(q) || (sub.priced && sub.Base == first.Base && sub.Quote == first.Quote) {
+				if publishSpotQuote(&sub.priced, q) {
+					updates = append(updates, sub.BindQuote(q))
 				}
-				q.Base, q.Quote = sub.Base, sub.Quote
-				updates = append(updates, q)
 				break
 			}
 		}
