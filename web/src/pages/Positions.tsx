@@ -2343,6 +2343,8 @@ function BalanceEditRow({
   const can = useCan();
   const canAdjust = can("accounts.adjustments.apply.post");
   const canShowHistory = can("adjustments.list.get");
+  const hasOrdersPage = useReferencePageFeatures().hasPage("orders");
+  const canShowActiveOrders = hasOrdersPage && can("orders.list.get");
   const { showsAccounts } = accountScope();
   const b = balance;
   const haltText = currentPnlHaltText(t, b);
@@ -2387,12 +2389,14 @@ function BalanceEditRow({
                   href={positionsFilterHref({ account: b.account })}
                   onClick={() => onFilterAccount(b.account)}
                 />
-                <OrdersButton
-                  size={28}
-                  title={t("balances.ordersTitle", { account: b.account })}
-                  href={ordersFilterHref(b.account)}
-                  onClick={openOrders}
-                />
+                {hasOrdersPage && (
+                  <OrdersButton
+                    size={28}
+                    title={t("balances.ordersTitle", { account: b.account })}
+                    href={ordersFilterHref(b.account)}
+                    onClick={openOrders}
+                  />
+                )}
               </span>
             </div>
           </TableCell>
@@ -2477,7 +2481,7 @@ function BalanceEditRow({
             <span className="min-w-0 truncate">
               {formatDecimal(b.held, { decimals })}
             </span>
-            {isNonZeroAmount(b.held) && (
+            {canShowActiveOrders && isNonZeroAmount(b.held) && (
               <span className="shrink-0">
                 <OrdersButton
                   size={22}
@@ -2494,7 +2498,7 @@ function BalanceEditRow({
             <span className="min-w-0 truncate">
               {formatDecimal(b.incoming, { decimals })}
             </span>
-            {isNonZeroAmount(b.incoming) && (
+            {canShowActiveOrders && isNonZeroAmount(b.incoming) && (
               <span className="shrink-0">
                 <OrdersButton
                   size={22}

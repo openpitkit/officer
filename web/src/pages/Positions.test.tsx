@@ -65,6 +65,7 @@ import {
   ApiError,
   MAX_LIST_LIMIT,
   openReferencePageFeatures,
+  unregisterRoute,
   type GlobalAdjustmentsFilter,
 } from "@/framework";
 import i18n from "@/i18n";
@@ -72,6 +73,7 @@ import { formatDate, formatTime } from "@/i18n/format";
 import { setAccountScope } from "@/lib/accountScope";
 import { ACTIVE_STATUS_QUERY } from "@/lib/orderStatus";
 import { Positions } from "@/pages/Positions";
+import { registerOfficerDefaults } from "@/register";
 import { DisplayPreferencesProvider } from "@/theme/DisplayPreferencesProvider";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 
@@ -327,6 +329,7 @@ function LocationProbe() {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  registerOfficerDefaults(["orders"]);
   await i18n.changeLanguage("en");
   useAccountsMock.mockReturnValue(ready<Account[]>([account]));
   useAdjustmentsMock.mockReturnValue(readyPage<Adjustment>([]));
@@ -2178,6 +2181,16 @@ describe("Positions balance row asset cell", () => {
 });
 
 describe("Positions account orders navigation", () => {
+  it("omits all order shortcuts when the orders page is absent", () => {
+    unregisterRoute("orders");
+    useBalancesMock.mockReturnValue(readyPage([{ ...balance, held: "10" }]));
+    renderPositions();
+
+    expect(
+      within(balanceRow()).queryAllByRole("button", { name: /orders for/i }),
+    ).toHaveLength(0);
+  });
+
   it("opens all orders filtered to the balance account", async () => {
     const user = userEvent.setup();
     renderPositions();
