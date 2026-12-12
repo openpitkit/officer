@@ -119,14 +119,15 @@ type AdjustmentRejectedDTO struct {
 // adjustment is a machine record: its public handle is the opaque external id;
 // no surrogate id is serialized.
 type AdjustmentDTO struct {
-	At        time.Time            `json:"at"`
-	ID        string               `json:"id"`
-	Request   AdjustmentRequestDTO `json:"request"`
-	Outcome   AdjustmentOutcomeDTO `json:"outcome"`
-	Account   string               `json:"account"`
-	Principal string               `json:"principal,omitempty"`
-	Source    string               `json:"source"`
-	Status    string               `json:"status"`
+	At             time.Time            `json:"at"`
+	ID             string               `json:"id"`
+	Request        AdjustmentRequestDTO `json:"request"`
+	Outcome        AdjustmentOutcomeDTO `json:"outcome"`
+	Account        string               `json:"account"`
+	Principal      string               `json:"principal,omitempty"`
+	PrincipalTitle string               `json:"principalTitle,omitempty"`
+	Source         string               `json:"source"`
+	Status         string               `json:"status"`
 }
 
 // FromAdjustmentRequestDTO maps a wire request body onto the domain request.
@@ -239,14 +240,15 @@ func ToAdjustmentDTO(r domain.AccountAdjustmentRecord) AdjustmentDTO {
 		}
 	}
 	return AdjustmentDTO{
-		At:        r.At,
-		ID:        r.ExternalID.String(),
-		Request:   toAdjustmentRequestDTO(r.Request),
-		Outcome:   outcome,
-		Account:   string(r.Account),
-		Principal: r.Principal,
-		Source:    string(r.Source),
-		Status:    string(status),
+		At:             r.At,
+		ID:             r.ExternalID.String(),
+		Request:        toAdjustmentRequestDTO(r.Request),
+		Outcome:        outcome,
+		Account:        string(r.Account),
+		Principal:      r.Principal,
+		PrincipalTitle: r.PrincipalTitle,
+		Source:         string(r.Source),
+		Status:         string(status),
 	}
 }
 

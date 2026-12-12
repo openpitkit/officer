@@ -2359,6 +2359,37 @@ describe("Order status rows", () => {
 });
 
 describe("Orders ledger display", () => {
+  it("shows each current author and keeps the code available", async () => {
+    const order = { ...sampleOrder, principal: "p1", principalTitle: "Alex" };
+    const trade = { ...sampleTrade, principal: "p2", principalTitle: "Sam" };
+    useOrdersMock.mockReturnValue(readyPage([order]));
+    fetchOrderDetailMock.mockResolvedValue({
+      order,
+      events: [
+        {
+          id: "submitted",
+          order: order.id,
+          at: order.at,
+          type: "pre_trade_accepted",
+          source: "panel",
+          principal: "p3",
+          principalTitle: "Alex",
+          signed: false,
+          alg: "",
+        },
+      ],
+      trades: [trade],
+    });
+    renderOrders("/orders");
+    expect(screen.getByTitle("p1")).toHaveTextContent("Alex");
+    await userEvent.setup().click(screen.getByText(order.id));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByTitle("p1")).toHaveTextContent("Alex");
+    expect(dialog.getByTitle("p3")).toHaveTextContent("Alex");
+    const fill = dialog.getByText(trade.id).closest("tr")!;
+    expect(within(fill).getByTitle("p2")).toHaveTextContent("Sam");
+  });
+
   it("groups order values in both the table and read-only details", async () => {
     const order: Order = {
       ...sampleOrder,

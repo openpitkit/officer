@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { HistoryAuthor } from "@/components/HistoryAuthor";
 import { errMessage, mutationErrorMessage } from "@/lib/mutationError";
 import { useLinkFilters, type LinkFilters } from "@/lib/linkFilters";
 import {
@@ -3472,6 +3473,7 @@ function OrderDetailDialog({
                   </span>
                   <div className="mt-0.5">
                     <Badge>{sourceLabel(state.order.source)}</Badge>
+                    <HistoryAuthor record={state.order} />
                   </div>
                 </div>
                 <div className="col-span-3">
@@ -3646,12 +3648,16 @@ function OrderDetailDialog({
                               {eventTypeLabel(ev.type)}
                             </Badge>
                             <Badge>{sourceLabel(ev.source)}</Badge>
-                            {ev.principal && (
-                              <span className="text-muted-lt">
-                                {t("detail.dialog.timeline.by", {
-                                  principal: ev.principal,
-                                })}
-                              </span>
+                            {ev.principalTitle ? (
+                              <HistoryAuthor record={ev} />
+                            ) : (
+                              ev.principal && (
+                                <span className="text-muted-lt">
+                                  {t("detail.dialog.timeline.by", {
+                                    principal: ev.principal,
+                                  })}
+                                </span>
+                              )
                             )}
                             {/* Fill payload */}
                             {ev.fillQuantity !== undefined && (
@@ -3942,6 +3948,7 @@ function OrderDetailDialog({
                           </TableCell>
                           <TableCell>
                             <Badge>{sourceLabel(trade.source)}</Badge>
+                            <HistoryAuthor record={trade} />
                           </TableCell>
                           <TableCell className="nums whitespace-nowrap text-xs text-muted-lt">
                             {formatDateTime(trade.at)}
@@ -4440,6 +4447,7 @@ function OrdersTable({
             </TableCell>
             <TableCell>
               <Badge>{sourceLabel(order.source)}</Badge>
+              <HistoryAuthor record={order} />
             </TableCell>
             {venueLabels && (
               <TableCell className="whitespace-nowrap text-xs text-muted-lt">
@@ -4787,6 +4795,7 @@ function TradesTable({
             </TableCell>
             <TableCell>
               <Badge>{sourceLabel(trade.source)}</Badge>
+              <HistoryAuthor record={trade} />
             </TableCell>
             {venueLabels && (
               <TableCell className="whitespace-nowrap text-xs text-muted-lt">

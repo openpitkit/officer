@@ -514,6 +514,8 @@ export interface Adjustment {
   account: string;
   at: string;
   principal?: string;
+  /** Current display name of the principal in this history view. */
+  principalTitle?: string;
   source: Source;
   asset: string;
   status: "accepted" | "rejected";
@@ -632,6 +634,8 @@ export interface Order {
   account: string;
   at: string;
   principal?: string;
+  /** Current display name of the principal in this history view. */
+  principalTitle?: string;
   /**
    * Trading connection the order is linked to, on GET /orders list rows only.
    * Absent when the order has no venue link.
@@ -666,6 +670,8 @@ export interface OrderEvent {
   type: string;
   source: Source;
   principal?: string;
+  /** Current display name of the principal in this history view. */
+  principalTitle?: string;
   rejectCode?: string;
   rejectScope?: string;
   rejectPolicy?: string;
@@ -691,6 +697,8 @@ export interface Trade {
   account: string;
   at: string;
   principal?: string;
+  /** Current display name of the principal in this history view. */
+  principalTitle?: string;
   /**
    * Trading connection the order is linked to, on GET /trades list rows only.
    * Absent when the order has no venue link.

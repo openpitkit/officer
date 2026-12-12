@@ -2505,6 +2505,24 @@ describe("Positions active-orders navigation", () => {
 });
 
 describe("Positions history row actions", () => {
+  it("shows the current name and code of the adjustment author", () => {
+    useAdjustmentsMock.mockReturnValue(
+      readyPage<Adjustment>([
+        {
+          ...acceptedAdjustment({
+            type: "deposit",
+            asset: "AAPL",
+            balance: { mode: "absolute", value: "10" },
+          }),
+          principal: "p4",
+          principalTitle: "Former member",
+        },
+      ]),
+    );
+    renderPositions("/positions?tab=history");
+    expect(screen.getByTitle("p4")).toHaveTextContent("Former member");
+  });
+
   it("keeps external id separate and filters history by row account or asset", async () => {
     const user = userEvent.setup();
     useAdjustmentsMock.mockReturnValue(

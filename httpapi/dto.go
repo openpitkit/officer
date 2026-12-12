@@ -814,6 +814,7 @@ type orderEventDTO struct {
 	Source          string                     `json:"source"`
 	Alg             string                     `json:"alg,omitempty"`
 	Principal       string                     `json:"principal,omitempty"`
+	PrincipalTitle  string                     `json:"principalTitle,omitempty"`
 	RejectCode      string                     `json:"rejectCode,omitempty"`
 	RejectScope     string                     `json:"rejectScope,omitempty"`
 	RejectPolicy    string                     `json:"rejectPolicy,omitempty"`
@@ -861,6 +862,7 @@ func toOrderEventDTO(e domain.OrderEvent) orderEventDTO {
 		Type:            string(e.Type),
 		Source:          string(e.Source),
 		Principal:       e.Principal,
+		PrincipalTitle:  e.PrincipalTitle,
 		RejectCode:      e.Payload.RejectCode,
 		RejectScope:     e.Payload.RejectScope,
 		RejectPolicy:    e.Payload.RejectPolicy,

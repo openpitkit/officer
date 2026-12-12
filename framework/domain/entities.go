@@ -866,6 +866,9 @@ type AccountAdjustmentRecord struct {
 	// Principal is the code of the principal who initiated the action; empty when
 	// the reference was cleared or none was recorded.
 	Principal string
+	// PrincipalTitle is the current display name supplied by the history
+	// reader. It is not part of the stored record or its attestation.
+	PrincipalTitle string `json:",omitempty"`
 	// Asset is the code of the asset that was adjusted.
 	Asset string
 	// Account is the code of the account that was adjusted.
@@ -1277,6 +1280,9 @@ type Order struct {
 	// Principal is the code of the principal who submitted the order; empty when
 	// the reference was cleared or none was recorded.
 	Principal string
+	// PrincipalTitle is the current display name supplied by the history
+	// reader. It is not part of the stored record or its attestation.
+	PrincipalTitle string `json:",omitempty"`
 	// BaseAsset is the code of the asset being bought or sold.
 	BaseAsset string
 	// QuoteAsset is the code of the asset used for pricing.
@@ -1427,6 +1433,9 @@ type OrderEvent struct {
 	// Principal is the code of the principal who triggered the event; empty when
 	// the reference was cleared or none was recorded.
 	Principal string
+	// PrincipalTitle is the current display name supplied by the history
+	// reader. It is not part of the stored record or its attestation.
+	PrincipalTitle string `json:",omitempty"`
 	// Source is the channel that triggered the event.
 	Source Source
 	// Type classifies the event.
@@ -1460,6 +1469,9 @@ type Trade struct {
 	// Principal is the code of the principal who submitted the originating order;
 	// empty when the reference was cleared or none was recorded.
 	Principal string
+	// PrincipalTitle is the current display name supplied by the history
+	// reader. It is not part of the stored record or its attestation.
+	PrincipalTitle string `json:",omitempty"`
 	// BaseAsset is the code of the asset that was filled.
 	BaseAsset string
 	// QuoteAsset is the code of the asset used for pricing.

@@ -217,6 +217,7 @@ type OrderDTO struct {
 	ID                  string          `json:"id"`
 	Account             string          `json:"account"`
 	Principal           string          `json:"principal,omitempty"`
+	PrincipalTitle      string          `json:"principalTitle,omitempty"`
 	BaseAsset           string          `json:"baseAsset"`
 	QuoteAsset          string          `json:"quoteAsset"`
 	Side                string          `json:"side"`
@@ -249,15 +250,16 @@ type CommissionDTO struct {
 // least one Ed25519-signed event attestation.
 func ToOrderDTO(o domain.Order, displayPrice string, signed bool) OrderDTO {
 	return OrderDTO{
-		At:          o.At,
-		ID:          o.ExternalID.String(),
-		Account:     string(o.Account),
-		Principal:   o.Principal,
-		BaseAsset:   o.BaseAsset,
-		QuoteAsset:  o.QuoteAsset,
-		Side:        string(o.Side),
-		AmountKind:  string(o.AmountKind),
-		AmountValue: o.AmountValue,
+		At:             o.At,
+		ID:             o.ExternalID.String(),
+		Account:        string(o.Account),
+		Principal:      o.Principal,
+		PrincipalTitle: o.PrincipalTitle,
+		BaseAsset:      o.BaseAsset,
+		QuoteAsset:     o.QuoteAsset,
+		Side:           string(o.Side),
+		AmountKind:     string(o.AmountKind),
+		AmountValue:    o.AmountValue,
 		CommissionSubtotals: ToCommissionDTOs(
 			o.CommissionSubtotals,
 		),
@@ -287,6 +289,7 @@ type TradeDTO struct {
 	Order           string         `json:"order"`
 	Account         string         `json:"account"`
 	Principal       string         `json:"principal,omitempty"`
+	PrincipalTitle  string         `json:"principalTitle,omitempty"`
 	BaseAsset       string         `json:"baseAsset"`
 	QuoteAsset      string         `json:"quoteAsset"`
 	Side            string         `json:"side"`
@@ -302,20 +305,21 @@ type TradeDTO struct {
 // originating order are addressed by opaque external ids; no surrogate id appears.
 func ToTradeDTO(t domain.Trade) TradeDTO {
 	return TradeDTO{
-		VenueTradeID: t.VenueTradeID,
-		At:           t.At,
-		ExternalID:   t.ExternalID.String(),
-		Order:        t.Order.String(),
-		Account:      string(t.Account),
-		Principal:    t.Principal,
-		BaseAsset:    t.BaseAsset,
-		QuoteAsset:   t.QuoteAsset,
-		Side:         string(t.Side),
-		Quantity:     t.Quantity,
-		Price:        t.Price,
-		LockPrice:    t.LockPrice,
-		Commission:   ToCommissionDTO(t.Commission),
-		Source:       string(t.Source),
+		VenueTradeID:   t.VenueTradeID,
+		At:             t.At,
+		ExternalID:     t.ExternalID.String(),
+		Order:          t.Order.String(),
+		Account:        string(t.Account),
+		Principal:      t.Principal,
+		PrincipalTitle: t.PrincipalTitle,
+		BaseAsset:      t.BaseAsset,
+		QuoteAsset:     t.QuoteAsset,
+		Side:           string(t.Side),
+		Quantity:       t.Quantity,
+		Price:          t.Price,
+		LockPrice:      t.LockPrice,
+		Commission:     ToCommissionDTO(t.Commission),
+		Source:         string(t.Source),
 	}
 }
 

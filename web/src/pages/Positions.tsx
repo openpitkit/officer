@@ -15,6 +15,7 @@
 //
 // Please see https://officer.openpit.dev and the OWNERS file for details.
 
+import { HistoryAuthor } from "@/components/HistoryAuthor";
 import { errMessage, mutationErrorMessage } from "@/lib/mutationError";
 import { useLinkFilters, type LinkFilters } from "@/lib/linkFilters";
 import { ClearSortButton } from "@/components/ClearSortButton";
@@ -3888,6 +3889,7 @@ function HistoryRow({
         <Badge variant="neutral" className="text-[0.6875rem]">
           {sourceLabel(adj.source)}
         </Badge>
+        <HistoryAuthor record={adj} />
       </TableCell>
       <TableCell className="text-xs">
         {adjustmentTypeLabel(t, adj.request.type)}

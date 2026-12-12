@@ -1439,6 +1439,36 @@ func TestApplyExecutionReport_CommissionOnlyFillRequiresPair(t *testing.T) {
 	}
 }
 
+func TestHistoryAuthorIsSeparateFromPrincipalCode(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"", "Alex"} {
+		const code = "author-id"
+		for kind, record := range map[string]any{
+			"order": httpx.ToOrderDTO(domain.Order{
+				Principal: code, PrincipalTitle: name,
+			}, "", false),
+			"trade": httpx.ToTradeDTO(domain.Trade{Principal: code, PrincipalTitle: name}),
+			"event": toOrderEventDTO(domain.OrderEvent{Principal: code, PrincipalTitle: name}),
+			"adjustment": httpx.ToAdjustmentDTO(domain.AccountAdjustmentRecord{
+				Principal: code, PrincipalTitle: name,
+			}),
+		} {
+			data, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var author map[string]any
+			if err := json.Unmarshal(data, &author); err != nil {
+				t.Fatal(err)
+			}
+			title, present := author["principalTitle"]
+			if author["principal"] != code || present != (name != "") || present && title != name {
+				t.Errorf("%s: wrong author in %s", kind, data)
+			}
+		}
+	}
+}
+
 func TestOrderEventDTOCarriesOrderedRejects(t *testing.T) {
 	t.Parallel()
 	rejects := []domain.OrderReject{
