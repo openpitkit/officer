@@ -432,6 +432,25 @@ func orderExternalIDForError(id domain.ExternalID) string {
 	return id.String()
 }
 
+func validateLockedQuantity(kind domain.OrderAmountKind, value string, price param.Price) error {
+	// The engine omits a zero base leg. Use its conversion at the actual
+	// lock price to distinguish rounding from an incomplete engine result.
+	if kind == domain.OrderAmountKindVolume {
+		amount, err := tradeAmountFrom(kind, value)
+		if err != nil {
+			return fmt.Errorf("engine: reserved volume: %w", err)
+		}
+		quantity, err := amount.MustVolume().CalculateQuantity(price)
+		if err != nil {
+			return fmt.Errorf("engine: reserved volume quantity: %w", err)
+		}
+		if quantity.IsZero() {
+			return fwengine.ErrZeroVolumeQuantity
+		}
+	}
+	return nil
+}
+
 // capturePreTradeOutput reads a live lock once and serializes it for storage.
 func capturePreTradeOutput(
 	lock pretrade.Lock, o domain.Order,
@@ -440,20 +459,9 @@ func capturePreTradeOutput(
 	if err != nil {
 		return nil, "", fmt.Errorf("engine: order %s: %w", orderExternalIDForError(o.ExternalID), err)
 	}
-	// The engine omits a zero base leg. Use its conversion at the actual
-	// lock price to distinguish rounding from an incomplete engine result.
-	// Drop copy records an execution that has already happened.
-	if !o.DropCopy && o.AmountKind == domain.OrderAmountKindVolume {
-		amount, err := tradeAmountFrom(o.AmountKind, o.AmountValue)
-		if err != nil {
-			return nil, "", fmt.Errorf("engine: reserved volume: %w", err)
-		}
-		quantity, err := amount.MustVolume().CalculateQuantity(price)
-		if err != nil {
-			return nil, "", fmt.Errorf("engine: reserved volume quantity: %w", err)
-		}
-		if quantity.IsZero() {
-			return nil, "", fwengine.ErrZeroVolumeQuantity
+	if !o.DropCopy {
+		if err := validateLockedQuantity(o.AmountKind, o.AmountValue, price); err != nil {
+			return nil, "", err
 		}
 	}
 	lockBytes, err := marshalLock(lock)

@@ -1232,10 +1232,17 @@ func (e *openPitEngine) CheckedOrder(
 		if err != nil {
 			return domain.CheckResult{}, fmt.Errorf("engine: read dry-run lock: %w", err)
 		}
-		lockPrice, err = settlementPrice(lock)
+		price, err := reservationPrice(lock)
 		if err != nil {
 			return domain.CheckResult{}, fmt.Errorf("engine: dry-run for account %s: %w", probe.Account, err)
 		}
+		if err := validateLockedQuantity(probe.AmountKind, probe.AmountValue, price); err != nil {
+			if errors.Is(err, fwengine.ErrZeroVolumeQuantity) {
+				return domain.CheckResult{Verdict: domain.VerdictReject, Rejects: fwengine.ZeroQuantityRejection()}, nil
+			}
+			return domain.CheckResult{}, err
+		}
+		lockPrice = price.String()
 	}
 	verdict := domain.VerdictAccept
 	if len(reviews) > 0 {

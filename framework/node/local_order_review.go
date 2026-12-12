@@ -19,6 +19,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"go.openpit.dev/openpit/asyncengine"
@@ -262,28 +263,35 @@ func (n *localNode) confirmOrderReview(
 		}
 		return state, state.err
 	})
+	recordRejection := func() error {
+		if len(result.Rejects) == 0 {
+			state.err = fmt.Errorf("confirm order review: engine rejection has no reject reason")
+			return state.err
+		}
+		result.Blocks = preTradeLatchedBlocks(state.order, state.account.Blocked, result.Rejects)
+		if attestFor != nil {
+			attest = attestFor(state.order, result)
+		}
+		state.err = n.recordReviewRejection(persistenceCtx, state, result, caller, attest)
+		return state.err
+	}
 	builder.ExecutePreTrade(asyncengine.PreTradeHooks[*orderReviewChainState]{
 		OnRejected: func(_ context.Context, state *orderReviewChainState, rejects []reject.Reject) error {
 			result, state.err = eng.RejectedOrder(state.order, rejects)
 			if state.err != nil {
 				return state.err
 			}
-			if len(result.Rejects) == 0 {
-				state.err = fmt.Errorf("confirm order review: engine rejection has no reject reason")
-				return state.err
-			}
-			result.Blocks = preTradeLatchedBlocks(state.order, state.account.Blocked, result.Rejects)
-			if attestFor != nil {
-				attest = attestFor(state.order, result)
-			}
-			state.err = n.recordReviewRejection(persistenceCtx, state, result, caller, attest)
-			return state.err
+			return recordRejection()
 		},
 		OnReserved: func(_ context.Context, state *orderReviewChainState, reservation asyncengine.OperationResult) (asyncengine.Decision, error) {
 			if state.held {
 				result, state.err = eng.ReservedHeldOrder(state.order, reservation, state.reservation)
 			} else {
 				result, state.err = eng.ReservedOrder(state.order, reservation)
+			}
+			if errors.Is(state.err, engine.ErrZeroVolumeQuantity) {
+				result = engine.OrderResult{Verdict: domain.VerdictReject, Rejects: engine.ZeroQuantityRejection()}
+				return asyncengine.DecisionRollback, recordRejection()
 			}
 			if state.err != nil {
 				return asyncengine.DecisionRollback, state.err
@@ -383,24 +391,27 @@ func (n *localNode) confirmImmediateReview(
 		}
 		return state, state.err
 	})
+	recordRejection := func() error {
+		if len(result.Rejects) == 0 {
+			state.err = fmt.Errorf("confirm immediate review: engine rejection has no reject reason")
+			return state.err
+		}
+		result.Blocks = preTradeLatchedBlocks(state.order, state.account.Blocked, result.Rejects)
+		if attestFor != nil {
+			attest = attestFor(state.order, result)
+		}
+		state.err = n.recordReviewRejection(persistenceCtx, state, engine.OrderResult{
+			Verdict: result.Verdict, Rejects: result.Rejects, Blocks: result.Blocks,
+		}, caller, attest)
+		return state.err
+	}
 	builder.ExecutePreTrade(asyncengine.PreTradeHooks[*orderReviewChainState]{
 		OnRejected: func(_ context.Context, state *orderReviewChainState, rejects []reject.Reject) error {
 			result, state.err = eng.RejectedImmediate(state.order, rejects)
 			if state.err != nil {
 				return state.err
 			}
-			if len(result.Rejects) == 0 {
-				state.err = fmt.Errorf("confirm immediate review: engine rejection has no reject reason")
-				return state.err
-			}
-			result.Blocks = preTradeLatchedBlocks(state.order, state.account.Blocked, result.Rejects)
-			if attestFor != nil {
-				attest = attestFor(state.order, result)
-			}
-			state.err = n.recordReviewRejection(persistenceCtx, state, engine.OrderResult{
-				Verdict: result.Verdict, Rejects: result.Rejects, Blocks: result.Blocks,
-			}, caller, attest)
-			return state.err
+			return recordRejection()
 		},
 		OnReserved: func(_ context.Context, state *orderReviewChainState, reservation asyncengine.OperationResult) (asyncengine.Decision, error) {
 			if state.held {
@@ -410,6 +421,10 @@ func (n *localNode) confirmImmediateReview(
 				if state.err == nil && preparation.Verdict == domain.VerdictAccept {
 					state.reservationFields, _, state.err = reportReservation(preparation.ExecutionReport, &state.order, true)
 				}
+			}
+			if errors.Is(state.err, engine.ErrZeroVolumeQuantity) {
+				result = engine.ImmediateResult{Verdict: domain.VerdictReject, Rejects: engine.ZeroQuantityRejection()}
+				return asyncengine.DecisionRollback, recordRejection()
 			}
 			if state.err != nil {
 				return asyncengine.DecisionRollback, state.err

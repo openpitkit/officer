@@ -480,7 +480,7 @@ func (n *localNode) submitOrder(
 				)
 				if errors.Is(resultErr, engine.ErrZeroVolumeQuantity) {
 					return asyncengine.DecisionRollback, recordRejection(state, engine.OrderResult{
-						Verdict: domain.VerdictReject, Rejects: zeroQuantityRejection(),
+						Verdict: domain.VerdictReject, Rejects: engine.ZeroQuantityRejection(),
 					})
 				}
 				if resultErr != nil {
@@ -787,13 +787,6 @@ func preTradeLatchedBlocks(
 		}}
 	}
 	return nil
-}
-
-func zeroQuantityRejection() []domain.OrderReject {
-	return []domain.OrderReject{{
-		Code: domain.RejectCodeInvalidFieldValue, Scope: "order",
-		Reason: "The order volume rounds to zero quantity at the locked price.",
-	}}
 }
 
 func orderRejectedSettlement(
@@ -1115,7 +1108,7 @@ func (n *localNode) submitImmediate(
 					)
 					if errors.Is(prepareErr, engine.ErrZeroVolumeQuantity) {
 						return asyncengine.DecisionRollback, recordRejection(state, engine.ImmediateResult{
-							Verdict: domain.VerdictReject, Rejects: zeroQuantityRejection(),
+							Verdict: domain.VerdictReject, Rejects: engine.ZeroQuantityRejection(),
 						})
 					}
 					if prepareErr != nil {

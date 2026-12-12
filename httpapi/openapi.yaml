@@ -2887,7 +2887,10 @@ paths:
         Runs the order through the engine pre-trade checks as a dry-run and
         returns the verdict, review marks or reject reasons, and whether a review
         would hold funds on a permitted submission with the same risk result.
-        The check creates no order and reserves nothing.
+        The check creates no order and reserves nothing. If the volume
+        would round to zero quantity at the lock price, the check reports
+        the same rejection as submission. A review without a hold defers
+        that check until confirmation.
         A risk rejection is a successful call with `passed` = `false`. The request body uses the
         same order economics as `POST /orders/submit`, without its
         caller-supplied request id.
@@ -9849,7 +9852,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/OrderReject"
-          description: Engine pre-trade rejects; empty when the check passed.
+          description: Pre-trade rejection reasons, empty when the check passed.
         reviews:
           type: array
           items:

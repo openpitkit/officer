@@ -1602,6 +1602,103 @@ func TestNodeHeldImmediateRerunRollback(t *testing.T) {
 	}
 }
 
+func TestVolumeCheckAndReviewConfirmation(t *testing.T) {
+	for _, mode := range []string{domain.SubmitModeHold, domain.SubmitModeImmediate} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			var live fwengine.Engine
+			n, realm, caller := fundedReservationNode(t, func(snap fwengine.Snapshot) (fwengine.Engine, error) {
+				var err error
+				live, err = NewOpenPitEngineBuildFunc()(snap)
+				return live, err
+			})
+			order := domain.Order{Account: "my3", BaseAsset: "BTC", QuoteAsset: "USDT", Side: domain.OrderSideBuy,
+				AmountKind: domain.OrderAmountKindVolume, AmountValue: "0.0000000000000000000000000002", Price: "1000"}
+			limit := domain.LimitOrderSize{Scope: domain.ScopeUnderlyingAsset, Asset: order.BaseAsset, Mode: domain.RuleModeReject, MaxQuantity: "1"}
+			if _, _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), limit, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetCreate); err != nil {
+				t.Fatal(err)
+			}
+			probe := domain.OrderProbe{Account: order.Account, BaseAsset: order.BaseAsset, QuoteAsset: order.QuoteAsset,
+				Side: order.Side, AmountKind: order.AmountKind, AmountValue: order.AmountValue, Price: order.Price}
+			checkFunds := func() {
+				t.Helper()
+				quote, base := readReviewBalances(t, live, order)
+				if !equalReservation(quote.BalanceResult, "1000000") || !equalReservation(quote.HeldResult, "0") || !equalReservation(base.IncomingResult, "0") {
+					t.Fatalf("engine balances: %+v, %+v", quote, base)
+				}
+			}
+			check, err := n.CheckOrder(ctx, probe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkFunds()
+			first, err := n.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
+			if err != nil || first.Verdict != domain.VerdictReject || len(first.Rejects) != 1 || first.Rejects[0].Code != domain.RejectCodeInvalidFieldValue {
+				t.Fatalf("first order: %+v, %v", first, err)
+			}
+			if check.Passed || check.Verdict != first.Verdict || !reflect.DeepEqual(check.Rejects, first.Rejects) || check.WouldLockPrice != "" {
+				t.Errorf("check: %+v, submission: %+v", check, first.Rejects)
+			}
+			review := domain.LimitOrderSize{Scope: domain.ScopeBroker, Mode: domain.RuleModeReviewWithoutHold, MaxNotional: "0.0000000000000000000000000001"}
+			if _, _, err := n.PutOrderSizeLimit(ctx, node.NewMutationKey(), review, domain.LimitWriteAdd, domain.MissingAccountReject, caller, domain.MissingAssetReject); err != nil {
+				t.Fatal(err)
+			}
+			check, err = n.CheckOrder(ctx, probe)
+			if err != nil || !check.Passed || check.Verdict != domain.VerdictReview || check.Held {
+				t.Fatalf("check without hold: %+v, %v", check, err)
+			}
+			checkFunds()
+			node.ConfigureLocalOrderAttestor(n, func(_ context.Context, _ node.Node, op node.OrderOperation) (node.OrderAttestor, error) {
+				return func(_ domain.Order, decision node.OrderDecision) store.EventAttestor {
+					if op.RequestType == domain.AttestationRequestReviewConfirm && (decision.Verdict != domain.VerdictReject || !reflect.DeepEqual(decision.Rejects, first.Rejects)) {
+						t.Errorf("attested decision: %+v", decision)
+					}
+					return func(_ context.Context, event domain.OrderEvent) (domain.EventAttestation, bool, error) {
+						return domain.EventAttestation{Alg: "none", IssuedAt: "2026-11-19T10:00:00Z", RequestType: op.RequestType, Mode: op.Mode, SignedEnvelope: "proof/" + event.ExternalID.String()}, true, nil
+					}
+				}, nil
+			})
+			var waiting node.OrderOutcome
+			if mode == domain.SubmitModeImmediate {
+				waiting, _, err = n.SubmitImmediate(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
+			} else {
+				waiting, err = n.SubmitOrder(ctx, node.NewMutationKey(), order, domain.MissingAccountReject, caller, nil)
+			}
+			if err != nil || waiting.Status != domain.OrderStatusAwaitingReview {
+				t.Fatalf("review: %+v, %v", waiting, err)
+			}
+			var out node.OrderOutcome
+			var reasons []domain.OrderReject
+			if mode == domain.SubmitModeImmediate {
+				var result fwengine.ImmediateResult
+				out, result, err = n.ConfirmImmediateReview(ctx, node.NewMutationKey(), waiting.ExternalID, caller)
+				reasons = result.Rejects
+			} else {
+				var result fwengine.OrderResult
+				out, result, err = n.ConfirmOrderReview(ctx, node.NewMutationKey(), waiting.ExternalID, caller)
+				reasons = result.Rejects
+			}
+			if err != nil || out.Status != domain.OrderStatusAwaitingReview || !reflect.DeepEqual(reasons, first.Rejects) || out.AttestedEvent == nil {
+				t.Fatalf("confirmation: %+v, %v, %v", out, reasons, err)
+			}
+			detail, err := realm.GetOrder(ctx, waiting.ExternalID)
+			if err != nil || detail.Order.Status != out.Status || detail.Review == nil || detail.Review.Held || len(detail.Trades) != 0 || len(detail.Events) != 3 {
+				t.Fatalf("review state: %+v, %v", detail, err)
+			}
+			event := detail.Events[2]
+			if event.Type != domain.OrderEventPreTradeRejected || event.Attestation == nil || event.Attestation.RequestType != domain.AttestationRequestReviewConfirm ||
+				event.ExternalID != out.AttestedEvent.ExternalID || !reflect.DeepEqual(event.Payload.Rejects, first.Rejects) {
+				t.Fatalf("rejection event: %+v", event)
+			}
+			rows, err := n.ListAuditFiltered(ctx, domain.AuditFilter{Actions: []domain.AuditAction{domain.AuditActionConfirmOrderReview}}, 2)
+			if err != nil || len(rows) != 1 || rows[0].Verdict != domain.VerdictReject || rows[0].RejectCode != first.Rejects[0].Code {
+				t.Fatalf("confirmation audit: %+v, %v", rows, err)
+			}
+			checkFunds()
+		})
+	}
+}
+
 func TestNodeVolumeRoundingToZeroIsRejected(t *testing.T) {
 	for _, immediate := range []bool{false, true} {
 		for _, side := range []domain.OrderSide{domain.OrderSideBuy, domain.OrderSideSell} {

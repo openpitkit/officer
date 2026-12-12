@@ -138,9 +138,18 @@ type AdjustmentResult struct {
 	AccountBlocks []domain.AccountBlock
 }
 
-// ErrZeroVolumeQuantity asks the submitter to roll back a live reservation
-// and record a rejection. The pre-trade attempt has already been counted.
+// ErrZeroVolumeQuantity indicates that volume rounds to zero at the lock
+// price. Submission and review confirmation must roll back the reservation
+// and record a rejection. A dry run only reports the rejection.
 var ErrZeroVolumeQuantity = errors.New("order volume rounds to zero quantity at the locked price")
+
+// ZeroQuantityRejection reports a volume too small at the locked price.
+func ZeroQuantityRejection() []domain.OrderReject {
+	return []domain.OrderReject{{
+		Code: domain.RejectCodeInvalidFieldValue, Scope: "order",
+		Reason: "The order volume rounds to zero quantity at the locked price.",
+	}}
+}
 
 // OrderResult is the outcome of one SubmitOrder pre-trade call. On accept Lock
 // holds the SDK-serialized reservation lock captured before commit; on reject

@@ -1058,15 +1058,14 @@ type OrderProbe struct {
 }
 
 // CheckResult is the outcome of a non-mutating order check (pre-trade dry-run).
-// On pass WouldLockPrice holds the settlement price the engine would lock at reservation
-// time; on reject Rejects holds the structured engine rejects and WouldBlock,
-// when non-nil, is the account block the engine would record.
+// WouldLockPrice is present only when submission would lock funds.
+// Rejects includes a volume that would round to zero at that price.
 type CheckResult struct {
-	// Verdict is the engine decision for this preview.
+	// Verdict is the pre-trade decision for this preview.
 	Verdict Verdict
 	// WouldBlock is the account block the engine would record; nil when none.
 	WouldBlock *AccountBlock
-	// Rejects are the engine pre-trade rejects; empty when the check passed.
+	// Rejects holds the pre-trade reasons for refusal and is empty on a pass.
 	Rejects []OrderReject
 	// Reviews are the engine's ordered operator-review marks.
 	Reviews []ReviewMark
