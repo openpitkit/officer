@@ -117,8 +117,44 @@ the blocked account name the pairs that have no quote now. When you set a P&L
 bound, the panel names the assets held on the covered accounts that have no
 quote to the account currency.
 
+## Alerts on blocked accounts
+
+Every active account with a block of its own now has an open alert, whoever set
+the block: a loss limit, the operator, an agent or Officer itself. It names the
+reason and closes by itself when the block is gone. Accounts blocked before the
+upgrade get theirs at the first start. A block of an account group raises none.
+
+An order whose placement got no answer is cancelled in Officer after two minutes
+if the venue does not know it. When the venue shows such an order later, live or
+filled, Officer now blocks the account, and the reason names the order and its
+state at the venue. Correct the balances before unblocking. This used to be only
+a line in the log.
+
+## Adjustments under a used id
+
+A repeat and a corrected amount under the same `id` used to get the same answer.
+The answer to a correction is still 409 `conflict`, but its message now names
+each differing field with the recorded and the sent value.
+
+## What no check covers
+
+[What Officer does not know](docs/limitations.md) is a new page: orders from
+outside Officer, the price of market buys, what each limit does not count,
+settlement dates, splits and dividends. The panel says the same where you enter
+the value.
+
+One check has changed: a market buy given as a quantity now needs and reserves
+the ask when the ask is higher than the mark price plus 15%. Its fill could cost
+more than the reserve before.
+
 ## Custom hosts and web clients
 
+- `trading.NewRuntime` takes one more required argument, a `BlockSink`, which
+  blocks the account when a venue shows an order that Officer gave up. A custom
+  node gets the alerts on blocked accounts when it implements
+  `node.AccountBlockObserverHost`. An alert producer that follows a state reads
+  its open events with `alerts.Service.Open` and closes them with `Complete`.
+  See [Alerts](docs/alerts.md).
 - Panel library: `PositionLimit` and `PolicyPositionValues` gain `maxShort`,
   always present beside `maxPosition`. `NumberStepper` gains `keepInvalidText`,
   off by default, which keeps a refused edit in the field, marked invalid,

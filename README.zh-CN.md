@@ -67,6 +67,7 @@ Pit Officer 提供三个子命令。构建完成后，在仓库根目录下运�
 ```
 
 有关子命令、环境变量、命令行标志和授权模型，请参阅[配置参考](docs/configuration.md)。有关 REST 和 MCP 集成，请参阅 [API 说明](docs/api.md)。
+在使用真实资金交易之前，请阅读 [Officer 不了解的内容](docs/limitations.md)。
 要在不连接交易场所的情况下进行交易，请参阅[测试交易指南](docs/test_trading.md)。
 
 ### 在本地构建容器镜像
