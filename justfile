@@ -44,6 +44,9 @@ go_packages := ". ./accountmode ./backuprestore ./web ./httpapi/... ./mcptools/.
 # SQLite integration tests need more than Go's default per-package timeout on
 # Windows and under the race detector.
 go_test_timeout := "30m"
+# Without a build cache the lint shares a small CI machine with the race tests.
+# The limit only stops a hung lint.
+go_lint_timeout := "30m"
 go_dirs := "agent_alerts.go agent_alerts_test.go market_data_quotes.go market_data_quotes_test.go standalone_tools.go trading_access_alerts.go register.go register_test.go initial_setup.go nonrelease.go nonrelease_test.go web/dist.go accountmode backuprestore httpapi mcptools engine signing framework internal cmd examples checks/internal checks/semgrep/testdata"
 export GOTOOLCHAIN := go_toolchain
 export GOCACHE := go_cache
@@ -234,7 +237,7 @@ lint-go:
     "{{ python }}" {{ just_helper }} check-public-packages
     "{{ python }}" {{ just_helper }} go mod tidy -go={{ go_version }} -diff
     "{{ python }}" {{ just_helper }} go vet -all {{ go_packages }}
-    "{{ python }}" {{ just_helper }} go-tool golangci-lint run --timeout=5m {{ go_packages }}
+    "{{ python }}" {{ just_helper }} go-tool golangci-lint run --timeout={{ go_lint_timeout }} {{ go_packages }}
 
 # Lint Go sources against a local Pit checkout.
 lint-go-dev pit_checkout="../pit": (lint-go-release-dev pit_checkout)
@@ -245,7 +248,7 @@ lint-go-debug-dev $pit_checkout="../pit": (dylib-debug-dev pit_checkout)
     "{{ python }}" {{ just_helper }} check-public-packages
     go mod tidy -go={{ go_version }} -diff
     "{{ python }}" {{ just_helper }} go-dev debug {{ pit_checkout_arg }} vet -all {{ go_packages }}
-    "{{ python }}" {{ just_helper }} go-tool-dev debug {{ pit_checkout_arg }} golangci-lint run --timeout=5m {{ go_packages }}
+    "{{ python }}" {{ just_helper }} go-tool-dev debug {{ pit_checkout_arg }} golangci-lint run --timeout={{ go_lint_timeout }} {{ go_packages }}
 
 # Lint Go sources against an optimized local Pit checkout.
 lint-go-release-dev $pit_checkout="../pit": (dylib-release-dev pit_checkout)
@@ -253,7 +256,7 @@ lint-go-release-dev $pit_checkout="../pit": (dylib-release-dev pit_checkout)
     "{{ python }}" {{ just_helper }} check-public-packages
     go mod tidy -go={{ go_version }} -diff
     "{{ python }}" {{ just_helper }} go-dev release {{ pit_checkout_arg }} vet -all {{ go_packages }}
-    "{{ python }}" {{ just_helper }} go-tool-dev release {{ pit_checkout_arg }} golangci-lint run --timeout=5m {{ go_packages }}
+    "{{ python }}" {{ just_helper }} go-tool-dev release {{ pit_checkout_arg }} golangci-lint run --timeout={{ go_lint_timeout }} {{ go_packages }}
 
 # Check formatting and lint Python sources.
 lint-python: install-python-tools
